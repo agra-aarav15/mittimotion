@@ -1,0 +1,7 @@
+/* Shell-only composition styles (placeholders while screens land). */
+
+.shell-placeholder {
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-6);
+}

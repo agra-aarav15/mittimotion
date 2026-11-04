@@ -99,7 +99,7 @@ export interface ProviderAdapter {
   /** optional model listing; adapters that support /models implement it */
   listModels?(provider: ProviderConfig, key: string): Promise<ModelInfo[]>;
   /** cheap connectivity check */
-  testKey?(provider: ProviderConfig, key: string): Promise<{ ok: boolean; detail: string; models?: ModelInfo[] }>;
+  testKey?(provider: ProviderConfig, key: string): Promise<{ ok: boolean; detail: string; kind?: string; models?: ModelInfo[] }>;
 }
 
 export interface TranscriptionSegment {

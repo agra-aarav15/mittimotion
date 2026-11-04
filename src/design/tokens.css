@@ -24,6 +24,7 @@
   --hover: rgba(242, 240, 234, 0.045);
   --active: rgba(242, 240, 234, 0.085);
   --paper: #f2f0ea;
+  --paper-bright: #fbfaf6;
   --paper-2: #e6e3da;
   --paper-3: #d5d1c6;
   --scrim: rgba(5, 5, 5, 0.74);
@@ -113,7 +114,7 @@
   /* ---------- layout ---------- */
   --topbar-h: 52px;
   --statusbar-h: 24px;
-  --timeline-h: 296px;
+  --timeline-h: 324px;
   --rail-w: 56px;
   --panel-w: 312px;
   --inspector-w: 300px;

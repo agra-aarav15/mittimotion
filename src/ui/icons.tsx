@@ -517,6 +517,40 @@ export const IconDot = (p: IconProps) => (
   </Icon>
 );
 
+export const IconCursor = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6.2 4.6 18.4 12l-5.6 1.6-2.2 5.4Z" />
+  </Icon>
+);
+
+export const IconMagnet = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5.8 4.8v8.4a6.2 6.2 0 0 0 12.4 0V4.8M5.8 9.6h4.4M13.8 9.6h4.4" />
+  </Icon>
+);
+
+export const IconMouse = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="8" y="3.8" width="8" height="16.4" rx="4" />
+    <path d="M12 7.4v3.2" />
+  </Icon>
+);
+
+export const IconSplit = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3.6v16.8" />
+    <path d="m7.6 6.4-3.2 5.6 3.2 5.6M16.4 6.4l3.2 5.6-3.2 5.6" />
+  </Icon>
+);
+
+export const IconFlip = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 4v16" strokeDasharray="2 2" />
+    <path d="M8.8 7 4 12l4.8 5ZM15.2 7 20 12l-4.8 5Z" />
+  </Icon>
+);
+
+
 /**
  * Wordmark: a paper step and a frame corner - a cut mark on a timeline.
  * Drawn rather than lettered so it stays crisp at 16px.

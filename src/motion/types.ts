@@ -72,4 +72,4 @@ export interface MotionTemplateSummary {
   defaultDuration: number;
 }
 
-export type { EaseName };
+export type { EaseName, MotionInstance };

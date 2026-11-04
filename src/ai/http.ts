@@ -325,6 +325,19 @@ export async function openSse(request: AiHttpRequest): Promise<AiStreamResponse>
     return { status: response.status, ok: true, headers, mode: 'buffered', events, rawText };
   }
 
+  // Some compatible providers ignore `stream: true` and answer with plain JSON.
+  // Read it whole so the adapter can parse a non-streamed completion.
+  const contentType = (headers['content-type'] ?? '').toLowerCase();
+  if (contentType.includes('application/json') && !contentType.includes('event-stream')) {
+    const rawText = await response.text().catch(() => '');
+    linked.cleanup();
+    const parsed = parseSseText(rawText);
+    const events = (async function* () {
+      for (const event of parsed) yield event;
+    })();
+    return { status: response.status, ok: true, headers, mode: 'buffered', events, rawText };
+  }
+
   const body = response.body;
   const events = (async function* () {
     const reader = body.getReader();

@@ -1,0 +1,63 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-win-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows installer + portable
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile=false
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build web bundle
+        run: pnpm build:web
+
+      - name: Package Windows (NSIS installer + portable exe)
+        run: npx electron-builder --win --publish never
+        env:
+          # No code signing certificate in CI: produce unsigned artifacts honestly.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ''
+
+      - name: List release artifacts
+        run: Get-ChildItem release | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mitti-windows-x64
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/*.yml
+          if-no-files-found: error
+          retention-days: 14

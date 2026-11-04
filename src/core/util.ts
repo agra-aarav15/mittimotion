@@ -47,6 +47,16 @@ export function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/** Clamp a single clip duration to the allowed range. */
+export function clampClipDuration(duration: number): number {
+  return roundTime(clamp(duration, MIN_CLIP_DURATION, MAX_CLIP_DURATION));
+}
+
+/** Clamp a playback speed to the allowed range. */
+export function clampSpeed(speed: number): number {
+  return clamp(speed, MIN_SPEED, MAX_SPEED);
+}
+
 /**
  * Structural equality for project data. The model is plain JSON-compatible
  * objects, so a canonical JSON string is a safe and cheap comparison.

@@ -55,6 +55,8 @@ export interface PlaybackClock {
   play(): void;
   pause(): void;
   seek(time: number): void;
+  /** move by whole frames at the project fps (negative = backwards) */
+  stepFrames(frames: number): void;
   subscribe(listener: (time: number, playing: boolean) => void): () => void;
   dispose(): void;
 }

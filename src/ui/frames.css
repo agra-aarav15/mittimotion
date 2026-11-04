@@ -1,0 +1,32 @@
+/* Frames: aspect boxes, preset diagrams, drawn program-monitor still. */
+.mm-aspect {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+.mm-aspect > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mm-monitor {
+  background: var(--ink-2);
+  border: var(--stroke) solid var(--line);
+  overflow: hidden;
+}
+
+.mm-previewstill {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mm-aspectdiagram {
+  display: block;
+  color: var(--fg-muted);
+}
+.mm-aspectdiagram.is-active {
+  color: var(--fg);
+}

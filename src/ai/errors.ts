@@ -205,8 +205,10 @@ export function truncate(text: string, max: number): string {
 /** Reported to the planner/UI when every candidate provider failed. */
 export class PlanFailedError extends AiError {
   readonly attempts: { providerId: string; model: string; error: AiError }[];
+  /** per-provider issues collected on the way (missing keys, repairs, ...) */
+  readonly warnings: string[];
 
-  constructor(attempts: { providerId: string; model: string; error: AiError }[]) {
+  constructor(attempts: { providerId: string; model: string; error: AiError }[], warnings: string[] = []) {
     const first = attempts[0]?.error;
     const summary = attempts.length
       ? attempts.map((a) => `${a.providerId}: ${a.error.kind}`).join(', ')
@@ -217,5 +219,6 @@ export class PlanFailedError extends AiError {
     });
     this.name = 'PlanFailedError';
     this.attempts = attempts;
+    this.warnings = warnings;
   }
 }

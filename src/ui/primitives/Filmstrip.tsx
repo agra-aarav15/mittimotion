@@ -41,7 +41,6 @@ export function FrameStill({
   const shape = '#2c2c2c';
   const shape2 = '#3a3a3a';
   const line = 'rgba(242,240,234,0.22)';
-  const paper = 'rgba(242,240,234,0.82)';
 
   return (
     <svg
@@ -84,25 +83,19 @@ export function FrameStill({
           <path d="M0 70 H160" stroke="rgba(242,240,234,0.1)" strokeWidth="0.7" />
         </>
       ) : (
-        // type / texture: big index and rule pattern
+        // texture: rule pattern, ring and ruled band
         <>
           {Array.from({ length: 9 }, (_, i) => (
             <path key={i} d={`M0 ${10 + i * 9} H160`} stroke="rgba(242,240,234,0.07)" strokeWidth="0.7" />
           ))}
           <rect x="0" y="52" width="160" height="38" fill="rgba(0,0,0,0.35)" />
-          <text
-            x="118"
-            y="80"
-            textAnchor="end"
-            fill={paper}
-            style={{ fontFamily: 'var(--font-mono)', fontSize: 30, letterSpacing: '-0.04em' }}
-          >
-            {String((index ?? 1) * 3 + 1).padStart(2, '0')}
-          </text>
-          <path d="M8 62 h44" stroke={line} strokeWidth="0.8" />
+          <circle cx={44 + a * 72} cy={38 + b * 14} r={13 + c * 9} fill="none" stroke="rgba(242,240,234,0.18)" strokeWidth="1.2" />
+          <circle cx={44 + a * 72} cy={38 + b * 14} r={4 + c * 2} fill={shape2} />
+          <path d={`M8 78 h${22 + a * 30}`} stroke={line} strokeWidth="0.8" />
+          <path d={`M${120 - b * 22} 90 L${96 + a * 18} ${44 + c * 16} L160 90`} fill="rgba(0,0,0,0.22)" />
         </>
       )}
-      {index != null && variant !== 3 ? (
+      {index != null ? (
         <text
           x="8"
           y="84"
@@ -119,24 +112,33 @@ export function FrameStill({
 export interface FilmstripProps {
   seed?: number;
   frames?: number;
-  /** px */
-  height?: number;
+  /** px height; defaults to filling the container */
+  height?: number | string;
   className?: string;
   showPerforations?: boolean;
+  /** frame index burn-in; off for tiny timeline strips */
+  showIndex?: boolean;
 }
 
 /**
  * A strip of drawn frames with film perforations. Timeline clips and media
  * tiles use it so the editor reads like film, not coloured rectangles.
  */
-export function Filmstrip({ seed = 1, frames = 6, height = 44, className, showPerforations = true }: FilmstripProps) {
+export function Filmstrip({
+  seed = 1,
+  frames = 6,
+  height = '100%',
+  className,
+  showPerforations = true,
+  showIndex = true,
+}: FilmstripProps) {
   return (
     <div className={`mm-filmstrip ${className ?? ''}`.trim()} style={{ height }}>
       {showPerforations ? <span className="mm-filmstrip__perfs mm-filmstrip__perfs--top" aria-hidden="true" /> : null}
       <div className="mm-filmstrip__frames">
         {Array.from({ length: frames }, (_, i) => (
           <span className="mm-filmstrip__frame" key={i}>
-            <FrameStill seed={seed + i * 13} index={i + 1} />
+            <FrameStill seed={seed + i * 13} index={showIndex ? i + 1 : undefined} />
           </span>
         ))}
       </div>

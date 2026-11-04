@@ -5,8 +5,7 @@
  * WHICH shell we are running in and what that shell can honestly do.
  */
 import type { PlatformOS } from './types';
-import type { PlatformCapabilities, SecretStorageKind } from './extras';
-import type { AppPlatform } from './extras';
+import type { AppPlatform, PlatformCapabilities, SecretStorageKind } from './extras';
 
 export type ShellKind = 'electron' | 'capacitor' | 'web';
 
@@ -69,22 +68,17 @@ export function mapOs(rawPlatform: string | undefined): PlatformOS {
   return 'linux';
 }
 
-/** True when the OS string is outside the shipped targets (macOS/other). */
+/** Returns the raw unsupported OS name (e.g. 'darwin') so the UI can label it honestly. */
 export function unsupportedOs(rawPlatform: string | undefined): string | undefined {
   const p = (rawPlatform || '').toLowerCase();
+  if (!p || p === 'web') return undefined;
   if (p === 'darwin' || p === 'mac' || p === 'macos') return 'darwin';
-  if (!p) return undefined;
-  if (p === 'win32' || p === 'windows' || p === 'linux' || p === 'android' || p === 'web') return undefined;
+  if (p === 'win32' || p === 'windows' || p === 'linux' || p === 'android') return undefined;
   return p;
 }
 
-function hasFileSystemAccessPick(): boolean {
-  const w = win() as (Window & { showOpenFilePicker?: unknown }) | null;
-  return !!w && typeof (w as unknown as { showOpenFilePicker?: unknown }).showOpenFilePicker === 'function';
-}
-
 function hasFileSystemAccessSave(): boolean {
-  const w = win() as (Window & { showSaveFilePicker?: unknown }) | null;
+  const w = win();
   return !!w && typeof (w as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker === 'function';
 }
 
@@ -99,6 +93,7 @@ function secretStorageFor(shell: ShellKind): SecretStorageKind {
  * `bridge` is used to report whether optional streaming/multipart are actually wired.
  */
 export function buildCapabilities(bridge: AppPlatform, shell: ShellKind = detectShell()): PlatformCapabilities {
+  const unsupported = unsupportedOs(bridge.rawPlatform);
   const mediaProtocol =
     shell === 'electron' ? 'mitti-media' : shell === 'capacitor' ? 'capacitor-file' : 'blob-url';
   return {
@@ -106,13 +101,15 @@ export function buildCapabilities(bridge: AppPlatform, shell: ShellKind = detect
     isDesktop: bridge.info.isDesktop,
     isMobile: bridge.info.isMobile,
     webCodecs: bridge.info.webCodecs,
-    canPickMedia: shell === 'electron' || shell === 'capacitor' ? true : hasFileSystemAccessPick(),
+    // Every web runtime can open a file picker (File System Access API or <input type=file>).
+    canPickMedia: true,
+    // "Save" means writing back to a user-chosen file, which needs the File System Access API.
     canSaveFiles: shell === 'electron' || shell === 'capacitor' ? true : hasFileSystemAccessSave(),
     canRevealFiles: shell === 'electron',
     httpStreaming: typeof bridge.httpSse === 'function',
     httpMultipart: typeof bridge.httpForm === 'function',
     secretStorage: secretStorageFor(shell),
     mediaProtocol,
-    ...(unsupportedOs(bridge.info.os === 'linux' ? undefined : undefined) ? {} : {}),
+    ...(unsupported ? { unsupportedPlatform: unsupported } : {}),
   };
 }

@@ -214,6 +214,34 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   background: '#000000',
 };
 
+export const DEFAULT_FONT_FAMILY =
+  "'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif";
+
+export const DEFAULT_TEXT_STYLE: TextStyle = {
+  text: 'Text',
+  fontFamily: DEFAULT_FONT_FAMILY,
+  fontSize: 96,
+  fontWeight: 600,
+  align: 'center',
+  color: '#f2f0ea',
+  lineHeight: 1.08,
+  letterSpacing: -1,
+  background: null,
+  padding: 12,
+  shadow: false,
+  uppercase: false,
+};
+
+export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
+  preset: 'clean',
+  fontSize: 64,
+  color: '#f2f0ea',
+  background: null,
+  highlightColor: null,
+  positionY: 0.86,
+  uppercase: false,
+};
+
 export const DEFAULT_TRACKS: Track[] = [
   { id: 'caption', kind: 'caption', name: 'Captions', muted: false, hidden: false, locked: false, height: 44 },
   { id: 'overlay', kind: 'overlay', name: 'Overlay', muted: false, hidden: false, locked: false, height: 56 },
