@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MittiMotion</string>
+    <string name="title_activity_main">MittiMotion</string>
+    <string name="package_name">dev.aarav.mittimotion</string>
+    <string name="custom_url_scheme">dev.aarav.mittimotion</string>
+</resources>

@@ -1,0 +1,151 @@
+/*
+ * MittiMotion design tokens.
+ * Direction: the owner's portfolio (aarav.runs-on.dev) - monochrome, editorial,
+ * hairline rules, film grain, Bricolage Grotesque, one job per pixel.
+ * ui-design owns this file. Keep it honest: no decorative colour.
+ *
+ * Colour policy: the interface is ink + paper only. --danger/--success/--warning
+ * appear exclusively when they carry meaning (record, error, validated state).
+ * Media content is the only other place colour is allowed, and it comes from the
+ * media itself, never from chrome.
+ */
+:root {
+  color-scheme: dark;
+
+  /* ---------- surfaces ---------- */
+  --ink: #080808;
+  --ink-2: #0b0b0b;
+  --ink-3: #050505;
+  --panel: #0f0f0f;
+  --panel-2: #121212;
+  --panel-3: #161616;
+  --raised: #171717;
+  --raised-2: #1d1d1d;
+  --hover: rgba(242, 240, 234, 0.045);
+  --active: rgba(242, 240, 234, 0.085);
+  --paper: #f2f0ea;
+  --paper-2: #e6e3da;
+  --paper-3: #d5d1c6;
+  --scrim: rgba(5, 5, 5, 0.74);
+
+  /* ---------- text ---------- */
+  --fg: #f2f0ea;
+  --fg-2: #cfcdc5;
+  --fg-dim: #aaa9a2;
+  --fg-muted: #7d7c76;
+  --fg-faint: #555450;
+  --fg-inverse: #080808;
+
+  /* ---------- lines ---------- */
+  --line: rgba(242, 240, 234, 0.12);
+  --line-strong: rgba(242, 240, 234, 0.32);
+  --line-bright: rgba(242, 240, 234, 0.55);
+  --line-faint: rgba(242, 240, 234, 0.06);
+  --line-dashed: rgba(242, 240, 234, 0.2);
+
+  /* ---------- semantic only - never decorative ---------- */
+  --danger: #ff5a3c;
+  --danger-soft: rgba(255, 90, 60, 0.12);
+  --success: #7fe0a0;
+  --success-soft: rgba(127, 224, 160, 0.12);
+  --warning: #e8c07a;
+  --warning-soft: rgba(232, 192, 122, 0.12);
+  --record: #ff5a3c;
+
+  /* ---------- type families ---------- */
+  --font-ui: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+
+  /* ---------- type scale ---------- */
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  --text-3xl: 34px;
+  --text-4xl: 46px;
+  --text-5xl: 64px;
+  --text-6xl: 88px;
+  --leading-none: 0.92;
+  --leading-tight: 1.03;
+  --leading-snug: 1.18;
+  --leading-normal: 1.45;
+  --tracking-tighter: -0.045em;
+  --tracking-tight: -0.028em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.08em;
+  --tracking-wider: 0.14em;
+  --weight-body: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* ---------- motion ---------- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-io: cubic-bezier(0.76, 0, 0.24, 1);
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-slow: 320ms;
+  --dur-slower: 560ms;
+
+  /* ---------- geometry ---------- */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --space-9: 96px;
+  --space-10: 128px;
+  --stroke: 1px;
+  --stroke-strong: 1.5px;
+
+  /* ---------- layout ---------- */
+  --topbar-h: 52px;
+  --statusbar-h: 24px;
+  --timeline-h: 296px;
+  --rail-w: 56px;
+  --panel-w: 312px;
+  --inspector-w: 300px;
+  --track-head-w: 172px;
+  --timeline-toolbar-h: 38px;
+  --ruler-h: 26px;
+  --content-max: 1440px;
+  --gutter: var(--space-5);
+  --touch-min: 32px;
+
+  /* ---------- z ---------- */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-overlay: 40;
+  --z-dialog: 50;
+  --z-toast: 60;
+  --z-tooltip: 70;
+
+  /* ---------- texture ---------- */
+  --grain-opacity: 0.035;
+  --grain-size: 160px;
+}
+
+/* Touch-first pointers get larger targets and no hover-only affordances. */
+@media (pointer: coarse) {
+  :root {
+    --touch-min: 44px;
+  }
+}
+
+@media (min-width: 1280px) {
+  :root {
+    --gutter: var(--space-6);
+  }
+}

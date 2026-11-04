@@ -1,0 +1,28 @@
+{
+  "appId": "dev.aarav.mittimotion",
+  "productName": "MittiMotion",
+  "copyright": "Copyright (C) 2026 Aarav Agrawal. AGPL-3.0-or-later.",
+  "directories": {
+    "output": "release"
+  },
+  "files": ["dist/**/*", "electron/**/*", "package.json"],
+  "asar": true,
+  "win": {
+    "target": [
+      { "target": "nsis", "arch": ["x64"] },
+      { "target": "portable", "arch": ["x64"] }
+    ],
+    "artifactName": "MittiMotion-${version}-win-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "perMachine": false,
+    "artifactName": "MittiMotion-Setup-${version}.${ext}"
+  },
+  "linux": {
+    "target": ["AppImage", "deb"],
+    "category": "AudioVideo",
+    "artifactName": "MittiMotion-${version}-linux-${arch}.${ext}"
+  }
+}
