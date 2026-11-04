@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = !app.isPackaged;
-const DEV_URL = 'http://127.0.0.1:5173';
+const DEV_URL = 'http://127.0.0.1:5174';
 
 protocol.registerSchemesAsPrivileged([
   {

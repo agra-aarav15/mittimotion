@@ -1,6 +1,11 @@
 # dependencies
 node_modules/
 
+# local logs
+*.log
+.devserver.log
+.install.log
+
 # builds
 dist/
 release/

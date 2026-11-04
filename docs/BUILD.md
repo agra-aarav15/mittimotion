@@ -52,7 +52,7 @@ JDK 21). No Android emulator and no Linux machine — Android is tested on a rea
 ## Commands
 
 ```bash
-pnpm dev              # Vite web app at http://127.0.0.1:5173 (only the Lead runs this)
+pnpm dev              # Vite web app at http://127.0.0.1:5174 (only the Lead runs this)
 pnpm typecheck        # tsc --noEmit
 pnpm test             # vitest run
 pnpm build:web        # production web build
@@ -61,7 +61,7 @@ pnpm fixtures         # generate tests/fixtures/*.mp4 with ffmpeg
 ```
 
 Never run `pnpm install` (Lead owns dependencies), `git commit` (Lead owns git), or start a second dev
-server on port 5173. Use `pnpm typecheck` + `pnpm test` to verify your own work.
+server on port 5174. Use `pnpm typecheck` + `pnpm test` to verify your own work.
 
 ## Repo layout and ownership (write scopes)
 

@@ -8,7 +8,7 @@
   "main": "electron/main.mjs",
   "scripts": {
     "dev": "vite",
-    "dev:desktop": "concurrently -k -n vite,electron -c auto \"vite\" \"wait-on tcp:5173 && electron .\"",
+    "dev:desktop": "concurrently -k -n vite,electron -c auto \"vite\" \"wait-on tcp:5174 && electron .\"",
     "typecheck": "tsc --noEmit",
     "build:web": "vite build",
     "build": "npm run typecheck && npm run build:web",
