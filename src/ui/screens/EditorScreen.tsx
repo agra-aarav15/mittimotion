@@ -17,6 +17,9 @@ import { EditorLeftPanel } from '@/ui/editor/EditorLeftPanel';
 import { PreviewStage } from '@/ui/editor/PreviewStage';
 import { Inspector } from '@/ui/editor/Inspector';
 import { Timeline } from '@/ui/editor/Timeline';
+import { AutoEditModal } from '@/ui/editor/AutoEditModal';
+import { useEditorStore } from '@/core/store';
+import { projectDuration } from '@/core/project';
 import '@/ui/editor/editor.css';
 
 export interface EditorScreenProps {
@@ -59,7 +62,9 @@ export default function EditorScreen({
   onOpenCaptions,
   onCommandPalette,
 }: EditorScreenProps) {
+  const storeProject = useEditorStore((s) => s.project);
   const [panel, setPanel] = useState<EditorPanelId>('media');
+  const [autoEditOpen, setAutoEditOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState(assets[0]?.id);
   const [selectedClipId, setSelectedClipId] = useState<string | undefined>('cl_02');
   const [playhead, setPlayhead] = useState(MOCK_PLAYHEAD_SEC);
@@ -68,6 +73,54 @@ export default function EditorScreen({
   const [showGuides, setShowGuides] = useState(true);
   const [quality, setQuality] = useState('Half');
   const [zoom, setZoom] = useState(14);
+
+  // Synchronize with store project when populated by the Auto-Editor or manual editing
+  const activeClips: UiClip[] = useMemo(() => {
+    if (storeProject && storeProject.clips.length > 0) {
+      return storeProject.clips.map((c) => ({
+        id: c.id,
+        trackId: c.trackId,
+        kind: c.kind as UiClip['kind'],
+        label: c.label || c.text?.text || (c.motion?.templateId ? c.motion.templateId.replace('-', ' ') : c.kind),
+        startSec: c.start,
+        durationSec: c.duration,
+        inSec: c.in,
+        hasKeyframes: Boolean(c.keyframes && Object.keys(c.keyframes).length > 0),
+        motionTemplateId: c.motion?.templateId,
+        seed: c.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0),
+      }));
+    }
+    return clips;
+  }, [storeProject, clips]);
+
+  const activeTracks: UiTrack[] = useMemo(() => {
+    if (storeProject && storeProject.tracks.length > 0) {
+      return storeProject.tracks.map((t) => ({
+        id: t.id,
+        kind: t.kind as UiTrack['kind'],
+        name: t.name,
+        height: t.height,
+        muted: t.muted,
+        locked: t.locked,
+      }));
+    }
+    return tracks;
+  }, [storeProject, tracks]);
+
+  const effectiveDuration = useMemo(() => {
+    if (storeProject && storeProject.clips.length > 0) {
+      return Math.max(durationSec, projectDuration(storeProject));
+    }
+    return durationSec;
+  }, [storeProject, durationSec]);
+
+  const beatMarkers = useMemo(() => {
+    const list: number[] = [];
+    for (let t = 0.8; t < effectiveDuration; t += 0.95) {
+      list.push(Math.round(t * 100) / 100);
+    }
+    return list;
+  }, [effectiveDuration]);
 
   /* UI-only demo clock. The real PlaybackClock comes from src/core/playback.ts. */
   useEffect(() => {
@@ -79,10 +132,10 @@ export default function EditorScreen({
       last = now;
       setPlayhead((current) => {
         const next = current + delta;
-        if (next >= durationSec) {
+        if (next >= effectiveDuration) {
           if (loop) return 0;
           setPlaying(false);
-          return durationSec;
+          return effectiveDuration;
         }
         return next;
       });
@@ -90,20 +143,20 @@ export default function EditorScreen({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, loop, durationSec]);
+  }, [playing, loop, effectiveDuration]);
 
-  const selectedClip = clips.find((clip) => clip.id === selectedClipId);
+  const selectedClip = activeClips.find((clip) => clip.id === selectedClipId);
 
   const activeCaption = useMemo(() => {
-    const caption = clips.find(
+    const caption = activeClips.find(
       (clip) =>
         clip.kind === 'caption' && playhead >= clip.startSec && playhead < clip.startSec + clip.durationSec,
     );
     return caption?.label.replace(/[“”]/g, '');
-  }, [clips, playhead]);
+  }, [activeClips, playhead]);
 
   const activeLowerThird = useMemo(() => {
-    const overlay = clips.find(
+    const overlay = activeClips.find(
       (clip) =>
         clip.kind === 'motion' &&
         clip.motionTemplateId === 'lower-third' &&
@@ -111,10 +164,10 @@ export default function EditorScreen({
         playhead < clip.startSec + clip.durationSec,
     );
     return overlay ? { title: 'AARAV AGRAWAL', subtitle: 'FILMMAKER' } : undefined;
-  }, [clips, playhead]);
+  }, [activeClips, playhead]);
 
   function seek(time: number) {
-    setPlayhead(Math.min(durationSec, Math.max(0, time)));
+    setPlayhead(Math.min(effectiveDuration, Math.max(0, time)));
   }
 
   function stepFrame(direction: 1 | -1) {
@@ -125,12 +178,13 @@ export default function EditorScreen({
   return (
     <div className="ed">
       <EditorTopBar
-        projectName={projectName}
+        projectName={storeProject?.name || projectName}
         aspectLabel={aspectLabel}
         resolution={resolution}
         fps={fps}
         onBackToLibrary={onBackToLibrary}
         onOpenExport={onOpenExport}
+        onOpenAutoEdit={() => setAutoEditOpen(true)}
         onCommandPalette={onCommandPalette}
       />
 
@@ -144,7 +198,7 @@ export default function EditorScreen({
         <EditorLeftPanel
           active={panel}
           assets={assets}
-          clips={clips}
+          clips={activeClips}
           selectedAssetId={selectedAssetId}
           playhead={playhead}
           fps={fps}
@@ -152,13 +206,14 @@ export default function EditorScreen({
           onOpenSettings={onOpenSettings}
           onOpenMotionStudio={onOpenMotionStudio}
           onOpenCaptions={onOpenCaptions}
+          onOpenAutoEdit={() => setAutoEditOpen(true)}
         />
         <PreviewStage
           ratio={ratio}
           resolution={resolution}
           fps={fps}
           timeSec={playhead}
-          durationSec={durationSec}
+          durationSec={effectiveDuration}
           playing={playing}
           loop={loop}
           showGuides={showGuides}
@@ -175,17 +230,20 @@ export default function EditorScreen({
       </div>
 
       <Timeline
-        tracks={tracks}
-        clips={clips}
-        durationSec={durationSec}
+        tracks={activeTracks}
+        clips={activeClips}
+        durationSec={effectiveDuration}
         fps={fps}
         playhead={playhead}
         selectedClipId={selectedClipId}
         zoom={zoom}
+        beatMarkers={beatMarkers}
         onSeek={seek}
         onSelectClip={setSelectedClipId}
         onZoomChange={setZoom}
       />
+
+      <AutoEditModal open={autoEditOpen} onClose={() => setAutoEditOpen(false)} />
     </div>
   );
 }

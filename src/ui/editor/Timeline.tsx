@@ -40,6 +40,7 @@ export interface TimelineProps {
   selectedClipId?: string;
   zoom: number;
   markers?: UiMarker[];
+  beatMarkers?: number[];
   onSeek: (timeSec: number) => void;
   onSelectClip: (clipId: string) => void;
   onZoomChange: (pxPerSecond: number) => void;
@@ -61,6 +62,7 @@ export function Timeline({
   selectedClipId,
   zoom,
   markers = MOCK_MARKERS,
+  beatMarkers,
   onSeek,
   onSelectClip,
   onZoomChange,
@@ -224,7 +226,7 @@ export function Timeline({
             style={{ width: contentWidth, minHeight: totalHeight + 26 }}
             onPointerDown={seekFromEvent}
           >
-            <Ruler durationSec={durationSec} zoom={zoom} />
+            <Ruler durationSec={durationSec} zoom={zoom} beatMarkers={beatMarkers} />
             <div className="edtl__lanes">
               {tracks.map((track) => {
                 const trackFlags = flags[track.id] ?? { muted: false, hidden: false, locked: false };
@@ -269,7 +271,7 @@ export function Timeline({
   );
 }
 
-function Ruler({ durationSec, zoom }: { durationSec: number; zoom: number }) {
+function Ruler({ durationSec, zoom, beatMarkers }: { durationSec: number; zoom: number; beatMarkers?: number[] }) {
   const ticks = useMemo(() => Array.from({ length: Math.ceil(durationSec) + 1 }, (_, i) => i), [durationSec]);
   return (
     <div className="edtl__ruler" style={{ width: durationSec * zoom + 96 }}>
@@ -285,6 +287,17 @@ function Ruler({ durationSec, zoom }: { durationSec: number; zoom: number }) {
           </span>
         );
       })}
+      {beatMarkers?.map((beat) => (
+        <span
+          key={beat}
+          className="edtl__beatmarker"
+          style={{ left: beat * zoom }}
+          title={`Beat: ${beat.toFixed(2)}s`}
+          aria-hidden="true"
+        >
+          <span className="edtl__beatmarker-dot" />
+        </span>
+      ))}
     </div>
   );
 }

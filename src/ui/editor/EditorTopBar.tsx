@@ -7,6 +7,7 @@ import {
   IconMore,
   IconRedo,
   IconUndo,
+  IconWand,
 } from '@/ui/icons';
 import './editor.css';
 
@@ -17,6 +18,7 @@ export interface EditorTopBarProps {
   fps: number;
   onBackToLibrary?: () => void;
   onOpenExport?: () => void;
+  onOpenAutoEdit?: () => void;
   onCommandPalette?: () => void;
 }
 
@@ -32,6 +34,7 @@ export function EditorTopBar({
   fps,
   onBackToLibrary,
   onOpenExport,
+  onOpenAutoEdit,
   onCommandPalette,
 }: EditorTopBarProps) {
   const { toast } = useToast();
@@ -68,6 +71,15 @@ export function EditorTopBar({
       </div>
 
       <div className="edtop__right">
+        <Button
+          variant="secondary"
+          size="sm"
+          className="edtop__autoedit-btn"
+          iconLeft={<IconWand size={14} />}
+          onClick={onOpenAutoEdit}
+        >
+          Auto-Edit
+        </Button>
         <button type="button" className="edtop__cmd" onClick={onCommandPalette} aria-label={`Command palette (${shortcutHint()})`}>
           <kbd className="mm-kbd">{shortcutHint()}</kbd>
         </button>

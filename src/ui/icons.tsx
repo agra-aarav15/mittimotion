@@ -550,6 +550,18 @@ export const IconFlip = (p: IconProps) => (
   </Icon>
 );
 
+export const IconWand = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m14.5 4.5 5 5L7.5 21.5 2.5 16.5 14.5 4.5ZM17.5 1.5v3M19 3h-3M4 1.5v3M5.5 3h-3M1.5 7.5h3M3 6v3" />
+  </Icon>
+);
+
+export const IconEqualizer = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 19v-6M4 9V5M12 19v-4M12 11V5M20 19v-8M20 7V5M2 13h4M10 15h4M18 11h4" />
+  </Icon>
+);
+
 
 /**
  * Wordmark: a paper step and a frame corner - a cut mark on a timeline.

@@ -9,10 +9,11 @@ import {
   IconMotion,
   IconSettings,
   IconTransition,
+  IconWand,
 } from '@/ui/icons';
 import './editor.css';
 
-export type EditorPanelId = 'media' | 'agent' | 'motion' | 'captions' | 'transitions';
+export type EditorPanelId = 'media' | 'autoedit' | 'agent' | 'motion' | 'captions' | 'transitions';
 
 interface RailItem {
   id: EditorPanelId | 'history' | 'settings';
@@ -22,6 +23,7 @@ interface RailItem {
 
 const TOOLS: RailItem[] = [
   { id: 'media', label: 'Media', icon: IconFilm },
+  { id: 'autoedit', label: 'Auto Edit', icon: IconWand },
   { id: 'agent', label: 'Agent', icon: IconAgent },
   { id: 'motion', label: 'Motion', icon: IconMotion },
   { id: 'captions', label: 'Captions', icon: IconCaptions },

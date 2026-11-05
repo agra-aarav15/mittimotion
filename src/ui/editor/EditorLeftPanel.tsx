@@ -36,7 +36,16 @@ import {
   IconSearch,
   IconText,
   IconTransition,
+  IconWand,
 } from '@/ui/icons';
+import {
+  MASTER_STYLES,
+  runMasterAutoEdit,
+  type MasterEditStyleId,
+} from '@/ai/masterEdit';
+import type { MediaAsset } from '@/core/types';
+import { MOCK_ASSETS } from '@/ui/mock';
+import { useEditorStore } from '@/core/store';
 import type { EditorPanelId } from './EditorRail';
 import './editor.css';
 
@@ -51,10 +60,12 @@ export interface EditorLeftPanelProps {
   onOpenSettings?: () => void;
   onOpenMotionStudio?: () => void;
   onOpenCaptions?: () => void;
+  onOpenAutoEdit?: () => void;
 }
 
 const PANEL_META: Record<EditorPanelId, { title: string; hint: string }> = {
   media: { title: 'Media', hint: 'Project bin' },
+  autoedit: { title: 'Auto Edit', hint: 'Filmora-grade styles' },
   agent: { title: 'Agent', hint: 'Plan & chat' },
   motion: { title: 'Motion', hint: 'Templates' },
   captions: { title: 'Captions', hint: 'Type & timing' },
@@ -79,6 +90,7 @@ export function EditorLeftPanel({
   onOpenSettings,
   onOpenMotionStudio,
   onOpenCaptions,
+  onOpenAutoEdit,
 }: EditorLeftPanelProps) {
   const meta = PANEL_META[active];
   const count =
@@ -110,8 +122,16 @@ export function EditorLeftPanel({
             onSelectAsset={onSelectAsset}
           />
         ) : null}
+        {active === 'autoedit' ? (
+          <AutoEditRailPanel onOpenAutoEdit={onOpenAutoEdit} />
+        ) : null}
         {active === 'agent' ? (
-          <AgentPanel playhead={playhead} fps={fps} onOpenSettings={onOpenSettings} />
+          <AgentPanel
+            playhead={playhead}
+            fps={fps}
+            onOpenSettings={onOpenSettings}
+            onOpenAutoEdit={onOpenAutoEdit}
+          />
         ) : null}
         {active === 'motion' ? <MotionPanel onOpenMotionStudio={onOpenMotionStudio} /> : null}
         {active === 'captions' ? (
@@ -218,16 +238,124 @@ function MediaPanel({
   );
 }
 
+/* -------------------------------- Auto-Edit ------------------------------- */
+
+function AutoEditRailPanel({ onOpenAutoEdit }: { onOpenAutoEdit?: () => void }) {
+  const { toast } = useToast();
+  const project = useEditorStore((s) => s.project);
+  const applyEditPlan = useEditorStore((s) => s.applyEditPlan);
+  const [selectedStyle, setSelectedStyle] = useState<MasterEditStyleId>('viral-beat-sync');
+  const [isApplying, setIsApplying] = useState(false);
+
+  const handleQuickCut = async (styleId: MasterEditStyleId) => {
+    let targetProject = project;
+    if (targetProject.media.length === 0) {
+      const sampleMedia: MediaAsset[] = MOCK_ASSETS.map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        name: a.name,
+        fileName: a.name.toLowerCase(),
+        duration: a.durationSec,
+        width: a.width ?? 1080,
+        height: a.height ?? 1920,
+        fps: a.fps ?? 30,
+        hasAudio: a.hasAudio ?? true,
+        importedAt: Date.now(),
+      }));
+      targetProject = { ...targetProject, media: sampleMedia };
+      useEditorStore.setState((state) => ({
+        project: { ...state.project, media: sampleMedia },
+      }));
+    }
+    setIsApplying(true);
+    try {
+      const res = await runMasterAutoEdit(targetProject, { styleId });
+      const outcome = applyEditPlan(res.plan);
+      if (outcome.ok) {
+        toast({ message: `Master Edit Applied: ${res.summary}`, tone: 'success' });
+      } else {
+        toast(`Edit plan issues: ${outcome.issues.join('; ')}`);
+      }
+    } catch (e) {
+      toast({ message: `Failed to cut: ${e instanceof Error ? e.message : String(e)}`, tone: 'danger' });
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  return (
+    <div className="panelstack">
+      <div className="conncard" style={{ borderColor: 'rgba(231,255,58,0.25)' }}>
+        <div className="conncard__row">
+          <IconWand size={16} style={{ color: '#e7ff3a' }} />
+          <p className="conncard__title" style={{ color: '#e7ff3a' }}>Master Auto-Editor</p>
+          <Tag tone="outline">Dual Engine</Tag>
+        </div>
+        <p className="conncard__note">
+          Filmora-grade intelligent cutting for full videos and clips. Works with free AI models or offline with local film grammar.
+        </p>
+        <Button
+          variant="primary"
+          size="sm"
+          iconLeft={<IconWand size={14} />}
+          onClick={onOpenAutoEdit}
+        >
+          Open Master Studio
+        </Button>
+      </div>
+
+      <div className="panel-blockhead">
+        <span className="t-eyebrow">Master Editing Styles</span>
+      </div>
+
+      <div className="aestyle-mini-list">
+        {(Object.keys(MASTER_STYLES) as MasterEditStyleId[]).map((id) => {
+          const desc = MASTER_STYLES[id];
+          const isSelected = selectedStyle === id;
+          return (
+            <div
+              key={id}
+              className={`aestyle-mini ${isSelected ? 'is-selected' : ''}`}
+              onClick={() => setSelectedStyle(id)}
+            >
+              <div className="aestyle-mini__head">
+                <span className="aestyle-mini__name">{desc.name}</span>
+                <span className="aestyle-mini__tag t-mono">{desc.recommendedAspect}</span>
+              </div>
+              <p className="aestyle-mini__desc">{desc.tagline}</p>
+              <div className="aestyle-mini__actions">
+                <Button
+                  variant={isSelected ? 'primary' : 'ghost'}
+                  size="sm"
+                  disabled={isApplying}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleQuickCut(id);
+                  }}
+                >
+                  {isApplying && isSelected ? 'Cutting...' : 'Cut with this style'}
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /* --------------------------------- Agent ---------------------------------- */
 
 function AgentPanel({
   playhead,
   fps,
   onOpenSettings,
+  onOpenAutoEdit,
 }: {
   playhead: number;
   fps: number;
   onOpenSettings?: () => void;
+  onOpenAutoEdit?: () => void;
 }) {
   const { toast } = useToast();
   const [prompt, setPrompt] = useState('');
@@ -270,6 +398,7 @@ function AgentPanel({
       </div>
       <ul className="agentactions">
         {[
+          { id: 'autoedit', label: 'Master Auto-Edit', icon: IconWand, note: 'Filmora-grade styles & cuts', onClick: onOpenAutoEdit },
           { id: 'plan', label: 'Plan a cut', icon: IconScissors, note: 'send the timeline to a planner model' },
           { id: 'captions', label: 'Caption the edit', icon: IconCaptions, note: 'needs a transcription provider' },
           { id: 'motion', label: 'Add motion', icon: IconMotion, note: 'pick a template, validate params' },
@@ -280,7 +409,10 @@ function AgentPanel({
               <button
                 type="button"
                 className="agentaction"
-                onClick={() => toast(`${action.label} needs a provider key. Add one in Settings.`)}
+                onClick={() => {
+                  if (action.onClick) action.onClick();
+                  else toast(`${action.label} needs a provider key. Add one in Settings.`);
+                }}
               >
                 <span className="agentaction__icon">
                   <Glyph size={15} />

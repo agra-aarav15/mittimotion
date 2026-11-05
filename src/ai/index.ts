@@ -82,3 +82,6 @@ export * from './providers';
 
 // typed services + React hooks for screens
 export * from './react';
+
+// master auto-editor (Filmora-grade styles + dual-engine)
+export * from './masterEdit';

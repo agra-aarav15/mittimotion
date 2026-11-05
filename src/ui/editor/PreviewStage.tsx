@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { MonitorFrame, PreviewStill } from '@/ui/frames';
 import type { Ratio } from '@/ui/frames';
 import { IconButton, Select, Timecode, Tooltip } from '@/ui/primitives';
 import {
+  IconEqualizer,
   IconFullscreen,
   IconGrid,
   IconLoop,
@@ -10,6 +12,7 @@ import {
   IconStepBack,
   IconStepForward,
 } from '@/ui/icons';
+import { VuMeter } from './VuMeter';
 import './editor.css';
 
 export interface PreviewStageProps {
@@ -54,16 +57,29 @@ export function PreviewStage({
   onToggleGuides,
   onQualityChange,
 }: PreviewStageProps) {
+  const [showVu, setShowVu] = useState(true);
   const progress = durationSec > 0 ? Math.min(1, Math.max(0, timeSec / durationSec)) : 0;
 
   return (
     <section className="edstage" aria-label="Program monitor">
       <div className="edstage__meta">
-        <span className="t-eyebrow">Program</span>
+        <span className="edstage__broadcast-badge t-mono">
+          <span className={`edstage__recdot ${playing ? 'is-live' : ''}`} aria-hidden="true" />
+          {playing ? 'ON AIR' : 'MASTER MONITOR'}
+        </span>
         <span className="edstage__metadim t-meta">
           {ratio.replace(':', '×')} · {resolution} · {fps} fps
         </span>
         <span className="u-spacer" />
+        <Tooltip label="Toggle stereo VU peak meters" side="bottom">
+          <IconButton
+            label="Toggle stereo VU peak meters"
+            size="sm"
+            active={showVu}
+            icon={<IconEqualizer size={14} />}
+            onClick={() => setShowVu((v) => !v)}
+          />
+        </Tooltip>
         <span className="edstage__qualityreadout t-mono">{quality}</span>
         <Tooltip label="Toggle safe guides" side="bottom">
           <IconButton
@@ -77,15 +93,22 @@ export function PreviewStage({
       </div>
 
       <div className="edstage__canvas">
-        <MonitorFrame ratio={ratio} className="edstage__frame">
-          <PreviewStill
-            timecode={`${formatTc(timeSec, fps)}`}
-            caption={caption}
-            lowerThird={lowerThird}
-            showGuides={showGuides}
+        <div className="edstage__ambient-wrap">
+          <div
+            className={`edstage__ambient-bloom ${playing ? 'is-active' : ''}`}
+            aria-hidden="true"
           />
-          <div className="grain" aria-hidden="true" />
-        </MonitorFrame>
+          <MonitorFrame ratio={ratio} className="edstage__frame">
+            <PreviewStill
+              timecode={`${formatTc(timeSec, fps)}`}
+              caption={caption}
+              lowerThird={lowerThird}
+              showGuides={showGuides}
+            />
+            <div className="grain" aria-hidden="true" />
+          </MonitorFrame>
+        </div>
+        {showVu ? <VuMeter playing={playing} timeSec={timeSec} /> : null}
       </div>
 
       <div className="edtransport">

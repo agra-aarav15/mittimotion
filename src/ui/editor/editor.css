@@ -1372,3 +1372,272 @@
     display: none;
   }
 }
+
+/* -------------------- Obsidian Pro Broadcast: Ambient & VU ------------------- */
+
+.edstage__ambient-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  max-height: 100%;
+  max-width: 100%;
+}
+
+.edstage__ambient-bloom {
+  position: absolute;
+  inset: -28px -36px;
+  border-radius: 28px;
+  background: radial-gradient(ellipse at center, rgba(231, 255, 58, 0.06) 0%, rgba(13, 17, 23, 0.5) 60%, transparent 85%);
+  filter: blur(40px);
+  pointer-events: none;
+  opacity: 0.5;
+  transition: opacity 0.4s var(--ease-out), filter 0.4s var(--ease-out);
+  z-index: 0;
+}
+
+.edstage__ambient-bloom.is-active {
+  opacity: 0.88;
+  filter: blur(48px);
+  background: radial-gradient(ellipse at center, rgba(231, 255, 58, 0.09) 0%, rgba(24, 38, 56, 0.6) 60%, transparent 90%);
+}
+
+.edstage__broadcast-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  font-size: 9px;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg);
+  background: var(--raised);
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+}
+
+.edstage__recdot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.edstage__recdot.is-live {
+  background: var(--danger);
+  box-shadow: 0 0 8px var(--danger);
+  animation: pulse-red 1.6s infinite ease-in-out;
+}
+
+@keyframes pulse-red {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
+}
+
+/* ----------------------------- Stereo VU Peak Meter ---------------------------- */
+
+.vumeter {
+  flex: none;
+  width: 54px;
+  margin-left: var(--space-3);
+  height: 100%;
+  max-height: 480px;
+  background: var(--ink);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.6), 0 10px 30px rgba(0, 0, 0, 0.35);
+  user-select: none;
+}
+
+.vumeter__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line-faint);
+  padding-bottom: 4px;
+}
+
+.vumeter__title {
+  font-size: 8px;
+  color: var(--fg-muted);
+  letter-spacing: 0.05em;
+}
+
+.vumeter__clip {
+  font-size: 7px;
+  padding: 1px 3px;
+  border-radius: 2px;
+  color: var(--fg-faint);
+  background: var(--raised);
+  font-weight: var(--weight-medium);
+}
+
+.vumeter__clip.is-active {
+  color: #fff;
+  background: var(--danger);
+  box-shadow: 0 0 6px var(--danger);
+}
+
+.vumeter__body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 14px 10px 10px;
+  gap: 4px;
+  align-items: stretch;
+}
+
+.vumeter__scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  padding-right: 2px;
+}
+
+.vumeter__db {
+  font-size: 7px;
+  line-height: 1;
+  color: var(--fg-faint);
+}
+
+.vumeter__channel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  height: 100%;
+}
+
+.vumeter__track {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  background: #050505;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.vumeter__fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: linear-gradient(to top, #2bd97c 0%, #7fe0a0 60%, #e8c07a 80%, #ff5a3c 96%);
+  transition: height 0.04s ease-out;
+  border-radius: 1px;
+}
+
+.vumeter__peakline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 4px #ffffff;
+  pointer-events: none;
+}
+
+.vumeter__chlabel {
+  font-size: 8px;
+  color: var(--fg-muted);
+  line-height: 1;
+}
+
+.vumeter__footer {
+  font-size: 7px;
+  text-align: center;
+  color: var(--fg-faint);
+  border-top: 1px solid var(--line-faint);
+  padding-top: 3px;
+}
+
+/* ----------------------------- Beat Markers on Ruler ---------------------------- */
+
+.edtl__beatmarker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(231, 255, 58, 0.35);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.edtl__beatmarker-dot {
+  position: absolute;
+  top: 2px;
+  left: -2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #e7ff3a;
+  box-shadow: 0 0 6px #e7ff3a;
+}
+
+/* -------------------------- Auto-Edit Mini Rail Cards -------------------------- */
+
+.aestyle-mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.aestyle-mini {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-faint);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.aestyle-mini:hover {
+  background: var(--raised);
+  border-color: var(--line);
+}
+
+.aestyle-mini.is-selected {
+  border-color: #e7ff3a;
+  background: var(--raised-2);
+}
+
+.aestyle-mini__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.aestyle-mini__name {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+}
+
+.aestyle-mini__tag {
+  font-size: 9px;
+  color: var(--fg-muted);
+}
+
+.aestyle-mini__desc {
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-bottom: 8px;
+  line-height: 1.3;
+}
+
+.aestyle-mini__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
