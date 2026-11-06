@@ -50,7 +50,7 @@
 
 .mtfilter__chip.is-active {
   color: var(--fg);
-  border-color: #e7ff3a;
+  border-color: var(--paper);
 }
 
 .mtscreen__grid {
@@ -85,7 +85,7 @@
 }
 
 .mtcard.is-selected {
-  border-color: #e7ff3a;
+  border-color: var(--paper);
   background: var(--raised-2);
 }
 

@@ -124,10 +124,6 @@ export function PreviewStage({
 
       <div className="edstage__canvas">
         <div className="edstage__ambient-wrap">
-          <div
-            className={`edstage__ambient-bloom ${playing ? 'is-active' : ''}`}
-            aria-hidden="true"
-          />
           <MonitorFrame ratio={ratio} className="edstage__frame">
             {project ? (
               <PreviewCanvas

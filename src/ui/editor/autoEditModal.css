@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------------------
- * Master Auto-Editor Modal Styling (Obsidian Pro Broadcast Console)
+ * Auto-Editor Modal Styling (Quiet Monochrome Broadcast)
  * ------------------------------------------------------------------------- */
 
 .aemodal-dialog .mm-dialog {
@@ -7,7 +7,7 @@
   width: 95vw;
   background: var(--ink);
   border: 1px solid var(--line);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.8), 0 0 1px rgba(255, 255, 255, 0.2);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.8), 0 0 1px rgba(255, 255, 255, 0.15);
   border-radius: var(--radius);
   overflow: hidden;
   padding: 0;
@@ -41,22 +41,23 @@
 
 .aemodal__kicker {
   font-size: 10px;
-  letter-spacing: 0.1em;
-  color: #e7ff3a;
+  letter-spacing: 0.12em;
+  color: var(--fg-muted);
   font-weight: var(--weight-medium);
 }
 
 .aemodal__title {
-  font-size: 24px;
+  font-size: 22px;
   line-height: 1.15;
   font-weight: var(--weight-medium);
   letter-spacing: var(--tracking-tight);
 }
 
 .aemodal__desc {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--fg-dim);
-  margin-top: 2px;
+  margin-top: 3px;
+  line-height: 1.4;
 }
 
 .aemodal__close {
@@ -118,7 +119,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s ease;
+  transition: border-color 0.15s ease, background 0.15s ease;
   position: relative;
 }
 
@@ -129,8 +130,7 @@
 
 .aestyle-card.is-selected {
   background: var(--raised-2);
-  border-color: #e7ff3a;
-  box-shadow: 0 0 16px rgba(231, 255, 58, 0.12);
+  border-color: var(--paper);
 }
 
 .aestyle-card__top {
@@ -151,8 +151,8 @@
 }
 
 .aestyle-card.is-selected .aestyle-card__badge {
-  color: #e7ff3a;
-  border-color: rgba(231, 255, 58, 0.3);
+  color: var(--fg);
+  border-color: var(--line-strong);
 }
 
 .aestyle-card__check {
@@ -162,8 +162,8 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #e7ff3a;
-  color: #000;
+  background: var(--paper);
+  color: var(--ink);
 }
 
 .aestyle-card__name {
@@ -176,15 +176,14 @@
 .aestyle-card__tagline {
   font-size: 11px;
   font-family: var(--font-mono);
-  color: #e7ff3a;
+  color: var(--fg-dim);
   margin-bottom: 6px;
-  opacity: 0.9;
 }
 
 .aestyle-card__desc {
   font-size: 11px;
   line-height: 1.4;
-  color: var(--fg-dim);
+  color: var(--fg-muted);
 }
 
 /* Settings columns */
@@ -233,7 +232,7 @@
 
 .aemodal__stage-title {
   font-size: 11px;
-  color: #e7ff3a;
+  color: var(--fg);
 }
 
 .aemodal__stage-pct {

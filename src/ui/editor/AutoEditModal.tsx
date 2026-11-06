@@ -1,7 +1,7 @@
 /**
- * Master Auto-Editor Modal (Filmora-grade smart cutting & montage studio).
+ * Master Auto-Editor Modal.
  *
- * Provides a luxury obsidian broadcast interface for automatic full-video editing:
+ * Provides a broadcast-grade console for automatic sequence generation:
  * - 4 Master Styles (Viral Beat-Sync, Cinematic Documentary, Talking-Head, Hype Trailer)
  * - Pacing, J/L-Cut audio leads, simulated B-camera punch-ins, audio ducking
  * - Dual-engine execution: free models + instant offline film grammar fallback
@@ -23,6 +23,7 @@ import {
   IconCheck,
   IconClose,
   IconFilm,
+  IconImport,
   IconWand,
 } from '@/ui/icons';
 import {
@@ -34,8 +35,7 @@ import {
   type MasterPacing,
 } from '@/ai/masterEdit';
 import { useEditorStore } from '@/core/store';
-import type { MediaAsset } from '@/core/types';
-import { MOCK_ASSETS } from '@/ui/mock';
+import { pickAndImportMedia } from '@/ui/media/pickAndImport';
 import './autoEditModal.css';
 
 export interface AutoEditModalProps {
@@ -46,16 +46,17 @@ export interface AutoEditModalProps {
 }
 
 const STAGE_LABELS: Record<MasterEditStage, string> = {
-  'analyzing-audio': '1/4 Analyzing acoustic dynamics & beat onsets...',
-  'mapping-scenes': '2/4 Mapping scene cuts & visual energy...',
-  'applying-film-grammar': '3/4 Applying film grammar (J-cuts, punch-ins, ducking)...',
-  'generating-plan': '3/4 Prompting free AI co-pilot...',
-  complete: '4/4 Master edit assembled and ready on timeline.',
+  'analyzing-audio': '1/4 Analyzing acoustic dynamics & beat onsets…',
+  'mapping-scenes': '2/4 Mapping scene cuts & visual energy…',
+  'applying-film-grammar': '3/4 Applying film grammar (J-cuts, punch-ins, ducking)…',
+  'generating-plan': '3/4 Prompting AI co-pilot…',
+  complete: '4/4 Sequence assembled on timeline.',
 };
 
 export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
   const { toast } = useToast();
   const project = useEditorStore((s) => s.project);
+  const addMedia = useEditorStore((s) => s.addMedia);
   const applyEditPlan = useEditorStore((s) => s.applyEditPlan);
 
   const [styleId, setStyleId] = useState<MasterEditStyleId>('viral-beat-sync');
@@ -72,6 +73,7 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
   const [engineMode, setEngineMode] = useState<'dual-engine' | 'local-grammar-only'>('dual-engine');
 
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
   const [stage, setStage] = useState<MasterEditStage>('analyzing-audio');
   const [percent, setPercent] = useState(0);
   const [stageDetail, setStageDetail] = useState('');
@@ -79,28 +81,32 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
   const activeDescriptor = MASTER_STYLES[styleId];
   const videoMediaCount = project.media.filter((m) => m.kind === 'video').length;
 
+  const handleImport = async () => {
+    setIsImporting(true);
+    try {
+      const { imported, failed } = await pickAndImportMedia();
+      if (imported.length > 0) {
+        addMedia(imported);
+        toast({ message: `Imported ${imported.length} video file(s).`, tone: 'success' });
+      }
+      if (failed.length > 0) {
+        toast({ message: `Could not import ${failed[0].name}`, tone: 'danger' });
+      }
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
   const handleExecute = async () => {
-    let targetProject = project;
-    if (targetProject.media.length === 0) {
-      const sampleMedia: MediaAsset[] = MOCK_ASSETS.map((a) => ({
-        id: a.id,
-        kind: a.kind,
-        name: a.name,
-        fileName: a.name.toLowerCase(),
-        duration: a.durationSec,
-        width: a.width ?? 1080,
-        height: a.height ?? 1920,
-        fps: a.fps ?? 30,
-        hasAudio: a.hasAudio ?? true,
-        importedAt: Date.now(),
-      }));
-      targetProject = { ...targetProject, media: sampleMedia };
+    if (videoMediaCount === 0) {
+      toast({ message: 'Import video footage into your project bin before generating a cut.', tone: 'default' });
+      return;
     }
 
     setIsProcessing(true);
     setPercent(10);
     setStage('analyzing-audio');
-    setStageDetail('Scanning acoustic transients...');
+    setStageDetail('Scanning acoustic transients…');
 
     try {
       const options: MasterEditOptions = {
@@ -123,21 +129,14 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
         },
       };
 
-      const result = await runMasterAutoEdit(targetProject, options);
-
-      // If sample media was seeded, ensure store has the media assets recorded
-      if (project.media.length === 0 && targetProject.media.length > 0) {
-        useEditorStore.setState((state) => ({
-          project: { ...state.project, media: targetProject.media },
-        }));
-      }
+      const result = await runMasterAutoEdit(project, options);
 
       // Apply the generated atomic EditPlan to the editor store
       const outcome = applyEditPlan(result.plan);
       onBeats?.(result.beats ?? []);
 
       if (outcome.ok) {
-        toast({ message: `Master Edit Applied: ${result.summary} (${result.stats.totalCuts} cuts)`, tone: 'success' });
+        toast({ message: `Sequence generated: ${result.summary} (${result.stats.totalCuts} cuts)`, tone: 'success' });
         onClose();
       } else {
         toast(`Edit plan warnings: ${outcome.issues.join('; ')}`);
@@ -160,40 +159,48 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
       hideClose
       className="aemodal-dialog"
     >
-      <div className="aemodal" role="region" aria-label="Master Auto-Editor Studio">
+      <div className="aemodal" role="region" aria-label="Auto-Edit Sequence Generator">
         {/* Header */}
         <div className="aemodal__head">
           <div className="aemodal__titles">
             <div className="aemodal__badge-row">
-              <span className="aemodal__kicker t-mono">AI MASTER AUTO-EDIT</span>
-              <Tag tone="outline">Filmora / DaVinci Engine</Tag>
-              <Tag tone="success">Zero Slop · Dual Engine</Tag>
+              <span className="aemodal__kicker t-mono">SEQUENCE GENERATOR</span>
+              <Tag tone="outline">Grammar Engine</Tag>
             </div>
-            <h2 className="aemodal__title">Auto-Edit Full Videos & Clips</h2>
+            <h2 className="aemodal__title">Auto-Edit Sequence</h2>
             <p className="aemodal__desc">
-              Automatic intelligent cutting, acoustic beat-sync, camera angle punch-in, J/L-cuts, and motion graphics.
+              Deterministic film grammar: acoustic beat synchronization, multi-angle punch-ins, J/L-cuts, and motion callouts.
             </p>
           </div>
           {!isProcessing ? (
-            <button type="button" className="aemodal__close" onClick={onClose} aria-label="Close Auto-Editor">
+            <button type="button" className="aemodal__close" onClick={onClose} aria-label="Close sequence generator">
               <IconClose size={18} />
             </button>
           ) : null}
         </div>
 
-        {/* Media count reminder */}
+        {/* Media requirement reminder */}
         {videoMediaCount === 0 ? (
           <div className="aemodal__warnbanner">
             <IconFilm size={16} />
-            <span>
-              Your media bin currently has sample mock clips. The Auto-Editor will cut and arrange your timeline, and you can also import custom footage anytime!
-            </span>
+            <div style={{ flex: 1 }}>
+              <span>Auto-Edit requires video files to detect cuts, acoustic beats, and speech.</span>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              iconLeft={<IconImport size={13} />}
+              disabled={isImporting}
+              onClick={handleImport}
+            >
+              {isImporting ? 'Importing…' : 'Import video'}
+            </Button>
           </div>
         ) : null}
 
         {/* Master Style Cards */}
         <div className="aemodal__section">
-          <label className="aemodal__section-label t-eyebrow">Select Master Editing Style</label>
+          <label className="aemodal__section-label t-eyebrow">Editing style</label>
           <div className="aemodal__style-grid" role="radiogroup" aria-label="Master Styles">
             {(Object.keys(MASTER_STYLES) as MasterEditStyleId[]).map((key) => {
               const desc = MASTER_STYLES[key];
@@ -213,7 +220,11 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
                 >
                   <div className="aestyle-card__top">
                     <span className="aestyle-card__badge t-mono">{desc.recommendedAspect}</span>
-                    {isSelected ? <span className="aestyle-card__check"><IconCheck size={14} /></span> : null}
+                    {isSelected ? (
+                      <span className="aestyle-card__check">
+                        <IconCheck size={12} />
+                      </span>
+                    ) : null}
                   </div>
                   <h3 className="aestyle-card__name">{desc.name}</h3>
                   <p className="aestyle-card__tagline">{desc.tagline}</p>
@@ -228,7 +239,7 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
         <div className="aemodal__settings-grid">
           {/* Left Column: Pacing & Framing */}
           <div className="aemodal__col">
-            <Field label="Cut Pacing & Rhythm" hint="Controls the average duration between cuts">
+            <Field label="Cut pacing & rhythm" hint="Average duration between cuts">
               <Select
                 ariaLabel="Pacing"
                 value={pacing}
@@ -241,7 +252,7 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
               />
             </Field>
 
-            <Field label="Aspect Ratio" hint="Target canvas dimensions">
+            <Field label="Aspect ratio" hint="Target canvas dimensions">
               <Select
                 ariaLabel="Aspect Ratio"
                 value={aspect}
@@ -254,10 +265,10 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
               />
             </Field>
 
-            <Field label="Opening Hook / Title Text" hint="Custom header for the opening motion graphic">
+            <Field label="Opening hook / title text" hint="Text for the opening motion graphic">
               <TextInput
                 value={hookText}
-                placeholder="e.g. Stop Scrolling, or Film Title"
+                placeholder="e.g. Episode Title or Hook"
                 onChange={(e) => setHookText(e.target.value)}
               />
             </Field>
@@ -265,7 +276,7 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
 
           {/* Right Column: Master Film Grammar Toggles */}
           <div className="aemodal__col">
-            <label className="aemodal__section-label t-eyebrow">Film Editing Grammar Rules</label>
+            <label className="aemodal__section-label t-eyebrow">Film grammar rules</label>
             <div className="aemodal__toggles">
               <Toggle
                 label="J-Cuts & L-Cuts (0.35s Audio Lead)"
@@ -288,13 +299,13 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
                 onChange={setEnableCaptions}
               />
               <Toggle
-                label="Branded Motion Graphics & Chapters"
+                label="Motion Graphics & Chapters"
                 checked={enableMotion}
                 onChange={setEnableMotion}
               />
             </div>
 
-            <Field label="Execution Engine" hint="Smart dual-engine with zero-key fallback">
+            <Field label="Execution engine" hint="Local film grammar works offline; dual-engine coordinates AI models">
               <Select
                 ariaLabel="Execution Engine"
                 value={engineMode}
@@ -329,11 +340,11 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
             </Button>
             <Button
               variant="primary"
-              iconLeft={<IconWand size={16} />}
+              iconLeft={<IconWand size={15} />}
               onClick={handleExecute}
-              disabled={isProcessing}
+              disabled={isProcessing || videoMediaCount === 0}
             >
-              {isProcessing ? 'Cutting Video...' : 'Cut Like a Master'}
+              {isProcessing ? 'Generating sequence…' : 'Apply sequence'}
             </Button>
           </div>
         </div>

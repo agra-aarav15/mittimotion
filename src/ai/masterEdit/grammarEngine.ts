@@ -221,9 +221,9 @@ export function buildMasterFilmGrammarPlan(
         duration: 2.4,
         params: {
           text: hookTitle.toUpperCase(),
-          tagline: 'MASTER AI EDIT',
+          tagline: 'SEQUENCE PREVIEW',
           color: '#ffffff',
-          accent: '#e7ff3a',
+          accent: '#f2f0ea',
         },
       });
 
@@ -259,7 +259,7 @@ export function buildMasterFilmGrammarPlan(
             preset: 'karaoke',
             fontSize: 68,
             color: '#ffffff',
-            highlightColor: '#e7ff3a',
+            highlightColor: '#f2f0ea',
             positionY: 0.82,
             uppercase: true,
             background: 'rgba(0,0,0,0.6)',
@@ -574,7 +574,7 @@ export function buildMasterFilmGrammarPlan(
           title: (options.hookText || 'COMING SOON').toUpperCase(),
           stat: 'PREMIERE',
           subtext: 'EXPERIENCE THE FULL CUT',
-          accent: '#e7ff3a',
+          accent: '#f2f0ea',
         },
       });
       techniques.push('Climax freeze-zoom outro title card');
