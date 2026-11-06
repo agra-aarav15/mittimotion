@@ -173,11 +173,27 @@ export default function ExportScreen({
                   Cancel
                 </Button>
               ) : (
-                <Button variant="primary" size="sm" iconLeft={<IconExport size={14} />} onClick={run}>
-                  Export {preset.format.toUpperCase()}
-                </Button>
+                <Tooltip
+                  label={duration > 0 ? 'Render the timeline to a file' : 'Nothing to export yet — the timeline is empty'}
+                  side="top"
+                >
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    iconLeft={<IconExport size={14} />}
+                    disabled={duration <= 0}
+                    onClick={run}
+                  >
+                    Export {preset.format.toUpperCase()}
+                  </Button>
+                </Tooltip>
               )}
             </div>
+            {duration <= 0 ? (
+              <p className="t-meta expwarn">
+                The timeline is empty. Cut something with Auto-Edit or add clips first.
+              </p>
+            ) : null}
           </section>
 
           <section className="expcard expcard--status" aria-label="Export status" aria-live="polite">

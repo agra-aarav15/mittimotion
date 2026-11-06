@@ -110,6 +110,11 @@
   justify-content: flex-end;
 }
 
+.expwarn {
+  color: var(--warning);
+  text-align: right;
+}
+
 .expprogress {
   display: flex;
   flex-direction: column;
