@@ -46,7 +46,7 @@ async function main() {
   // 4. Auto-edit cuts the footage
   await page.locator('.edtop__autoedit-btn').click();
   await page.waitForTimeout(500);
-  await page.locator('button').filter({ hasText: 'Cut Like a Master' }).click();
+  await page.locator('button').filter({ hasText: /Apply sequence|Cut Like a Master/ }).click();
   await page.waitForTimeout(9000);
   const afterCut = await page.evaluate(() => {
     const clips = window.__EDITOR_STORE__.getState().project.clips;
@@ -128,6 +128,15 @@ async function main() {
   await page.waitForTimeout(1800);
   const homeText = await page.locator('.home').innerText();
   check('Project survives a reload', homeText.includes('New vertical'));
+
+  // 11. Zero placeholder leakage across any route
+  let totalPlaceholders = 0;
+  for (const r of ['export', 'settings', 'motion', 'captions', 'import']) {
+    await page.goto(`http://127.0.0.1:5174/#/${r}`);
+    await page.waitForTimeout(400);
+    totalPlaceholders += await page.locator('.shell-placeholder').count();
+  }
+  check('Zero placeholder leakage across routes', totalPlaceholders === 0, `${totalPlaceholders} placeholder blocks found`);
 
   console.log('\npage errors:', errors.length);
   [...new Set(errors)].slice(0, 8).forEach((e) => console.log('  ', e.slice(0, 180)));
