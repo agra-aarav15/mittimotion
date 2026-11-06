@@ -1,14 +1,25 @@
 /**
- * Static preview data for the UI shell.
+ * Static UI data for screen design.
  *
- * This file exists so screens can be designed and reviewed before the core
- * store lands (M2). It is honest mock data: real filenames, real durations,
- * no invented metrics, testimonials or "AI magic". Every screen that renders
- * from this module is marked in the UI as preview structure where relevant.
+ * The core store has landed and the live app runs from it: Home reads the
+ * project library, the editor renders the store's project, and screens that
+ * take props fall back to these exports only when mounted standalone (see
+ * src/ui/dev/preview.tsx). What remains here is:
  *
- * Wiring plan: replace these exports with selectors from '@/core/store' and
- * helpers from '@/core/project' as editor-core lands. Types below intentionally
- * mirror the contract shapes in src/core/types.ts so the swap is mechanical.
+ * - design-time data with no store equivalent (MOCK_ASPECTS,
+ *   MOCK_CAPTION_PRESETS, MOCK_MARKERS, mockPeaks),
+ * - standalone-mount fallbacks for HomeScreen and EditorScreen, and
+ * - lists still feeding the left-rail stub panels (MOCK_MOTION_*,
+ *   MOCK_TRANSITIONS) and Auto-Edit's sample media (MOCK_ASSETS).
+ *
+ * The last group is a known defect tracked in docs/REMEDIATION.md
+ * (WP3–WP6): those panels must read real registry/store data, and
+ * Auto-Edit must never fabricate media with no bytes. Until a work package
+ * replaces them, anything rendered from these exports is labelled in the UI
+ * as what it is — structure, not footage.
+ *
+ * Types below mirror the contract shapes in src/core/types.ts so swaps stay
+ * mechanical.
  */
 import type {
   EditPlan,

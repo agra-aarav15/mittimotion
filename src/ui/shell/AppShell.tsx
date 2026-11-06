@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ToastProvider } from '@/ui/primitives';
+import { ToastProvider, useToast } from '@/ui/primitives';
 import HomeScreen from '@/ui/screens/HomeScreen';
 import EditorScreen from '@/ui/screens/EditorScreen';
 import ImportScreen from '@/ui/screens/ImportScreen';
@@ -7,10 +7,8 @@ import ExportScreen from '@/ui/screens/ExportScreen';
 import SettingsScreen from '@/ui/screens/SettingsScreen';
 import MotionScreen from '@/ui/screens/MotionScreen';
 import CaptionsScreen from '@/ui/screens/CaptionsScreen';
-import { ScreenChrome } from '@/ui/shell/ScreenChrome';
-import { EmptyState, Button } from '@/ui/primitives';
 import { useEditorStore } from '@/core/store';
-import { autosaveLocal, loadAutosave, saveProjectAs } from '@/core/persist';
+import { autosaveLocal, loadAutosave, openProjectFile, saveProjectAs } from '@/core/persist';
 import { createSampleProject } from '@/core/project';
 import {
   createProject as createProjectInLibrary,
@@ -26,8 +24,8 @@ import './shell.css';
  *
  * Owns: screen routing (hash based), the toast provider, and the callbacks
  * between screens. Screens themselves are self-contained and can be mounted
- * directly with props. As new screens land (import, plan review, motion studio,
- * captions, export, settings, onboarding) they are registered here.
+ * directly with props. Every AppScreen maps to exactly one real screen —
+ * there is no placeholder route: an unknown hash falls back to `home`.
  */
 export type AppScreen =
   | 'home'
@@ -59,6 +57,16 @@ export interface AppShellProps {
 }
 
 export default function AppShell({ initialScreen }: AppShellProps) {
+  return (
+    <ToastProvider>
+      <ShellRoutes initialScreen={initialScreen} />
+    </ToastProvider>
+  );
+}
+
+/** The routed screens, inside the toast provider so shell callbacks can toast. */
+function ShellRoutes({ initialScreen }: { initialScreen?: AppScreen }) {
+  const { toast } = useToast();
   const [screen, setScreen] = useState<AppScreen>(initialScreen ?? readScreenFromHash());
 
   useEffect(() => {
@@ -120,6 +128,25 @@ export default function AppShell({ initialScreen }: AppShellProps) {
     navigate('editor');
   }, [navigate]);
 
+  // Open a .mitti.json from disk. On any failure the message explains why and
+  // the current project stays loaded — we never navigate on a bad open.
+  const handleOpenProjectFile = useCallback(async () => {
+    const result = await openProjectFile();
+    if (!result.project) {
+      if (result.message && result.message !== 'Open cancelled.') {
+        toast({ message: result.message, tone: 'danger' });
+      }
+      return;
+    }
+    const loaded = useEditorStore.getState().loadProject(result.project);
+    if (!loaded.ok) {
+      toast({ message: loaded.issues.join('; '), tone: 'danger' });
+      return;
+    }
+    saveProjectToLibrary(useEditorStore.getState().project);
+    navigate('editor');
+  }, [navigate, toast]);
+
   // Autosave the live project so a refresh never loses work.
   const project = useEditorStore((s) => s.project);
   useEffect(() => {
@@ -131,7 +158,7 @@ export default function AppShell({ initialScreen }: AppShellProps) {
   }, [project]);
 
   return (
-    <ToastProvider>
+    <>
       {screen === 'home' ? (
         <HomeScreen
           platformLabel="local-first · web preview"
@@ -139,6 +166,7 @@ export default function AppShell({ initialScreen }: AppShellProps) {
           onCreateProject={createProject}
           onOpenImport={() => navigate('import')}
           onOpenSettings={() => navigate('settings')}
+          onOpenProjectFile={handleOpenProjectFile}
         />
       ) : null}
 
@@ -188,34 +216,6 @@ export default function AppShell({ initialScreen }: AppShellProps) {
           onOpenLibrary={goHome}
         />
       ) : null}
-
-      {screen !== 'home' && screen !== 'editor' ? (
-        <ScreenChrome
-          active={screen === 'settings' ? 'settings' : 'none'}
-          onOpenLibrary={goHome}
-          onOpenSettings={() => navigate('settings')}
-          platformLabel="local-first · web preview"
-        >
-          <div className="shell-placeholder">
-            <EmptyState
-              kicker={`Screen / ${screen}`}
-              title="This room is still being built."
-              body="The screen exists in the M1 plan and is being designed next. Home and the editor workspace are ready for review."
-              actions={
-                <>
-                  <Button variant="primary" onClick={() => navigate('editor')}>
-                    Open editor
-                  </Button>
-                  <Button variant="ghost" onClick={goHome}>
-                    Back to library
-                  </Button>
-                </>
-              }
-              note="Placeholder — not a shipped feature claim"
-            />
-          </div>
-        </ScreenChrome>
-      ) : null}
-    </ToastProvider>
+    </>
   );
 }

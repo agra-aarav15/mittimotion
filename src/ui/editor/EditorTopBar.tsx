@@ -27,8 +27,8 @@ export interface EditorTopBarProps {
 
 /**
  * Editor top bar: identity on the left, history in the middle, output on the
- * right. Undo/redo are visually present but honestly not wired yet — clicking
- * says so instead of pretending to work.
+ * right. Undo/redo are wired to the store's command history — each button
+ * reflects canUndo/canRedo, and a no-op reports "Nothing to undo/redo."
  */
 export function EditorTopBar({
   projectName,

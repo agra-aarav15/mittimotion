@@ -45,9 +45,10 @@ export interface PreviewStageProps {
 }
 
 /**
- * Center zone: program monitor, transport, and an honest note that the canvas
- * compositor is not wired in this build. The frame is letterboxed and carries
- * crop marks and safe guides.
+ * Center zone: program monitor, transport, and audio state. When a project is
+ * supplied the real compositor (PreviewCanvas) drives the monitor — the same
+ * render path export uses; without one the drawn still is shown and labelled
+ * as a mock. The frame is letterboxed and carries crop marks and safe guides.
  */
 export function PreviewStage({
   ratio,

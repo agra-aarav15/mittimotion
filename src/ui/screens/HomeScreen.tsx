@@ -29,6 +29,8 @@ export interface HomeScreenProps {
   onOpenSettings?: () => void;
   onOpenImport?: () => void;
   onCommandPalette?: () => void;
+  /** opens a .mitti.json project file from disk (native picker on desktop) */
+  onOpenProjectFile?: () => Promise<void>;
 }
 
 interface BuildStatusRow {
@@ -90,6 +92,7 @@ export default function HomeScreen({
   onOpenSettings,
   onOpenImport,
   onCommandPalette,
+  onOpenProjectFile,
 }: HomeScreenProps) {
   const [aspect, setAspect] = useState<UiAspectPreset['id']>('vertical');
   const selectedAspect = aspects.find((a) => a.id === aspect) ?? aspects[0];
@@ -184,8 +187,15 @@ export default function HomeScreen({
                   <button
                     type="button"
                     className="home__openfile"
-                    disabled
-                    title="Project file open/save arrives with the editor core (M2)"
+                    disabled={!onOpenProjectFile}
+                    title={
+                      onOpenProjectFile
+                        ? 'Open a .mitti.json project file from your disk'
+                        : 'Needs the app shell wiring (AppShell passes the file-open handler)'
+                    }
+                    onClick={() => {
+                      void onOpenProjectFile?.();
+                    }}
                   >
                     Open project file
                     <IconExternal size={12} />

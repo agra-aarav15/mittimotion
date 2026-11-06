@@ -81,13 +81,14 @@ export interface PreviewStillProps {
 }
 
 /**
- * Drawn stand-in for the program monitor. This is a layout placeholder: the
- * real canvas compositor replaces it in M2. The UI labels it as such so nobody
- * mistakes this for decoded footage.
+ * Drawn stand-in for the program monitor. It is shown only when no project is
+ * supplied to PreviewStage; once a project is loaded the real canvas
+ * compositor (PreviewCanvas) renders the monitor instead. The UI labels it as
+ * a mock still so nobody mistakes this for decoded footage.
  */
 export function PreviewStill({ timecode, caption, lowerThird, showGuides = true }: PreviewStillProps) {
   return (
-    <svg viewBox="0 0 270 480" className="mm-previewstill" role="img" aria-label="Preview placeholder — renderer not wired yet">
+    <svg viewBox="0 0 270 480" className="mm-previewstill" role="img" aria-label="Drawn mock still — no project loaded to composite">
       <rect width="270" height="480" fill="#0d0d0d" />
 
       {/* back wall: hairline texture, not a gradient */}

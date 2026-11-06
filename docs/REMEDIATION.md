@@ -1,6 +1,8 @@
 # Remediation Plan — Finish the Editor
 
-**Status:** approved · **Owner:** Lead · **Executors:** Gemini (WP1, WP3, WP5) and Qwen (WP2, WP4, WP6)
+**Status:** approved · **Owner:** Lead · **Executors:** `gemini-executor` (WP1→WP3→WP5) and `editor-core` (WP2→WP6→WP4)
+**Board:** WP1=task-8 · WP2=task-9 · WP3=task-11 · WP4=task-12 · WP5=task-13 · WP6=task-10 · WP7=task-14
+**Handoff note:** WP3/WP4/WP5/WP6 are blocked on WP2 (task-9) because that refactor creates the per-panel files they edit. `editor-core` must publish each new panel's props signature to `lead` and `gemini-executor` the moment task-9 lands.
 **Repo:** `F:\Projects\mittimotion` · branch `main` · HEAD `75c3b7a` · web app `http://127.0.0.1:5174` (`pnpm dev`)
 
 Baseline that must never regress:
