@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScreenChrome, SectionLabel } from '@/ui/shell/ScreenChrome';
 import { Button, Tag } from '@/ui/primitives';
+import { listLibraryEntries, type LibraryEntry } from '@/core/library';
 import { AspectDiagram, type Ratio } from '@/ui/frames';
 import { FrameStill } from '@/ui/primitives';
 import { formatDuration } from '@/ui/primitives';
@@ -37,6 +38,32 @@ interface BuildStatusRow {
   tone: 'outline' | 'neutral' | 'warning';
 }
 
+function toSummary(entry: LibraryEntry): UiProjectSummary {
+  const aspectId =
+    entry.resolution.split('×').length === 2 && entry.aspectLabel.startsWith('Square')
+      ? 'square'
+      : entry.aspectLabel.startsWith('Landscape')
+        ? 'landscape'
+        : entry.aspectLabel.startsWith('Portrait')
+          ? 'portrait'
+          : 'vertical';
+  const updated = new Date(entry.updatedAt);
+  const minutes = Math.round((Date.now() - entry.updatedAt) / 60000);
+  return {
+    id: entry.id,
+    name: entry.name,
+    aspectId: aspectId as UiProjectSummary['aspectId'],
+    aspectLabel: entry.aspectLabel,
+    resolution: entry.resolution,
+    fps: entry.fps,
+    durationSec: entry.durationSec,
+    clipCount: entry.clipCount,
+    mediaCount: entry.mediaCount,
+    updatedLabel: minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes} min ago` : updated.toLocaleDateString(),
+    createdAtLabel: updated.toLocaleDateString(),
+  };
+}
+
 /**
  * Honest capability status for this build. Update as milestones land; never
  * claim more than the repo can actually do.
@@ -44,7 +71,9 @@ interface BuildStatusRow {
 const BUILD_STATUS: BuildStatusRow[] = [
   { label: 'Import + probe', note: 'media engine', tag: 'in build', tone: 'neutral' },
   { label: 'Timeline + undo', note: 'editor core', tag: 'in build', tone: 'neutral' },
-  { label: 'MP4 export', note: 'export pipeline', tag: 'planned', tone: 'outline' },
+  { label: 'Compositor preview', note: 'render path', tag: 'in build', tone: 'neutral' },
+  { label: 'MP4 export', note: 'export pipeline', tag: 'in build', tone: 'neutral' },
+  { label: 'Master auto-edit', note: 'dual engine', tag: 'in build', tone: 'neutral' },
   { label: 'AI agent', note: 'provider', tag: 'needs key', tone: 'warning' },
 ];
 
@@ -53,7 +82,7 @@ const BUILD_STATUS: BuildStatusRow[] = [
  * register, a start panel with aspect presets, and honest build status.
  */
 export default function HomeScreen({
-  projects = MOCK_PROJECTS,
+  projects,
   aspects = MOCK_ASPECTS,
   platformLabel,
   onOpenProject,
@@ -64,6 +93,14 @@ export default function HomeScreen({
 }: HomeScreenProps) {
   const [aspect, setAspect] = useState<UiAspectPreset['id']>('vertical');
   const selectedAspect = aspects.find((a) => a.id === aspect) ?? aspects[0];
+  const [library, setLibrary] = useState<UiProjectSummary[]>(() => projects ?? listLibraryEntries().map(toSummary));
+
+  useEffect(() => {
+    if (projects) return;
+    setLibrary(listLibraryEntries().map(toSummary));
+  }, [projects]);
+
+  const visible = projects ?? library;
 
   return (
     <ScreenChrome
@@ -81,7 +118,7 @@ export default function HomeScreen({
                 <span className="t-eyebrow">Library</span>
                 <span className="home__kicker-dot" aria-hidden="true" />
                 <span className="t-meta">
-                  {String(projects.length).padStart(2, '0')} projects on this device
+                  {String(visible.length).padStart(2, '0')} projects on this device
                 </span>
               </div>
               <h1 className="home__title" id="home-title">
@@ -158,7 +195,7 @@ export default function HomeScreen({
                 <span id="projects-heading">Projects</span>
               </SectionLabel>
 
-              {projects.length === 0 ? (
+              {visible.length === 0 ? (
                 <div className="home__empty">
                   <h2 className="home__empty-title">No projects yet.</h2>
                   <p className="home__empty-body">
@@ -168,7 +205,7 @@ export default function HomeScreen({
                 </div>
               ) : (
                 <ul className="projlist">
-                  {projects.map((project, index) => (
+                  {visible.map((project, index) => (
                     <li key={project.id}>
                       <button
                         type="button"

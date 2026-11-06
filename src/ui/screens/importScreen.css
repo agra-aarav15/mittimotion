@@ -1,0 +1,146 @@
+/* ---------------------------------------------------------------------------
+ * Import screen — Obsidian Pro Broadcast
+ * ------------------------------------------------------------------------- */
+
+.impscreen {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.impscreen__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  border-bottom: var(--stroke) solid var(--line);
+  padding-bottom: var(--space-4);
+}
+
+.impscreen__title {
+  font-size: 30px;
+  letter-spacing: var(--tracking-tight);
+}
+
+.impscreen__sub {
+  margin-top: 4px;
+  max-width: 62ch;
+}
+
+.impdrop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: var(--space-6);
+  text-align: center;
+  color: var(--fg-muted);
+  background: var(--panel);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.impdrop__title {
+  font-size: 16px;
+  color: var(--fg);
+}
+
+.impdrop__hint {
+  font-size: 10px;
+  color: var(--fg-dim);
+  letter-spacing: 0.06em;
+}
+
+.impdrop__actions {
+  margin-top: var(--space-2);
+}
+
+.impbin {
+  background: var(--panel);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.impbin__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.impbin__title {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.impbin__count {
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-left: auto;
+}
+
+.implist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 44vh;
+  overflow-y: auto;
+}
+
+.improw {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: 7px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+}
+
+.improw:nth-child(odd) {
+  background: var(--ink);
+}
+
+.improw__icon {
+  color: var(--fg-muted);
+  display: flex;
+}
+
+.improw__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.improw__meta {
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+.impbin__foot {
+  display: flex;
+  justify-content: flex-end;
+  border-top: var(--stroke) solid var(--line-faint);
+  padding-top: var(--space-3);
+}
+
+@media (max-width: 760px) {
+  .improw {
+    grid-template-columns: 22px 1fr auto;
+  }
+  .improw__meta {
+    grid-column: 2 / -1;
+  }
+}

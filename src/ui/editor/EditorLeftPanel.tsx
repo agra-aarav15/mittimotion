@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ComponentType } from 'react';
 import {
   Button,
@@ -46,6 +46,8 @@ import {
 import type { MediaAsset } from '@/core/types';
 import { MOCK_ASSETS } from '@/ui/mock';
 import { useEditorStore } from '@/core/store';
+import { pickAndImportMedia } from '@/ui/media/pickAndImport';
+import { usePlanRunner, loadAiReadiness, type AiReadiness } from '@/ai/react';
 import type { EditorPanelId } from './EditorRail';
 import './editor.css';
 
@@ -131,6 +133,8 @@ export function EditorLeftPanel({
             fps={fps}
             onOpenSettings={onOpenSettings}
             onOpenAutoEdit={onOpenAutoEdit}
+            onOpenMotionStudio={onOpenMotionStudio}
+            onOpenCaptions={onOpenCaptions}
           />
         ) : null}
         {active === 'motion' ? <MotionPanel onOpenMotionStudio={onOpenMotionStudio} /> : null}
@@ -155,11 +159,45 @@ function MediaPanel({
   onSelectAsset?: (id: string) => void;
 }) {
   const { toast } = useToast();
+  const addMedia = useEditorStore((s) => s.addMedia);
   const [query, setQuery] = useState('');
+  const [importing, setImporting] = useState(false);
   const filtered = useMemo(
     () => assets.filter((asset) => asset.name.toLowerCase().includes(query.trim().toLowerCase())),
     [assets, query],
   );
+
+  async function handleImport() {
+    setImporting(true);
+    try {
+      const { imported, failed, cancelled } = await pickAndImportMedia();
+      if (cancelled) return;
+      if (imported.length > 0) {
+        addMedia(imported);
+        toast(
+          imported.length === 1
+            ? `Imported ${imported[0].name}.`
+            : { message: `Imported ${imported.length} files.`, tone: 'success' },
+        );
+      }
+      if (failed.length > 0) {
+        toast({
+          message:
+            failed.length === 1
+              ? `Could not import ${failed[0].name}: ${failed[0].message}`
+              : `${failed.length} files could not be imported.`,
+          tone: 'danger',
+        });
+      }
+    } catch (error) {
+      toast({
+        message: `Import failed: ${error instanceof Error ? error.message : String(error)}`,
+        tone: 'danger',
+      });
+    } finally {
+      setImporting(false);
+    }
+  }
 
   return (
     <div className="panelstack">
@@ -179,9 +217,10 @@ function MediaPanel({
         variant="dashed"
         block
         iconLeft={<IconImport size={15} />}
-        onClick={() => toast('Media import arrives with the media engine (M3).')}
+        disabled={importing}
+        onClick={handleImport}
       >
-        Import media
+        {importing ? 'Importing…' : 'Import media'}
       </Button>
 
       <div className="panel-blockhead">
@@ -351,30 +390,84 @@ function AgentPanel({
   fps,
   onOpenSettings,
   onOpenAutoEdit,
+  onOpenMotionStudio,
+  onOpenCaptions,
 }: {
   playhead: number;
   fps: number;
   onOpenSettings?: () => void;
   onOpenAutoEdit?: () => void;
+  onOpenMotionStudio?: () => void;
+  onOpenCaptions?: () => void;
 }) {
   const { toast } = useToast();
   const [prompt, setPrompt] = useState('');
+  const runner = usePlanRunner();
+  const [readiness, setReadiness] = useState<AiReadiness | null>(null);
+  const applyEditPlan = useEditorStore((s) => s.applyEditPlan);
+  const project = useEditorStore((s) => s.project);
+
+  useEffect(() => {
+    let alive = true;
+    void loadAiReadiness().then((r) => {
+      if (alive) setReadiness(r);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [runner.status]);
+
+  const ready = readiness?.canPlan ?? false;
+
+  const runPlan = async (brief: string) => {
+    const text = brief.trim();
+    if (!text) {
+      toast('Describe the edit you want first.');
+      return;
+    }
+    if (!ready) {
+      toast('No planner model is routed yet. Add a provider key in Settings.');
+      return;
+    }
+    const result = await runner.run({ project, prompt: text, mode: 'auto-edit' });
+    if (result) {
+      toast({ message: `Plan ready: ${result.plan.ops.length} steps from ${result.model}.`, tone: 'success' });
+    }
+  };
+
+  const apply = () => {
+    const plan = runner.result?.plan;
+    if (!plan) return;
+    const outcome = applyEditPlan(plan);
+    if (outcome.ok) {
+      toast({
+        message: `Applied ${plan.ops.length} steps${outcome.warnings.length ? ` (${outcome.warnings.length} notes)` : ''}.`,
+        tone: 'success',
+      });
+      runner.reset();
+    } else {
+      toast({ message: `Plan rejected: ${outcome.issues.join('; ')}`, tone: 'danger' });
+    }
+  };
 
   return (
     <div className="panelstack">
       <div className="conncard">
         <div className="conncard__row">
-          <span className="conncard__dot" aria-hidden="true" />
-          <p className="conncard__title">No provider connected</p>
-          <Tag tone="warning">needs key</Tag>
+          <span className={`conncard__dot ${ready ? 'is-live' : ''}`} aria-hidden="true" />
+          <p className="conncard__title">{ready ? 'Planner connected' : 'No planner connected'}</p>
+          <Tag tone={ready ? 'success' : 'warning'}>{ready ? 'ready' : 'needs key'}</Tag>
         </div>
         <p className="conncard__note">
-          Add a key you own in Settings. Any OpenAI-compatible endpoint, Gemini, Anthropic, or a local
-          model on this machine.
+          {ready
+            ? `${readiness?.enabledProviders ?? 0} enabled provider${readiness?.enabledProviders === 1 ? '' : 's'}. The agent returns a plan you review before anything changes.`
+            : 'Add a key you own in Settings. Any OpenAI-compatible endpoint, Gemini, Anthropic, or a local model on this machine.'}
         </p>
-        <Button variant="secondary" size="sm" onClick={onOpenSettings} iconRight={<IconArrowRight size={13} />}>
-          Open providers
-        </Button>
+        {!ready ? (
+          <Button variant="secondary" size="sm" onClick={onOpenSettings} iconRight={<IconArrowRight size={13} />}>
+            Open providers
+          </Button>
+        ) : null}
       </div>
 
       <Field
@@ -389,19 +482,77 @@ function AgentPanel({
         />
       </Field>
 
+      <div className="agentrow">
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={runner.status === 'planning'}
+          onClick={() => void runPlan(prompt)}
+        >
+          {runner.status === 'planning' ? 'Planning…' : 'Plan it'}
+        </Button>
+        {runner.status === 'planning' ? (
+          <Button variant="ghost" size="sm" onClick={runner.cancel}>
+            Cancel
+          </Button>
+        ) : null}
+      </div>
+
       <div className="agentplayhead t-meta">
         Playhead <Timecode seconds={playhead} fps={fps} className="mm-timecode" />
       </div>
+
+      {runner.error ? (
+        <div className="planissue planissue--error">
+          <p className="planissue__title">{runner.error.kind}</p>
+          <p className="planissue__body">{runner.error.message}</p>
+        </div>
+      ) : null}
+
+      {runner.result ? (
+        <div className="planreview">
+          <div className="planreview__head">
+            <span className="t-eyebrow">Plan review</span>
+            <span className="t-mono planreview__model">{runner.result.model}</span>
+          </div>
+          <p className="planreview__summary">{runner.result.plan.summary}</p>
+          <ol className="planreview__ops">
+            {runner.result.plan.ops.slice(0, 12).map((op, index) => (
+              <li key={index} className="planreview__op t-mono">
+                {op.op}
+              </li>
+            ))}
+          </ol>
+          {runner.result.plan.ops.length > 12 ? (
+            <p className="t-meta planreview__more">+{runner.result.plan.ops.length - 12} more steps</p>
+          ) : null}
+          {runner.warnings.length > 0 ? (
+            <ul className="planreview__warnings">
+              {runner.warnings.slice(0, 4).map((warning, index) => (
+                <li key={index}>{warning}</li>
+              ))}
+            </ul>
+          ) : null}
+          <div className="agentrow">
+            <Button variant="primary" size="sm" onClick={apply}>
+              Apply as one undo step
+            </Button>
+            <Button variant="ghost" size="sm" onClick={runner.reset}>
+              Discard
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="panel-blockhead">
         <span className="t-eyebrow">Quick actions</span>
       </div>
       <ul className="agentactions">
         {[
-          { id: 'autoedit', label: 'Master Auto-Edit', icon: IconWand, note: 'Filmora-grade styles & cuts', onClick: onOpenAutoEdit },
-          { id: 'plan', label: 'Plan a cut', icon: IconScissors, note: 'send the timeline to a planner model' },
-          { id: 'captions', label: 'Caption the edit', icon: IconCaptions, note: 'needs a transcription provider' },
-          { id: 'motion', label: 'Add motion', icon: IconMotion, note: 'pick a template, validate params' },
+          { id: 'autoedit', label: 'Master Auto-Edit', icon: IconWand, note: 'Filmora-grade styles & cuts — works offline', onClick: onOpenAutoEdit },
+          { id: 'plan', label: 'Plan a cut', icon: IconScissors, note: 'send the timeline to a planner model', onClick: () => void runPlan(prompt || 'Cut this into a tight teaser.'), needsKey: !ready },
+          { id: 'captions', label: 'Caption the edit', icon: IconCaptions, note: 'needs a transcription provider', onClick: onOpenCaptions, needsKey: !ready },
+          { id: 'motion', label: 'Add motion', icon: IconMotion, note: 'pick a template, validate params', onClick: onOpenMotionStudio },
         ].map((action) => {
           const Glyph = action.icon;
           return (
@@ -411,7 +562,6 @@ function AgentPanel({
                 className="agentaction"
                 onClick={() => {
                   if (action.onClick) action.onClick();
-                  else toast(`${action.label} needs a provider key. Add one in Settings.`);
                 }}
               >
                 <span className="agentaction__icon">
@@ -421,7 +571,7 @@ function AgentPanel({
                   <span className="agentaction__label">{action.label}</span>
                   <span className="agentaction__note t-mono">{action.note}</span>
                 </span>
-                <IconKey size={13} />
+                {action.needsKey ? <IconKey size={13} /> : null}
               </button>
             </li>
           );
@@ -429,8 +579,8 @@ function AgentPanel({
       </ul>
 
       <p className="panelnote">
-        A plan is validated against the edit schema, previewed in Plan review, then applied as one undo
-        step. Models never edit the project directly.
+        A plan is validated against the edit schema, previewed above, then applied as one undo step.
+        Models never edit the project directly.
       </p>
     </div>
   );

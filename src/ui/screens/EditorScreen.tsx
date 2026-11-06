@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Ratio } from '@/ui/frames';
 import {
   MOCK_ASSETS,
@@ -18,6 +18,9 @@ import { PreviewStage } from '@/ui/editor/PreviewStage';
 import { Inspector } from '@/ui/editor/Inspector';
 import { Timeline } from '@/ui/editor/Timeline';
 import { AutoEditModal } from '@/ui/editor/AutoEditModal';
+import { CommandPalette, useEditorCommands } from '@/ui/editor/CommandPalette';
+import { useAudioPreview } from '@/ui/editor/useAudioPreview';
+import { useEditorShortcuts } from '@/ui/editor/useEditorShortcuts';
 import { useEditorStore } from '@/core/store';
 import { projectDuration } from '@/core/project';
 import '@/ui/editor/editor.css';
@@ -37,13 +40,15 @@ export interface EditorScreenProps {
   onOpenSettings?: () => void;
   onOpenMotionStudio?: () => void;
   onOpenCaptions?: () => void;
+  onSave?: () => void;
   onCommandPalette?: () => void;
 }
 
 /**
  * Editor workspace: rail + panel, program monitor + transport, inspector, and a
- * full-width timeline. All editing state is local UI state in this build; the
- * command layer, store, and compositor connect in M2 without changing layout.
+ * full-width timeline. Editing state lives in the core store; the transport runs
+ * on the real PlaybackClock with the WebAudio engine, and the monitor renders
+ * through the deterministic compositor.
  */
 export default function EditorScreen({
   projectName = 'A Week in Prayagraj',
@@ -60,16 +65,15 @@ export default function EditorScreen({
   onOpenSettings,
   onOpenMotionStudio,
   onOpenCaptions,
+  onSave,
   onCommandPalette,
 }: EditorScreenProps) {
   const storeProject = useEditorStore((s) => s.project);
+  const dirty = useEditorStore((s) => s.dirty);
   const [panel, setPanel] = useState<EditorPanelId>('media');
   const [autoEditOpen, setAutoEditOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState(assets[0]?.id);
-  const [selectedClipId, setSelectedClipId] = useState<string | undefined>('cl_02');
-  const [playhead, setPlayhead] = useState(MOCK_PLAYHEAD_SEC);
-  const [playing, setPlaying] = useState(false);
-  const [loop, setLoop] = useState(false);
   const [showGuides, setShowGuides] = useState(true);
   const [quality, setQuality] = useState('Half');
   const [zoom, setZoom] = useState(14);
@@ -93,6 +97,24 @@ export default function EditorScreen({
     return clips;
   }, [storeProject, clips]);
 
+  // Real media bin: imported assets once the store has any, mocks until then.
+  const activeAssets: UiAsset[] = useMemo(() => {
+    if (storeProject && storeProject.media.length > 0) {
+      return storeProject.media.map((m, index) => ({
+        id: m.id,
+        name: m.fileName || m.name,
+        kind: m.kind,
+        durationSec: m.duration,
+        width: m.width,
+        height: m.height,
+        fps: m.fps,
+        hasAudio: m.hasAudio,
+        seed: index + 1,
+      }));
+    }
+    return assets;
+  }, [storeProject, assets]);
+
   const activeTracks: UiTrack[] = useMemo(() => {
     if (storeProject && storeProject.tracks.length > 0) {
       return storeProject.tracks.map((t) => ({
@@ -114,38 +136,59 @@ export default function EditorScreen({
     return durationSec;
   }, [storeProject, durationSec]);
 
-  const beatMarkers = useMemo(() => {
-    const list: number[] = [];
-    for (let t = 0.8; t < effectiveDuration; t += 0.95) {
-      list.push(Math.round(t * 100) / 100);
-    }
-    return list;
-  }, [effectiveDuration]);
+  // Real beat onsets from the last auto-edit, if it managed to analyse audio.
+  const [beats, setBeats] = useState<number[]>([]);
+  const beatMarkers = useMemo(
+    () => beats.filter((b) => b >= 0 && b < effectiveDuration),
+    [beats, effectiveDuration],
+  );
 
-  /* UI-only demo clock. The real PlaybackClock comes from src/core/playback.ts. */
+  // Transport time lives in the store's PlaybackClock (monotonic, frame-stepped),
+  // not in a UI-local rAF loop. The audio engine mirrors it for sound.
+  const playhead = useEditorStore((s) => s.playback.time);
+  const playing = useEditorStore((s) => s.playback.playing);
+  const togglePlay = useEditorStore((s) => s.togglePlay);
+  const seekStore = useEditorStore((s) => s.seek);
+  const stepFrameStore = useEditorStore((s) => s.stepFrame);
+  const selectClipStore = useEditorStore((s) => s.selectClip);
+  const moveClipStore = useEditorStore((s) => s.moveClip);
+  const trimClipStore = useEditorStore((s) => s.trimClip);
+  const splitClipStore = useEditorStore((s) => s.splitClip);
+  const addTrackStore = useEditorStore((s) => s.addTrack);
+  const setTrackStateStore = useEditorStore((s) => s.setTrackState);
+  const selectedClipIds = useEditorStore((s) => s.selection.clipIds);
+  const [loop, setLoop] = useState(false);
+  const { audioReady, audioBlocked } = useAudioPreview(storeProject);
+
+  // Ctrl+K opens the palette; the palette's own navigation covers screens.
+  const paletteCommands = useEditorCommands((target) => {
+    if (target === 'autoedit') setAutoEditOpen(true);
+    else if (target === 'home') onBackToLibrary?.();
+    else if (target === 'export') onOpenExport?.();
+    else if (target === 'settings') onOpenSettings?.();
+    else if (target === 'motion') onOpenMotionStudio?.();
+    else if (target === 'captions') onOpenCaptions?.();
+  });
+
+  useEditorShortcuts({
+    onCommandPalette: () => setPaletteOpen(true),
+    onSave,
+    onEscape: onBackToLibrary,
+  });
+
+  // Loop: when the clock stops at the end and loop is on, restart from zero.
+  const prevPlaying = useRef(false);
   useEffect(() => {
-    if (!playing) return;
-    let raf = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const delta = (now - last) / 1000;
-      last = now;
-      setPlayhead((current) => {
-        const next = current + delta;
-        if (next >= effectiveDuration) {
-          if (loop) return 0;
-          setPlaying(false);
-          return effectiveDuration;
-        }
-        return next;
-      });
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [playing, loop, effectiveDuration]);
+    if (prevPlaying.current && !playing && loop && playhead >= effectiveDuration - 0.05) {
+      seekStore(0);
+      useEditorStore.getState().play();
+    }
+    prevPlaying.current = playing;
+  }, [playing, loop, playhead, effectiveDuration, seekStore]);
 
+  const selectedClipId = selectedClipIds[0];
   const selectedClip = activeClips.find((clip) => clip.id === selectedClipId);
+  const selectedRealClip = storeProject.clips.find((c) => c.id === selectedClipId);
 
   const activeCaption = useMemo(() => {
     const caption = activeClips.find(
@@ -167,12 +210,11 @@ export default function EditorScreen({
   }, [activeClips, playhead]);
 
   function seek(time: number) {
-    setPlayhead(Math.min(effectiveDuration, Math.max(0, time)));
+    seekStore(Math.min(effectiveDuration, Math.max(0, time)));
   }
 
   function stepFrame(direction: 1 | -1) {
-    const frame = Math.round(playhead * fps) + direction;
-    seek(frame / fps);
+    stepFrameStore(direction);
   }
 
   return (
@@ -182,10 +224,12 @@ export default function EditorScreen({
         aspectLabel={aspectLabel}
         resolution={resolution}
         fps={fps}
+        dirty={dirty}
         onBackToLibrary={onBackToLibrary}
         onOpenExport={onOpenExport}
         onOpenAutoEdit={() => setAutoEditOpen(true)}
-        onCommandPalette={onCommandPalette}
+        onSave={onSave}
+        onCommandPalette={() => setPaletteOpen(true)}
       />
 
       <div className="ed__body">
@@ -193,11 +237,11 @@ export default function EditorScreen({
           active={panel}
           onChange={setPanel}
           onOpenSettings={onOpenSettings}
-          onOpenHistory={() => setPlayhead(0)}
+          onOpenHistory={() => seekStore(0)}
         />
         <EditorLeftPanel
           active={panel}
-          assets={assets}
+          assets={activeAssets}
           clips={activeClips}
           selectedAssetId={selectedAssetId}
           playhead={playhead}
@@ -220,13 +264,18 @@ export default function EditorScreen({
           quality={quality}
           caption={activeCaption}
           lowerThird={activeLowerThird}
-          onTogglePlay={() => setPlaying((value) => !value)}
+          project={storeProject}
+          audioReady={audioReady}
+          audioBlocked={audioBlocked}
+          renderWidth={ratio === '16:9' ? 960 : ratio === '1:1' ? 720 : ratio === '4:5' ? 720 : 540}
+          renderHeight={ratio === '16:9' ? 540 : ratio === '1:1' ? 720 : ratio === '4:5' ? 900 : 960}
+          onTogglePlay={togglePlay}
           onStepFrame={stepFrame}
           onToggleLoop={() => setLoop((value) => !value)}
           onToggleGuides={() => setShowGuides((value) => !value)}
           onQualityChange={setQuality}
         />
-        <Inspector selectedClip={selectedClip} playhead={playhead} fps={fps} />
+        <Inspector clip={selectedRealClip} playhead={playhead} fps={fps} />
       </div>
 
       <Timeline
@@ -239,11 +288,26 @@ export default function EditorScreen({
         zoom={zoom}
         beatMarkers={beatMarkers}
         onSeek={seek}
-        onSelectClip={setSelectedClipId}
+        onSelectClip={selectClipStore}
         onZoomChange={setZoom}
+        onMoveClip={(clipId, startSec, trackId) => moveClipStore(clipId, startSec, trackId)}
+        onTrimClip={(clipId, edge, timeSec) => trimClipStore(clipId, edge, timeSec)}
+        onSplitClip={(clipId, atSec) => splitClipStore(clipId, atSec)}
+        onAddTrack={() => addTrackStore('video', `Video ${storeProject.tracks.filter((t) => t.kind === 'video').length + 1}`)}
+        onTrackFlag={(trackId, key, value) => setTrackStateStore(trackId, { [key]: value })}
       />
 
-      <AutoEditModal open={autoEditOpen} onClose={() => setAutoEditOpen(false)} />
+      <AutoEditModal
+        open={autoEditOpen}
+        onClose={() => setAutoEditOpen(false)}
+        onBeats={setBeats}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        commands={paletteCommands}
+      />
     </div>
   );
 }

@@ -28,6 +28,8 @@ export interface MotionDrawer {
     instance: MotionInstance,
     localTime: number,
     size: FrameSize,
+    /** owning clip duration, so templates can time their in/out animation */
+    duration?: number,
   ): void;
   has(templateId: string): boolean;
 }

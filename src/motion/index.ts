@@ -19,6 +19,7 @@ export type { MotionInstance } from '../core/types';
 export * from './anim';
 export * from './values';
 export * from './registry';
+export * from './drawer';
 export * from './validate';
 export * from './catalog';
 export * from './thumbnails';

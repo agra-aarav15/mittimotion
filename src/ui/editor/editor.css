@@ -1288,15 +1288,24 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 3px;
+  width: 8px;
   background: var(--paper);
   z-index: 3;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.tlclip__handle::after {
+  content: '';
+  position: absolute;
+  inset: 0 -3px;
 }
 .tlclip__handle--l {
   left: 0;
+  border-radius: 1px 0 0 1px;
 }
 .tlclip__handle--r {
   right: 0;
+  border-radius: 0 1px 1px 0;
 }
 
 /* markers + playhead */
@@ -1424,6 +1433,19 @@
   border-radius: 50%;
   background: var(--fg-muted);
   transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.edstage__audiostat {
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  border: var(--stroke) solid var(--line-faint);
+  color: var(--fg-muted);
+}
+.edstage__audiostat.is-blocked {
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .edstage__recdot.is-live {
@@ -1639,5 +1661,104 @@
 .aestyle-mini__actions {
   display: flex;
   justify-content: flex-end;
+}
+
+/* --------------------------- Agent: plan review --------------------------- */
+
+.conncard__dot.is-live {
+  background: var(--success);
+  box-shadow: 0 0 6px var(--success);
+}
+
+.agentrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.planreview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.planreview__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.planreview__model {
+  font-size: 9px;
+  color: var(--fg-dim);
+}
+
+.planreview__summary {
+  font-size: 12px;
+  color: var(--fg);
+  line-height: 1.4;
+}
+
+.planreview__ops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.planreview__op {
+  font-size: 9px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-faint);
+  border-radius: 2px;
+  color: var(--fg-muted);
+  background: var(--panel);
+}
+
+.planreview__more,
+.planreview__warnings {
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+.planreview__warnings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--warning);
+}
+
+.planissue {
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-faint);
+  background: var(--panel);
+}
+
+.planissue--error {
+  border-color: var(--danger);
+}
+
+.planissue__title {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--danger);
+}
+
+.planissue__body {
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-top: 2px;
 }
 

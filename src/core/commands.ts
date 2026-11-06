@@ -583,7 +583,16 @@ function applyAddClip(project: Project, op: Extract<EditOp, { op: 'add_clip' }>)
 
   const text = op.text ? normaliseTextStyle(op.text, DEFAULT_TEXT_STYLE) : undefined;
   const motion = normaliseMotion(op.motion);
+  // A plan may pre-assign an id so later ops in the same batch can address the
+  // clip. If that id is already taken, fall back to a generated one.
+  const requestedId = typeof op.id === 'string' && op.id.length > 0 ? op.id : undefined;
+  let clipId = requestedId;
+  if (clipId && clipById(project, clipId)) {
+    warnings.push(`add_clip: id "${clipId}" already exists, a fresh id was generated`);
+    clipId = undefined;
+  }
   const input: NewClipInput = {
+    id: clipId,
     trackId: resolution.trackId,
     kind: op.kind,
     mediaId: op.mediaId,

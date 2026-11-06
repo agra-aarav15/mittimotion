@@ -1,0 +1,139 @@
+/* ---------------------------------------------------------------------------
+ * Captions screen — Obsidian Pro Broadcast
+ * ------------------------------------------------------------------------- */
+
+.capscreen {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.capscreen__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  border-bottom: var(--stroke) solid var(--line);
+  padding-bottom: var(--space-4);
+}
+
+.capscreen__title {
+  font-size: 30px;
+  letter-spacing: var(--tracking-tight);
+}
+
+.capscreen__headactions {
+  display: flex;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.capscreen__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.capcard {
+  background: var(--panel);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.capcard__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.capcard__title {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.capcard__count {
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-right: auto;
+}
+
+.caplist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.caprow {
+  display: grid;
+  grid-template-columns: 34px 92px 92px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: var(--radius-xs);
+  border: var(--stroke) solid transparent;
+}
+
+.caprow:nth-child(odd) {
+  background: var(--ink);
+}
+
+.caprow.is-active {
+  border-color: #e7ff3a;
+}
+
+.caprow__index {
+  font-size: 10px;
+  color: var(--fg-faint);
+}
+
+.caprow__text {
+  min-width: 0;
+}
+
+.cappreview {
+  display: flex;
+  min-height: 150px;
+  padding: var(--space-4);
+  background: #050505;
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+}
+
+.cappreview__text {
+  align-self: center;
+  padding: 4px 10px;
+  border-radius: 3px;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.capcard__flags {
+  display: flex;
+}
+
+@media (max-width: 980px) {
+  .capscreen__grid {
+    grid-template-columns: 1fr;
+  }
+  .caprow {
+    grid-template-columns: 28px 1fr 1fr;
+  }
+  .caprow__text {
+    grid-column: 1 / -1;
+  }
+}

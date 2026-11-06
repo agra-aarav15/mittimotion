@@ -13,12 +13,16 @@ import type { MediaAnalysis, PlanContext } from '../types';
 import { providerStore } from '../store';
 import { DefaultAgentRuntime } from '../agent';
 import { buildMasterFilmGrammarPlan } from './grammarEngine';
+import { analyzeProjectForMasterEdit, type AnalyzeOptions } from './analyze';
 import type { MasterEditOptions, MasterEditResult } from './types';
 import { MASTER_STYLES } from './types';
 
 export interface MasterEditDeps {
   analysis?: MediaAnalysis;
   runtime?: DefaultAgentRuntime;
+  /** set false to skip decoding audio (fastest, cuts fall back to even pacing) */
+  analyze?: boolean;
+  analyzeOptions?: AnalyzeOptions;
 }
 
 export async function runMasterAutoEdit(
@@ -27,13 +31,34 @@ export async function runMasterAutoEdit(
   deps: MasterEditDeps = {},
 ): Promise<MasterEditResult> {
   const descriptor = MASTER_STYLES[options.styleId] ?? MASTER_STYLES['viral-beat-sync'];
-  options.onProgress?.('analyzing-audio', 20, 'Analyzing acoustic dynamics & rhythm transients...');
 
-  const analysis = deps.analysis;
+  // 1. Acoustic analysis: real beats and silence, best effort.
+  let analysis = deps.analysis;
+  const notes: string[] = [];
+  if (!analysis && (deps.analyze ?? true)) {
+    options.onProgress?.('analyzing-audio', 12, 'Decoding audio for beat onsets and silence...');
+    try {
+      analysis = await analyzeProjectForMasterEdit(project, deps.analyzeOptions);
+      if (analysis) {
+        notes.push(
+          `Analysis: ${analysis.audio?.beats.length ?? 0} beats, ${analysis.audio?.silence.length ?? 0} silence runs.`,
+        );
+      } else {
+        notes.push('Analysis unavailable: pacing falls back to even intervals.');
+      }
+    } catch {
+      notes.push('Analysis failed: pacing falls back to even intervals.');
+    }
+  }
+
   options.onProgress?.('mapping-scenes', 45, 'Mapping scene boundaries & movement heat...');
 
   // Always compute the local film grammar plan first so we have an instant baseline
   const localGrammarResult = buildMasterFilmGrammarPlan(project, options, analysis);
+  if (notes.length > 0) {
+    localGrammarResult.plan.warnings = [...notes, ...(localGrammarResult.plan.warnings ?? [])];
+  }
+  localGrammarResult.beats = analysis?.audio?.beats ?? [];
 
   if (options.engineMode === 'local-grammar-only') {
     options.onProgress?.('applying-film-grammar', 80, 'Applying deterministic master film grammar...');
@@ -79,6 +104,7 @@ REQUIREMENTS:
             ...descriptor.features,
           ],
           engineUsed: 'ai-copilot',
+          beats: analysis?.audio?.beats ?? [],
           stats: {
             totalCuts: aiResult.plan.ops.filter((op) => op.op === 'add_clip').length,
             durationSec: localGrammarResult.stats.durationSec,

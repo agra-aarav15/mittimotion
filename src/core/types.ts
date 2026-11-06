@@ -282,6 +282,12 @@ export interface AddClipOp {
   op: 'add_clip';
   trackId: string;
   kind: ClipKind;
+  /**
+   * Optional caller-chosen id. Lets one plan add a clip and then address it with
+   * update_clip/move_clip in the same batch (the master auto-editor relies on it).
+   * Falls back to a generated id when omitted or already taken.
+   */
+  id?: string;
   mediaId?: string;
   start: number;
   duration: number;

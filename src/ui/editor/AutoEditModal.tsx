@@ -41,6 +41,8 @@ import './autoEditModal.css';
 export interface AutoEditModalProps {
   open: boolean;
   onClose: () => void;
+  /** receives the beat onsets the cut snapped to, so the ruler can mark them */
+  onBeats?: (beats: number[]) => void;
 }
 
 const STAGE_LABELS: Record<MasterEditStage, string> = {
@@ -51,7 +53,7 @@ const STAGE_LABELS: Record<MasterEditStage, string> = {
   complete: '4/4 Master edit assembled and ready on timeline.',
 };
 
-export function AutoEditModal({ open, onClose }: AutoEditModalProps) {
+export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
   const { toast } = useToast();
   const project = useEditorStore((s) => s.project);
   const applyEditPlan = useEditorStore((s) => s.applyEditPlan);
@@ -132,6 +134,7 @@ export function AutoEditModal({ open, onClose }: AutoEditModalProps) {
 
       // Apply the generated atomic EditPlan to the editor store
       const outcome = applyEditPlan(result.plan);
+      onBeats?.(result.beats ?? []);
 
       if (outcome.ok) {
         toast({ message: `Master Edit Applied: ${result.summary} (${result.stats.totalCuts} cuts)`, tone: 'success' });
@@ -310,10 +313,8 @@ export function AutoEditModal({ open, onClose }: AutoEditModalProps) {
           <div className="aemodal__progress-zone">
             <div className="aemodal__progress-labels">
               <span className="t-mono aemodal__stage-title">{STAGE_LABELS[stage]}</span>
-              <span className="t-mono aemodal__stage-pct">{percent}%</span>
             </div>
-            <Progress value={percent} />
-            <p className="t-meta aemodal__stage-detail">{stageDetail}</p>
+            <Progress value={percent / 100} detail={stageDetail} />
           </div>
         ) : null}
 

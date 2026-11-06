@@ -13,6 +13,8 @@ import {
   IconStepForward,
 } from '@/ui/icons';
 import { VuMeter } from './VuMeter';
+import { PreviewCanvas } from './PreviewCanvas';
+import type { Project } from '@/core/types';
 import './editor.css';
 
 export interface PreviewStageProps {
@@ -27,6 +29,14 @@ export interface PreviewStageProps {
   quality: string;
   caption?: string;
   lowerThird?: { title: string; subtitle: string };
+  /** when supplied the real compositor drives the monitor; otherwise a mock still is shown */
+  project?: Project;
+  /** audio preview state from the WebAudio engine */
+  audioReady?: boolean;
+  audioBlocked?: boolean;
+  /** compositor pixel size for the real preview */
+  renderWidth?: number;
+  renderHeight?: number;
   onTogglePlay: () => void;
   onStepFrame: (direction: 1 | -1) => void;
   onToggleLoop: () => void;
@@ -51,6 +61,11 @@ export function PreviewStage({
   quality,
   caption,
   lowerThird,
+  project,
+  audioReady,
+  audioBlocked,
+  renderWidth = 540,
+  renderHeight = 960,
   onTogglePlay,
   onStepFrame,
   onToggleLoop,
@@ -70,6 +85,20 @@ export function PreviewStage({
         <span className="edstage__metadim t-meta">
           {ratio.replace(':', '×')} · {resolution} · {fps} fps
         </span>
+        {project ? (
+          <span
+            className={`edstage__audiostat t-mono ${audioBlocked ? 'is-blocked' : ''}`}
+            title={
+              audioBlocked
+                ? 'Audio needs a browser gesture or a decodable file'
+                : audioReady
+                  ? 'Audio mix live'
+                  : 'Audio idle'
+            }
+          >
+            {audioBlocked ? 'AUDIO BLOCKED' : audioReady ? 'AUDIO LIVE' : 'AUDIO IDLE'}
+          </span>
+        ) : null}
         <span className="u-spacer" />
         <Tooltip label="Toggle stereo VU peak meters" side="bottom">
           <IconButton
@@ -99,12 +128,22 @@ export function PreviewStage({
             aria-hidden="true"
           />
           <MonitorFrame ratio={ratio} className="edstage__frame">
-            <PreviewStill
-              timecode={`${formatTc(timeSec, fps)}`}
-              caption={caption}
-              lowerThird={lowerThird}
-              showGuides={showGuides}
-            />
+            {project ? (
+              <PreviewCanvas
+                project={project}
+                timeSec={timeSec}
+                width={renderWidth}
+                height={renderHeight}
+                showGuides={showGuides}
+              />
+            ) : (
+              <PreviewStill
+                timecode={`${formatTc(timeSec, fps)}`}
+                caption={caption}
+                lowerThird={lowerThird}
+                showGuides={showGuides}
+              />
+            )}
             <div className="grain" aria-hidden="true" />
           </MonitorFrame>
         </div>
@@ -169,7 +208,9 @@ export function PreviewStage({
       </div>
 
       <p className="edstage__note t-meta">
-        Preview is a layout placeholder until the deterministic compositor is wired (M2).
+        {project
+          ? 'Live compositor preview — same render path as the export.'
+          : 'Mock still: pass a project to drive the compositor.'}
       </p>
     </section>
   );

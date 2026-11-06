@@ -178,6 +178,7 @@ const editOpSchema = z.discriminatedUnion('op', [
     op: z.literal('add_clip'),
     trackId: z.string(),
     kind: z.enum(['video', 'image', 'audio', 'text', 'shape', 'caption', 'motion']),
+    id: z.string().min(1).optional(),
     mediaId: z.string().optional(),
     start: z.number().nonnegative(),
     duration: z.number().positive(),

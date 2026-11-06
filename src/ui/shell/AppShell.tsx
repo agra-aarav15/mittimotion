@@ -1,9 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ToastProvider } from '@/ui/primitives';
 import HomeScreen from '@/ui/screens/HomeScreen';
 import EditorScreen from '@/ui/screens/EditorScreen';
+import ImportScreen from '@/ui/screens/ImportScreen';
+import ExportScreen from '@/ui/screens/ExportScreen';
+import SettingsScreen from '@/ui/screens/SettingsScreen';
+import MotionScreen from '@/ui/screens/MotionScreen';
+import CaptionsScreen from '@/ui/screens/CaptionsScreen';
 import { ScreenChrome } from '@/ui/shell/ScreenChrome';
 import { EmptyState, Button } from '@/ui/primitives';
+import { useEditorStore } from '@/core/store';
+import { autosaveLocal, loadAutosave, saveProjectAs } from '@/core/persist';
+import { createSampleProject } from '@/core/project';
+import {
+  createProject as createProjectInLibrary,
+  getProject,
+  listProjects,
+  saveProjectToLibrary,
+  type NewProjectAspect,
+} from '@/core/library';
 import './shell.css';
 
 /**
@@ -18,23 +33,19 @@ export type AppScreen =
   | 'home'
   | 'import'
   | 'editor'
-  | 'plan'
   | 'motion'
   | 'captions'
   | 'export'
-  | 'settings'
-  | 'onboarding';
+  | 'settings';
 
 const SCREENS: AppScreen[] = [
   'home',
   'import',
   'editor',
-  'plan',
   'motion',
   'captions',
   'export',
   'settings',
-  'onboarding',
 ];
 
 function readScreenFromHash(): AppScreen {
@@ -65,15 +76,76 @@ export default function AppShell({ initialScreen }: AppShellProps) {
 
   const goHome = useCallback(() => navigate('home'), [navigate]);
 
+  // First run: start from the sample cutting-room project so the editor has
+  // something real to play with. A stable id keeps it a single library entry,
+  // and an explicit new/open project is never overwritten.
+  const bootstrapped = useRef(false);
+  useEffect(() => {
+    if (bootstrapped.current) return;
+    bootstrapped.current = true;
+    const state = useEditorStore.getState();
+    if (state.project.clips.length > 0 || state.project.media.length > 0) return;
+    const saved = loadAutosave();
+    if (saved) {
+      state.loadProject(saved);
+      return;
+    }
+    if (listProjects().length === 0) {
+      const sample = { ...createSampleProject('A Week in Prayagraj'), id: 'prj_sample' };
+      saveProjectToLibrary(sample);
+      state.loadProject(sample);
+    }
+  }, []);
+
+  const handleSave = useCallback(async () => {
+    const state = useEditorStore.getState();
+    saveProjectToLibrary(state.project);
+    const res = await saveProjectAs(state.project);
+    if (res.ok || res.message === 'Save cancelled.') state.markSaved(Date.now());
+    return res;
+  }, []);
+
+  const createProject = useCallback((aspectId: string) => {
+    const project = createProjectInLibrary(
+      aspectId === 'landscape' ? 'New landscape' : aspectId === 'square' ? 'New square' : 'New vertical',
+      aspectId as NewProjectAspect,
+    );
+    useEditorStore.getState().loadProject(project);
+    navigate('editor');
+  }, [navigate]);
+
+  const openProject = useCallback((id: string) => {
+    const project = getProject(id);
+    if (project) useEditorStore.getState().loadProject(project);
+    navigate('editor');
+  }, [navigate]);
+
+  // Autosave the live project so a refresh never loses work.
+  const project = useEditorStore((s) => s.project);
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      autosaveLocal(project);
+      saveProjectToLibrary(project);
+    }, 800);
+    return () => window.clearTimeout(id);
+  }, [project]);
+
   return (
     <ToastProvider>
       {screen === 'home' ? (
         <HomeScreen
           platformLabel="local-first · web preview"
-          onOpenProject={() => navigate('editor')}
-          onCreateProject={() => navigate('import')}
+          onOpenProject={openProject}
+          onCreateProject={createProject}
           onOpenImport={() => navigate('import')}
           onOpenSettings={() => navigate('settings')}
+        />
+      ) : null}
+
+      {screen === 'import' ? (
+        <ImportScreen
+          onOpenEditor={() => navigate('editor')}
+          onOpenLibrary={goHome}
         />
       ) : null}
 
@@ -84,6 +156,36 @@ export default function AppShell({ initialScreen }: AppShellProps) {
           onOpenSettings={() => navigate('settings')}
           onOpenMotionStudio={() => navigate('motion')}
           onOpenCaptions={() => navigate('captions')}
+          onSave={handleSave}
+        />
+      ) : null}
+
+      {screen === 'export' ? (
+        <ExportScreen
+          onBackToEditor={() => navigate('editor')}
+          onOpenLibrary={goHome}
+          onOpenSettings={() => navigate('settings')}
+        />
+      ) : null}
+
+      {screen === 'settings' ? (
+        <SettingsScreen
+          onBackToEditor={() => navigate('editor')}
+          onOpenLibrary={goHome}
+        />
+      ) : null}
+
+      {screen === 'motion' ? (
+        <MotionScreen
+          onBackToEditor={() => navigate('editor')}
+          onOpenLibrary={goHome}
+        />
+      ) : null}
+
+      {screen === 'captions' ? (
+        <CaptionsScreen
+          onBackToEditor={() => navigate('editor')}
+          onOpenLibrary={goHome}
         />
       ) : null}
 

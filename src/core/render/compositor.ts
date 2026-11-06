@@ -222,7 +222,7 @@ export class CanvasFrameRenderer implements FrameRenderer {
       );
       if (clip.transform.rotation !== 0) ctx.rotate(degreesToRadians(clip.transform.rotation));
       if (clip.transform.scale !== 1) ctx.scale(clip.transform.scale, clip.transform.scale);
-      input.motion.draw(ctx, instance, localTime, input.size);
+      input.motion.draw(ctx, instance, localTime, input.size, clip.duration);
     } finally {
       ctx.restore();
     }

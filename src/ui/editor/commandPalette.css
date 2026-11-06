@@ -1,0 +1,95 @@
+/* ---------------------------------------------------------------------------
+ * Command palette — Obsidian Pro Broadcast
+ * ------------------------------------------------------------------------- */
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 2px 0 0;
+}
+
+.palette__input {
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 15px;
+  color: var(--fg);
+  background: var(--ink);
+  border: var(--stroke) solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  outline: none;
+}
+
+.palette__input:focus {
+  border-color: #e7ff3a;
+}
+
+.palette__list {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.palette__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.palette__grouphead {
+  font-size: 9px;
+  color: var(--fg-faint);
+  padding: 4px 6px 2px;
+}
+
+.palette__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px 10px;
+  text-align: left;
+  color: var(--fg-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.palette__item:hover {
+  background: var(--raised);
+}
+
+.palette__item.is-active {
+  background: var(--raised-2);
+  color: var(--fg);
+  border-color: var(--line);
+}
+
+.palette__label {
+  font-size: 13px;
+}
+
+.palette__hint {
+  font-size: 9px;
+  color: var(--fg-faint);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.palette__empty {
+  padding: var(--space-4);
+  font-size: 13px;
+  color: var(--fg-muted);
+  text-align: center;
+}
+
+.palette__foot {
+  border-top: var(--stroke) solid var(--line-faint);
+  padding-top: 6px;
+  font-size: 10px;
+  color: var(--fg-faint);
+}

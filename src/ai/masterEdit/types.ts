@@ -117,6 +117,8 @@ export interface MasterEditResult {
   summary: string;
   techniques: string[];
   engineUsed: 'dual-engine' | 'local-grammar' | 'ai-copilot';
+  /** beat onsets that were available to snap cuts to (timeline seconds) */
+  beats?: number[];
   stats: {
     totalCuts: number;
     durationSec: number;

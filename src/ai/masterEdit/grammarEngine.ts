@@ -174,6 +174,7 @@ export function buildMasterFilmGrammarPlan(
 
       const clipOp: AddClipOp = {
         op: 'add_clip',
+        id: `clip_${cutIndex}`,
         trackId: videoTrackId,
         kind: 'video',
         mediaId: asset.id,
@@ -191,7 +192,7 @@ export function buildMasterFilmGrammarPlan(
       if (isPunchIn) {
         ops.push({
           op: 'update_clip',
-          clipId: `clip_${cutIndex}`, // placeholder, applied via commands
+          clipId: `clip_${cutIndex}`,
           props: {
             transform,
             keyframes: {
@@ -297,6 +298,7 @@ export function buildMasterFilmGrammarPlan(
 
       ops.push({
         op: 'add_clip',
+        id: `clip_${cutIndex}`,
         trackId: videoTrackId,
         kind: 'video',
         mediaId: asset.id,
@@ -370,6 +372,7 @@ export function buildMasterFilmGrammarPlan(
       techniques.push('Atmospheric music ducking (-14dB voice underbed)');
       ops.push({
         op: 'add_clip',
+        id: `soundtrack_${cutIndex}`,
         trackId: audioTrackId,
         kind: 'audio',
         mediaId: musicAsset.id,
@@ -436,6 +439,7 @@ export function buildMasterFilmGrammarPlan(
 
       ops.push({
         op: 'add_clip',
+        id: `speech_${cutIndex}`,
         trackId: videoTrackId,
         kind: 'video',
         mediaId: asset.id,
@@ -535,6 +539,7 @@ export function buildMasterFilmGrammarPlan(
       const asset = videoAssets[videoAssetIndex % videoAssets.length];
       ops.push({
         op: 'add_clip',
+        id: `climax_${cutIndex}`,
         trackId: videoTrackId,
         kind: 'video',
         mediaId: asset.id,

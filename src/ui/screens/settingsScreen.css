@@ -1,0 +1,242 @@
+/* ---------------------------------------------------------------------------
+ * Settings screen (providers) — Obsidian Pro Broadcast
+ * ------------------------------------------------------------------------- */
+
+.settscreen {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.settscreen__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  border-bottom: var(--stroke) solid var(--line);
+  padding-bottom: var(--space-4);
+}
+
+.settscreen__title {
+  font-size: 30px;
+  letter-spacing: var(--tracking-tight);
+}
+
+.settscreen__sub {
+  margin-top: 4px;
+  max-width: 60ch;
+}
+
+.settscreen__headactions {
+  display: flex;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.settnote {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--warning);
+  background: rgba(232, 192, 122, 0.07);
+  border: 1px solid rgba(232, 192, 122, 0.25);
+  border-radius: var(--radius-xs);
+}
+
+.settadd {
+  background: var(--panel);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.settadd__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.settadd__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 10px 12px;
+  background: var(--ink);
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.settadd__item:hover {
+  border-color: #e7ff3a;
+  background: var(--raised);
+}
+
+.settadd__label {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.settadd__note {
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+.settl_list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settcard {
+  background: var(--panel);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.settcard__title {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.settcard__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.settcard__name {
+  font-size: 17px;
+}
+
+.settcard__meta {
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+.settcard__flags {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.settcard__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.settcard__key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settkey__row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.settkey__row > *:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.setttest {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.setttest.is-ok {
+  color: var(--success);
+}
+.setttest.is-bad {
+  color: var(--danger);
+}
+
+.settrouting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border-top: var(--stroke) solid var(--line-faint);
+  padding-top: var(--space-3);
+}
+
+.settrouting__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.settcard__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-top: var(--stroke) solid var(--line-faint);
+  padding-top: var(--space-3);
+}
+
+.settfree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settfree__row {
+  display: grid;
+  grid-template-columns: 160px 220px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+}
+
+.settfree__row:nth-child(odd) {
+  background: var(--ink);
+}
+
+.settfree__provider {
+  color: var(--fg-muted);
+}
+
+.settfree__model {
+  color: var(--fg);
+}
+
+.settfree__note {
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+@media (max-width: 900px) {
+  .settcard__grid,
+  .settrouting__grid,
+  .settadd__grid {
+    grid-template-columns: 1fr;
+  }
+  .settfree__row {
+    grid-template-columns: 1fr;
+  }
+}

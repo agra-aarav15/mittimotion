@@ -10,6 +10,8 @@ export interface SliderProps {
   max?: number;
   step?: number;
   onChange: (value: number) => void;
+  /** fires when the user releases the thumb / leaves the slider (one undo step per drag) */
+  onCommit?: (value: number) => void;
   format?: (value: number) => string;
   disabled?: boolean;
   /** compact variant hides the value readout */
@@ -29,6 +31,7 @@ export function Slider({
   max = 100,
   step = 1,
   onChange,
+  onCommit,
   format,
   disabled,
   hideValue,
@@ -62,6 +65,9 @@ export function Slider({
         aria-valuetext={readout}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={(e) => onCommit?.(Number(e.currentTarget.value))}
+        onKeyUp={(e) => onCommit?.(Number(e.currentTarget.value))}
+        onBlur={(e) => onCommit?.(Number(e.currentTarget.value))}
       />
     </div>
   );

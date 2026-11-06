@@ -1,0 +1,170 @@
+/* ---------------------------------------------------------------------------
+ * Export screen (Obsidian Pro Broadcast)
+ * ------------------------------------------------------------------------- */
+
+.expscreen {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.expscreen__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  border-bottom: var(--stroke) solid var(--line);
+  padding-bottom: var(--space-4);
+}
+
+.expscreen__title {
+  font-size: 30px;
+  letter-spacing: var(--tracking-tight);
+}
+
+.expscreen__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.expcard {
+  background: var(--panel);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.expcard__title {
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.exppreset-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.exppreset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+  padding: 12px 14px;
+  background: var(--ink);
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.exppreset:hover {
+  border-color: var(--line-strong);
+  background: var(--raised);
+}
+
+.exppreset.is-selected {
+  border-color: #e7ff3a;
+  background: var(--raised-2);
+}
+
+.exppreset__label {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.exppreset__dims {
+  font-size: 10px;
+  color: var(--fg-dim);
+}
+
+.expsummary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-3);
+  background: var(--ink);
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+}
+
+.expsummary__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.expcard__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.expprogress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.expprogress__labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #e7ff3a;
+}
+
+.expprogress__frames {
+  color: var(--fg-dim);
+}
+
+.experror {
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.expresult {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: var(--space-3);
+  border-top: var(--stroke) solid var(--line-faint);
+}
+
+.expresult__name {
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.expresult__meta {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.expresult__verify {
+  color: var(--fg-muted);
+}
+
+.expresult__path {
+  font-size: 10px;
+  color: var(--fg-faint);
+  word-break: break-all;
+}
+
+@media (max-width: 900px) {
+  .expscreen__grid {
+    grid-template-columns: 1fr;
+  }
+  .exppreset-grid {
+    grid-template-columns: 1fr;
+  }
+}

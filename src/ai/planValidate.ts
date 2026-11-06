@@ -166,7 +166,26 @@ export function validatePlanAgainstProject(plan: EditPlan, context: PlanValidati
       return null;
     }
     addedClips += 1;
-    return { ...op, trackId, start: round3(start), duration: round3(duration), in: round3(inPoint), speed };
+    const id = typeof op.id === 'string' && op.id.length > 0 ? op.id : undefined;
+    if (id) {
+      // Register the pending clip so later ops in this same batch (update_clip,
+      // move_clip, remove_clip) resolve against it. The stored value is only used
+      // for existence/geometry lookups, so a lightweight stand-in is enough.
+      if (clipById.has(id)) {
+        warnings.push(`add_clip id "${id}" is already in use; a generated id will be used instead.`);
+      } else {
+        clipById.set(id, {
+          id,
+          trackId,
+          kind: op.kind,
+          start: round3(start),
+          duration: round3(duration),
+          in: round3(inPoint),
+          speed,
+        } as Project['clips'][number]);
+      }
+    }
+    return { ...op, id, trackId, start: round3(start), duration: round3(duration), in: round3(inPoint), speed };
   };
 
   const repairAddMotion = (op: AddMotionOp): EditOp | null => {

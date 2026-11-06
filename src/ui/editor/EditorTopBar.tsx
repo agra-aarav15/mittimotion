@@ -1,5 +1,6 @@
 import { Button, IconButton, Menu, Tag, Tooltip } from '@/ui/primitives';
 import { useToast } from '@/ui/primitives';
+import { useEditorStore } from '@/core/store';
 import { shortcutHint } from '@/ui/shell/ScreenChrome';
 import {
   IconArrowLeft,
@@ -16,9 +17,11 @@ export interface EditorTopBarProps {
   aspectLabel: string;
   resolution: string;
   fps: number;
+  dirty?: boolean;
   onBackToLibrary?: () => void;
   onOpenExport?: () => void;
   onOpenAutoEdit?: () => void;
+  onSave?: () => void;
   onCommandPalette?: () => void;
 }
 
@@ -32,12 +35,18 @@ export function EditorTopBar({
   aspectLabel,
   resolution,
   fps,
+  dirty = false,
   onBackToLibrary,
   onOpenExport,
   onOpenAutoEdit,
+  onSave,
   onCommandPalette,
 }: EditorTopBarProps) {
   const { toast } = useToast();
+  const undo = useEditorStore((s) => s.undo);
+  const redo = useEditorStore((s) => s.redo);
+  const canUndo = useEditorStore((s) => s.history.index >= 0);
+  const canRedo = useEditorStore((s) => s.history.index < s.history.entries.length - 1);
 
   return (
     <header className="edtop">
@@ -62,11 +71,25 @@ export function EditorTopBar({
       </div>
 
       <div className="edtop__center">
-        <Tooltip label="Undo — editor core (M2)" side="bottom">
-          <IconButton label="Undo" icon={<IconUndo size={17} />} onClick={() => toast('Undo arrives with the editor core (M2).')} />
+        <Tooltip label="Undo (Ctrl+Z)" side="bottom">
+          <IconButton
+            label="Undo"
+            icon={<IconUndo size={17} />}
+            disabled={!canUndo}
+            onClick={() => {
+              if (!undo()) toast('Nothing to undo.');
+            }}
+          />
         </Tooltip>
-        <Tooltip label="Redo — editor core (M2)" side="bottom">
-          <IconButton label="Redo" icon={<IconRedo size={17} />} onClick={() => toast('Redo arrives with the editor core (M2).')} />
+        <Tooltip label="Redo (Ctrl+Shift+Z)" side="bottom">
+          <IconButton
+            label="Redo"
+            icon={<IconRedo size={17} />}
+            disabled={!canRedo}
+            onClick={() => {
+              if (!redo()) toast('Nothing to redo.');
+            }}
+          />
         </Tooltip>
       </div>
 
@@ -83,7 +106,7 @@ export function EditorTopBar({
         <button type="button" className="edtop__cmd" onClick={onCommandPalette} aria-label={`Command palette (${shortcutHint()})`}>
           <kbd className="mm-kbd">{shortcutHint()}</kbd>
         </button>
-        <span className="edtop__status t-meta">preview build</span>
+        <span className="edtop__status t-meta">{dirty ? 'unsaved changes' : 'saved locally'}</span>
         <Button variant="primary" size="sm" iconLeft={<IconExport size={14} />} onClick={onOpenExport}>
           Export
         </Button>
@@ -91,11 +114,9 @@ export function EditorTopBar({
           label="Project actions"
           align="end"
           items={[
-            { id: 'settings', label: 'Project settings', shortcut: '⇧P', onSelect: () => toast('Project settings land with the editor core (M2).') },
-            { id: 'save', label: 'Save project', shortcut: 'Ctrl S', onSelect: () => toast('Project save lands with the editor core (M2).') },
-            { id: 'copy', label: 'Save a copy', onSelect: () => toast('Project save lands with the editor core (M2).') },
+            { id: 'save', label: 'Save project', shortcut: 'Ctrl S', onSelect: () => onSave?.() },
             { kind: 'separator', id: 'sep1' },
-            { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: '?', onSelect: () => toast('Shortcut reference lands with the command palette.') },
+            { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: '?', onSelect: onCommandPalette },
           ]}
         >
           <IconButton label="More project actions" icon={<IconMore size={17} />} />
