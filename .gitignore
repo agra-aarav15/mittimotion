@@ -37,3 +37,6 @@ tests/fixtures/*.mp4
 tests/fixtures/*.webm
 tests/fixtures/*.wav
 tests/fixtures/*.png
+
+# local export test output
+tmp-export/

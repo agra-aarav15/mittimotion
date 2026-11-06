@@ -71,4 +71,19 @@ describe('audit: styling reaches the real project through the store', () => {
     expect(clips.some((c) => c.transform.scale > 1.1), 'a tight angle must exist').toBe(true);
     expect(clips.every((c) => c.fadeIn === 0.04), 'anti-pop fades must apply').toBe(true);
   });
+
+  it('every cut keeps a binding to a real media asset', async () => {
+    const { useEditorStore } = await import('@/core/store');
+    useEditorStore.getState().reset(seededProject());
+    const built = buildMasterFilmGrammarPlan(useEditorStore.getState().project, {
+      styleId: 'viral-beat-sync',
+    });
+    useEditorStore.getState().applyEditPlan(built.plan);
+
+    const state = useEditorStore.getState();
+    const mediaIds = new Set(state.project.media.map((m) => m.id));
+    const videoClips = state.project.clips.filter((c) => c.kind === 'video');
+    expect(videoClips.length).toBeGreaterThan(0);
+    expect(videoClips.every((c) => c.mediaId && mediaIds.has(c.mediaId))).toBe(true);
+  });
 });
