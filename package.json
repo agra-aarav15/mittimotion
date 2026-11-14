@@ -1,8 +1,13 @@
 {
   "name": "mittimotion",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "MittiMotion - free, local-first, AI video editor for Windows, Linux and Android.",
+  "author": {
+    "name": "Aarav Agrawal",
+    "email": "agra-aarav15@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/agra-aarav15/mittimotion",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "main": "electron/main.mjs",

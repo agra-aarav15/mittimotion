@@ -6,11 +6,11 @@ Import footage. Type the edit you want — or click a style. MittiMotion builds 
 cuts, captions, transitions and motion graphics, then you refine every frame by hand. No account, no
 cloud, no subscription, no upload. Bring your own AI key from any provider; it stays on your device.
 
-> **Status: v2 rebuild in progress.** The v0.1 in-browser editor is archived at git tag `v0.1.0`.
-> v2 is being rebuilt from scratch as a local-first desktop/mobile app. Until v2 ships, the code in
-> `main` is under construction and not yet a usable editor.
+## Downloads
 
-## What v2 is
+Grab the latest Windows `.exe` (Installer or Portable), Android `.apk`, and Linux `.AppImage` / `.deb` packages from [**GitHub Releases**](https://github.com/agra-aarav15/mittimotion/releases/latest).
+
+## What MittiMotion V3 includes
 
 - **Real manual editing** — multi-track timeline, trim/split/ripple, speed, transitions, keyframed
   transforms, colour, text and shapes, captions, audio mixing, undo/redo, project files.
