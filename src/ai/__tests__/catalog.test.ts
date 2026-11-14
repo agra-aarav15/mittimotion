@@ -25,8 +25,12 @@ describe('provider presets', () => {
     for (const preset of PROVIDER_PRESETS) {
       expect(preset.id).toBeTruthy();
       ids.add(preset.id);
-      expect(['openai-compatible', 'gemini', 'anthropic']).toContain(preset.adapter);
-      if (preset.id !== 'custom') {
+      expect(['openai-compatible', 'gemini', 'anthropic', 'cli']).toContain(preset.adapter);
+      if (preset.adapter === 'cli') {
+        // CLI presets never call an HTTP endpoint; they must describe a command.
+        expect(preset.cli?.command).toBeDefined();
+        expect(preset.requiresKey).toBe(false);
+      } else if (preset.id !== 'custom') {
         expect(preset.baseUrl).toBeTruthy();
         expect(preset.baseUrl.endsWith('/')).toBe(false);
       }

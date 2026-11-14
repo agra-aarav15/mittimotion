@@ -41,7 +41,7 @@
 
 .aemodal__kicker {
   font-size: 10px;
-  letter-spacing: 0.12em;
+  letter-spacing: -0.005em;
   color: var(--fg-muted);
   font-weight: var(--weight-medium);
 }
@@ -82,8 +82,9 @@
   align-items: center;
   gap: var(--space-3);
   padding: 10px 14px;
-  background: rgba(232, 192, 122, 0.08);
-  border: 1px solid rgba(232, 192, 122, 0.25);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  box-shadow: inset 2px 0 0 var(--warning);
   border-radius: var(--radius-xs);
   font-size: 12px;
   color: var(--warning);
@@ -98,8 +99,7 @@
 .aemodal__section-label {
   font-size: 11px;
   color: var(--fg-muted);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: -0.005em;
 }
 
 /* Style cards grid */

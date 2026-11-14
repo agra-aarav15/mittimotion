@@ -417,7 +417,9 @@ async function encodeOutput(opts: {
   let index = 0;
   for await (const sample of sink.samplesAtTimestamps(timestamps)) {
     const time = index / FPS;
-    ctx.fillStyle = '#080808';
+    // Neutral monitor clearance: this canvas is a decode/encode probe surface,
+    // so it stays colour-neutral rather than taking the warm studio chrome.
+    ctx.fillStyle = '#0a0a0a';
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
     if (sample) {
       sample.draw(ctx, 0, 0, WIDTH, HEIGHT);

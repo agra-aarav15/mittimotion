@@ -20,6 +20,7 @@ import { AiError, isAiError, PlanFailedError } from './errors';
 import {
   PROVIDER_PRESETS,
   listFreeModels,
+  providerNeedsKey,
   resolveTaskRouting,
   type FreeModelEntry,
   type ProviderPreset,
@@ -182,7 +183,7 @@ export async function loadProviderViews(store = providerStore): Promise<Provider
       config,
       preset: PROVIDER_PRESETS.find((preset) => preset.id === config.id),
       isLocal: /127\.0\.0\.1|localhost/.test(config.baseUrl),
-      needsKey: !/127\.0\.0\.1|localhost/.test(config.baseUrl),
+      needsKey: providerNeedsKey(config),
       hasKey,
       keyHint,
       storage,
@@ -214,21 +215,24 @@ export interface AiReadiness {
 export async function loadAiReadiness(store = providerStore): Promise<AiReadiness> {
   await store.ready();
   const providers = store.list();
-  let hasAnyKey = false;
+  // Only enabled providers that can actually authenticate count as usable: a
+  // stored key, or a keyless CLI/local preset. This keeps a fresh 0-key install
+  // honest — an enabled-but-unkeyed row must never report "ready".
+  const usable: ProviderConfig[] = [];
   for (const provider of providers) {
     if (!provider.enabled) continue;
     try {
-      if (await hasProviderKey(provider)) hasAnyKey = true;
+      if (await hasProviderKey(provider)) usable.push(provider);
     } catch {
-      /* treat unreadable key store as no key */
+      /* treat an unreadable key store as unusable */
     }
   }
-  const plannerCandidates = resolveTaskRouting(store.ordered(), 'planner');
-  const transcriptionCandidates = resolveTaskRouting(store.ordered(), 'transcription', { requireAudio: true });
+  const plannerCandidates = resolveTaskRouting(usable, 'planner');
+  const transcriptionCandidates = resolveTaskRouting(usable, 'transcription', { requireAudio: true });
   return {
     configuredProviders: providers.length,
     enabledProviders: providers.filter((provider) => provider.enabled).length,
-    hasAnyKey,
+    hasAnyKey: usable.length > 0,
     keyStorage: getKeyStorageInfo(),
     canPlan: plannerCandidates.length > 0,
     canSeeFrames: plannerCandidates.some((candidate) => candidate.model.capabilities.vision === true),

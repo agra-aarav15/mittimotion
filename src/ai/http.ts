@@ -248,6 +248,25 @@ export async function openSse(request: AiHttpRequest): Promise<AiStreamResponse>
       if (!streamOk) {
         let rawText = '';
         for await (const event of stream.events) rawText += `${event.data}\n`;
+        // Some bridges (the web bridge, and Electron on a plain-JSON error) drop the
+        // response body when streaming: `httpSse` only forwards SSE frames, and providers
+        // answer failures with un-framed JSON. Re-read the failed request once through the
+        // buffered transport so provider errors stay classifiable (e.g. Gemini answers a
+        // rejected key with HTTP 400 + API_KEY_INVALID, which must map to kind 'auth').
+        if (!rawText.trim() && stream.status >= 400 && !linked.signal.aborted) {
+          try {
+            const recovered = await platform.http({
+              url: request.url,
+              method: request.method ?? 'POST',
+              headers: request.headers ?? {},
+              json: request.json,
+              signal: linked.signal,
+            });
+            if (recovered.text) rawText = recovered.text;
+          } catch {
+            /* keep the empty body: classification falls back to the status */
+          }
+        }
         return {
           status: stream.status,
           ok: false,

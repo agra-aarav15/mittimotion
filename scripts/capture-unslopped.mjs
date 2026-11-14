@@ -30,17 +30,17 @@ async function main() {
   await page.waitForTimeout(400);
 
   // 4. Transitions Panel on rail
-  await page.locator('button[aria-label="Transitions"]').click();
+  await page.getByRole('tab', { name: 'Transitions' }).click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(outDir, 'screen-transitions-panel.png') });
 
   // 5. Captions Panel on rail
-  await page.locator('button[aria-label="Captions"]').click();
+  await page.getByRole('tab', { name: 'Captions' }).click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(outDir, 'screen-captions-panel.png') });
 
   // 6. Motion Panel on rail
-  await page.locator('button[aria-label="Motion"]').click();
+  await page.getByRole('tab', { name: 'Motion' }).click();
   await page.waitForTimeout(600);
   await page.screenshot({ path: path.join(outDir, 'screen-motion-panel.png') });
 

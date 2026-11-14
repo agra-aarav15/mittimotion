@@ -1,0 +1,40 @@
+/* ---------------------------------------------------------------------------
+ * In-editor AI settings sheet (editor/SettingsModal.tsx).
+ *
+ * The panel itself lives in src/ui/screens/settingsScreen.css and is shared with
+ * the standalone Settings screen, so this file only tunes the dialog frame: a
+ * comfortable 780px sheet that scrolls instead of stretching the workspace.
+ * Warm Mitti tokens only — no hard-coded hues.
+ * ------------------------------------------------------------------------- */
+
+.settings-modal {
+  max-width: 780px;
+}
+
+.settings-modal .mm-dialog__body {
+  padding: 0;
+}
+
+.settings-modal .settpanel {
+  padding: var(--space-5);
+}
+
+/* Inside the sheet the four-column free-model row would crush the note text. */
+.settings-modal .settfree__row {
+  grid-template-columns: 140px minmax(0, 1fr) minmax(0, 1.1fr) auto;
+}
+
+@media (max-width: 720px) {
+  .settings-modal .settpanel {
+    padding: var(--space-4);
+  }
+  .settings-modal .settfree__row {
+    grid-template-columns: 1fr;
+  }
+  .settings-modal .settadd__grid,
+  .settings-modal .settrouting__grid,
+  .settings-modal .settcard__grid,
+  .settings-modal .settprefs__grid {
+    grid-template-columns: 1fr;
+  }
+}

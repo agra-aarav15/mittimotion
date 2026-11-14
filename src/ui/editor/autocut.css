@@ -1,0 +1,375 @@
+/* ---------------------------------------------------------------------------
+ * AutoCut modal.
+ * Rounded cinematic pro-tool: 24px dialog, layered elevation, off-white
+ * primary action, one cool accent for the active stage and progress.
+ * No purple, no gold, no hue-crossing gradients, no glow.
+ * ------------------------------------------------------------------------- */
+
+.acut-dialog {
+  --dialog-w: 880px;
+}
+
+.acut {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+/* --- header --------------------------------------------------------------- */
+
+.acut__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line-faint);
+}
+
+.acut__titles {
+  min-width: 0;
+}
+
+.acut__kicker {
+  display: block;
+  font-size: var(--text-2xs);
+  letter-spacing: -0.005em;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+
+.acut__title {
+  font-size: var(--text-2xl);
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-tight);
+  color: var(--fg);
+}
+
+.acut__sub {
+  margin-top: 8px;
+  max-width: 62ch;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+
+.acut__head-tags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex: none;
+}
+
+/* --- stage shell ---------------------------------------------------------- */
+
+.acut__stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.acut__input {
+  min-height: 104px;
+  font-size: var(--text-md);
+  line-height: 1.55;
+}
+
+/* --- example chips -------------------------------------------------------- */
+
+.acut__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.acut__chip {
+  padding: 7px 14px;
+  border-radius: var(--radius-full);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: var(--fg-dim);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.acut__chip:hover {
+  background: var(--surface-4);
+  border-color: var(--accent-line);
+  color: var(--fg);
+}
+
+/* --- notices -------------------------------------------------------------- */
+
+.acut__notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+}
+
+/* A failed run needs attention, not a slab of amber: neutral surface, one
+   quiet amber edge. */
+.acut__notice--error {
+  background: var(--surface-3);
+  border-color: var(--line);
+  box-shadow: inset 2px 0 0 var(--warning);
+}
+
+.acut__notice-title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+}
+
+.acut__notice-body {
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--fg-dim);
+  max-width: 64ch;
+}
+
+.acut__notice-detail {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* --- working -------------------------------------------------------------- */
+
+.acut__stage--working {
+  padding: var(--space-2) 0 var(--space-4);
+}
+
+.acut__working {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.acut__spinner {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: var(--radius-full);
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: acut-spin 900ms linear infinite;
+}
+
+@keyframes acut-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.acut__working-title {
+  font-size: var(--text-md);
+  color: var(--fg);
+}
+
+.acut__working-note {
+  margin-top: 3px;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.acut__stages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acut__stage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line-faint);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  transition:
+    border-color var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+.acut__stage-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: var(--fg-faint);
+}
+
+.acut__stage-row.is-active {
+  border-color: var(--accent-line);
+  color: var(--fg);
+  background: var(--accent-faint);
+}
+
+.acut__stage-row.is-active .acut__stage-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.acut__stage-row.is-done {
+  color: var(--fg-dim);
+}
+
+.acut__stage-row.is-done .acut__stage-dot {
+  background: var(--accent);
+}
+
+/* --- review --------------------------------------------------------------- */
+
+.acut__summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+}
+
+.acut__stats {
+  display: flex;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+}
+
+.acut__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acut__stat-value {
+  font-size: var(--text-2xl);
+  line-height: 1;
+  letter-spacing: var(--tracking-tight);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.acut__stat-label {
+  font-size: var(--text-2xs);
+  letter-spacing: 0.01em;
+  color: var(--fg-muted);
+}
+
+.acut__model {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.acut__rationale {
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.acut__rationale-label {
+  font-size: var(--text-2xs);
+  letter-spacing: 0.01em;
+  color: var(--fg-muted);
+  margin-bottom: 6px;
+}
+
+.acut__rationale p:last-child {
+  font-size: var(--text-md);
+  line-height: 1.6;
+  color: var(--fg);
+}
+
+/* Analysis notes are information, not alarm: a quiet panel with one amber
+   marker per line instead of a full amber block. */
+.acut__warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  list-style: none;
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+
+.acut__warnings li {
+  position: relative;
+  padding-left: 14px;
+}
+
+.acut__warnings li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--warning);
+}
+
+/* --- footer --------------------------------------------------------------- */
+
+.acut__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line-faint);
+}
+
+/* Keyboard hint: real keycaps in the footer, never a disabled text input. */
+.acut__hint {
+  margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.acut__kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--fg-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acut__spinner {
+    animation-duration: 2.4s;
+  }
+}

@@ -1,0 +1,230 @@
+/* Audio panel: music, voiceover, mixer, beats.
+ *
+ * Values on a 4px grid; radii and colour come from src/design/tokens.css only
+ * (--accent for state, --frost for primary, --surface-* / --line for surfaces).
+ * The panel reuses .panelstack / .panel-blockhead / .panelvoid / .panelnote from
+ * editor.css and only styles what is new to this tab.
+ */
+
+.audiopanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* ---- section tabs ---- */
+.audiopanel__tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.audiopanel__tab {
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: var(--stroke) solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.audiopanel__tab:hover {
+  background: var(--surface-4);
+  color: var(--fg);
+}
+
+.audiopanel__tab.is-on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ---- asset list ---- */
+.audiopanel__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.audiopanel__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.audiopanel__item.is-selected {
+  border-color: var(--accent-line);
+}
+
+.audiopanel__itemhead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--fg-dim);
+}
+
+.audiopanel__itemhead .t-meta {
+  margin-left: auto;
+}
+
+.audiopanel__name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audiopanel__wave {
+  display: block;
+  width: 100%;
+  height: 26px;
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+}
+
+.audiopanel__units {
+  margin: 0;
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.audiopanel__grp {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* ---- mixer channel strip ---- */
+.audiopanel__strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.audiopanel__striphead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.audiopanel__stripname {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audiopanel__meter {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 2px;
+  height: 8px;
+}
+
+.audiopanel__seg {
+  border-radius: 1px;
+  background: var(--surface-4);
+}
+
+.audiopanel__seg.is-lit {
+  background: var(--accent);
+}
+
+.audiopanel__switch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-2);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.audiopanel__switch:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.audiopanel__switch.is-on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ---- beats ---- */
+.audiopanel__picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.audiopanel__pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-2);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--fg-dim);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.audiopanel__pick:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.audiopanel__pick.is-on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ---- focus: one visible ring, keyboard only ---- */
+.audiopanel__tab:focus-visible,
+.audiopanel__switch:focus-visible,
+.audiopanel__pick:focus-visible,
+.audiopanel :is(button, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}

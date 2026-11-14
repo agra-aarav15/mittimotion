@@ -1,0 +1,425 @@
+/**
+ * AI Director panel — warm Mitti studio styling.
+ * Tokens only; no gradients, no neon, no colour outside the design system.
+ */
+
+.aidirector {
+  gap: 12px;
+}
+
+/* ---- readiness header -------------------------------------------------- */
+
+.aidirector__ready {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  /* Tight docks drop the CTA onto its own line instead of squeezing it. */
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-elev);
+}
+
+.aidirector__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--fg-disabled);
+}
+
+.aidirector__dot.is-live {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(95, 179, 132, 0.16);
+}
+
+.aidirector__dot.is-offline {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px rgba(224, 164, 79, 0.16);
+}
+
+.aidirector__ready-main {
+  /* A small basis keeps the row on one line at the standard 312px dock and lets
+     it wrap cleanly, rather than squeezing the CTA, when space runs out. */
+  flex: 1 1 96px;
+  min-width: 0;
+}
+
+/* The CTA keeps its natural width: as a shrinkable flex item its label clipped
+   to "Connect Fr…" at drawer width (.mm-btn__label ellipsises on overflow). */
+.aidirector__ready > .mm-btn {
+  flex: 0 0 auto;
+}
+
+.aidirector__ready-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.aidirector__ready-note {
+  margin: 3px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fg-muted);
+}
+
+/* ---- shared bits ------------------------------------------------------- */
+
+.aidirector__blockhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aidirector__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.aidirector__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-subtle);
+}
+
+.aidirector__playhead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-subtle);
+}
+
+/* ---- applied banner ---------------------------------------------------- */
+
+.aidirector__applied {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--accent-line);
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+.aidirector__applied-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.aidirector__applied-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.aidirector__applied-note {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+/* ---- notice / issue ---------------------------------------------------- */
+
+.aidirector__notice,
+.aidirector__issue {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-raised);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.aidirector__notice p,
+.aidirector__issue p {
+  margin: 0;
+}
+
+.aidirector__issue {
+  flex-direction: column;
+  border-color: rgba(223, 101, 91, 0.36);
+  background: rgba(223, 101, 91, 0.08);
+  color: var(--fg);
+}
+
+.aidirector__issue-title {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 10px;
+  color: var(--danger);
+}
+
+.aidirector__issue-body {
+  color: var(--fg-muted);
+}
+
+/* ---- 1-click actions --------------------------------------------------- */
+
+.aidirector__actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.aidirector__action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.aidirector__action:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--bg-hover);
+}
+
+.aidirector__action:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.aidirector__action.is-disabled,
+.aidirector__action:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.aidirector__action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-raised);
+  color: var(--accent);
+}
+
+.aidirector__action-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.aidirector__action-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.aidirector__action-note {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--fg-subtle);
+}
+
+/* ---- plan review ------------------------------------------------------- */
+
+.aidirector__plan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid var(--accent-line);
+  border-radius: 3px;
+  background: var(--bg-elev);
+}
+
+.aidirector__plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aidirector__plan-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+
+.aidirector__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aidirector__badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--bg-raised);
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+
+.aidirector__badge .t-num {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.aidirector__notes {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--fg-subtle);
+}
+
+.aidirector__plan-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- master styles ----------------------------------------------------- */
+
+.aidirector__presets {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.aidirector__preset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-elev);
+}
+
+.aidirector__preset-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aidirector__preset-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.aidirector__preset-desc {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--fg-subtle);
+}
+
+/* ---- vibes ------------------------------------------------------------- */
+
+.aidirector__vibes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.aidirector__vibe {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-elev);
+  color: var(--fg-muted);
+  cursor: pointer;
+  text-align: left;
+}
+
+.aidirector__vibe:hover {
+  border-color: var(--line-strong);
+}
+
+.aidirector__vibe.is-selected {
+  border-color: var(--accent);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--accent-soft);
+}
+
+.aidirector__vibe:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.aidirector__vibe-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 2px;
+  background: var(--surface-2);
+}
+
+.aidirector__vibe-name {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+/* ---- footer links ------------------------------------------------------ */
+
+.aidirector__links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-faint);
+  color: var(--fg-subtle);
+}
+
+.aidirector__links-spacer {
+  flex: 1 1 auto;
+}
+
+.aidirector__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.aidirector__link:hover {
+  color: var(--accent);
+}

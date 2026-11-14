@@ -30,7 +30,7 @@ async function main() {
   check('Home shows the local library', rows > 0, `${rows} row elements`);
 
   // 2. Create a new project
-  await page.locator('button').filter({ hasText: 'Start a project' }).click();
+  await page.locator('button').filter({ hasText: /Start a project/ }).click();
   await page.waitForTimeout(1500);
   const created = await page.evaluate(() => window.__EDITOR_STORE__.getState().project.name);
   check('New project opens in the editor', created === 'New vertical', created);

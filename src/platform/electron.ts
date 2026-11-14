@@ -3,7 +3,16 @@
  * (see electron/main.mjs + electron/preload.cjs). The contract is src/platform/types.ts;
  * this file adds optional streaming/multipart/preference extras from ./extras.ts.
  */
-import type { Filter, HttpResponse, HttpRequestSpec, PickedFile, PlatformInfo } from './types';
+import type {
+  CliCapability,
+  CliRunRequest,
+  CliRunResult,
+  Filter,
+  HttpResponse,
+  HttpRequestSpec,
+  PickedFile,
+  PlatformInfo,
+} from './types';
 import type { AppPlatform, HttpFormSpec, SseEvent, SseResult } from './extras';
 import { detectWebCodecs, mapOs, unsupportedOs } from './detect';
 import { createSseParser } from './sse';
@@ -22,6 +31,8 @@ interface StreamMessage {
 interface ElectronMitti {
   platform: string;
   version: string;
+  autosaveDir?: string;
+  isPackaged?: boolean;
   invoke: (channel: string, payload?: unknown) => Promise<unknown>;
   invokeStream?: (
     channel: string,
@@ -69,7 +80,19 @@ const PROJECT_FILTER: Filter[] = [{ name: 'MittiMotion project', extensions: ['j
 const EXPORT_FILTER: Filter[] = [
   { name: 'MP4 video', extensions: ['mp4'] },
   { name: 'WebM video', extensions: ['webm'] },
+  { name: 'M4A audio', extensions: ['m4a'] },
 ];
+
+/** Native save dialogs default to the first filter, so surface the one matching the file. */
+function orderedExportFilters(defaultName: string): Filter[] {
+  const dot = defaultName.lastIndexOf('.');
+  if (dot < 0) return EXPORT_FILTER;
+  const ext = defaultName.slice(dot + 1).toLowerCase();
+  if (ext !== 'mp4' && ext !== 'webm' && ext !== 'm4a') return EXPORT_FILTER;
+  const matching = EXPORT_FILTER.filter((filter) => filter.extensions.includes(ext));
+  if (matching.length === 0) return EXPORT_FILTER;
+  return [...matching, ...EXPORT_FILTER.filter((filter) => !filter.extensions.includes(ext))];
+}
 
 const MIME_BY_EXT: Record<string, string> = {
   mp4: 'video/mp4',
@@ -124,7 +147,33 @@ export class ElectronPlatform implements AppPlatform {
   readonly info: PlatformInfo;
   /** Crash-safe autosave directory exposed by the main process (created on demand). */
   autosaveDir: string | null = null;
-  readonly isPackaged: boolean;
+  /** True only in a packaged desktop build; refreshed from platform:info. */
+  isPackaged = false;
+
+  /**
+   * Local CLI providers. The desktop shell is the only place that can spawn a
+   * process, so this is the only bridge where `canRunCli` is true. All argument
+   * validation, timeouts and output caps live in electron/main.mjs.
+   */
+  readonly cli: CliCapability = {
+    canRunCli: true,
+    runCli: (request: CliRunRequest) => {
+      const runId = request.runId ?? `cli-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      if (request.signal?.aborted) {
+        throw new DOMException('CLI run aborted', 'AbortError');
+      }
+      const onAbort = (): void => {
+        void this.invoke('cli:abort', runId).catch(() => undefined);
+      };
+      request.signal?.addEventListener('abort', onAbort, { once: true });
+      // AbortSignal is not structured-cloneable over Electron IPC, so it is stripped.
+      return this.invoke<CliRunResult>('cli:run', { ...request, signal: undefined, runId }).finally(() => {
+        request.signal?.removeEventListener('abort', onAbort);
+      });
+    },
+    pingCli: (command: string, pingArgs?: string[]) =>
+      this.invoke<CliRunResult>('cli:ping', { command, args: pingArgs ?? ['--version'] }),
+  };
 
   private readonly mitti: ElectronMitti;
 
@@ -133,7 +182,8 @@ export class ElectronPlatform implements AppPlatform {
     if (!mitti) throw new Error('ElectronPlatform constructed outside the Electron shell');
     this.mitti = mitti;
     this.rawPlatform = mitti.platform || 'win32';
-    this.isPackaged = false;
+    this.isPackaged = Boolean(mitti.isPackaged);
+    this.autosaveDir = mitti.autosaveDir || null;
     this.info = {
       os: mapOs(this.rawPlatform),
       isDesktop: true,
@@ -151,6 +201,7 @@ export class ElectronPlatform implements AppPlatform {
         this.info.appVersion = payload.version || this.info.appVersion;
         this.info.os = mapOs(payload.platform);
         this.autosaveDir = payload.autosaveDir || null;
+        this.isPackaged = Boolean(payload.isPackaged);
         if (unsupportedOs(payload.platform)) {
           // Desktop shell on an unshipped OS (e.g. macOS dev machine): label honestly.
           this.info.isDesktop = true;
@@ -244,7 +295,7 @@ export class ElectronPlatform implements AppPlatform {
     const data = await blob.arrayBuffer();
     const saved = await this.invoke<string | null>('dialog:save-binary', {
       defaultName,
-      filters: EXPORT_FILTER,
+      filters: orderedExportFilters(defaultName),
       data,
     });
     return saved || null;

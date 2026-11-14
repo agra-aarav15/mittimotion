@@ -145,14 +145,17 @@ export function useEditorCommands(navigate: (screen: string) => void): PaletteCo
       },
       {
         id: 'split',
-        label: 'Split selected clip at playhead',
+        label: 'Split at playhead',
         hint: 'S',
         group: 'Edit',
-        run: () => {
-          const state = store();
-          const id = state.selection.clipIds[0];
-          if (id) state.splitClip(id, state.playback.time);
-        },
+        run: () => store().splitAtPlayhead(),
+      },
+      {
+        id: 'ripple-delete',
+        label: 'Ripple delete selected clips',
+        hint: 'Shift Del',
+        group: 'Edit',
+        run: () => store().rippleDeleteSelection(),
       },
       {
         id: 'duplicate',
@@ -165,6 +168,7 @@ export function useEditorCommands(navigate: (screen: string) => void): PaletteCo
         },
       },
       { id: 'autoedit', label: 'Master Auto-Edit…', group: 'Create', run: () => navigate('autoedit') },
+      { id: 'ai-director', label: 'AI Director', hint: 'Ctrl J', group: 'Create', run: () => navigate('ai-director') },
       { id: 'motion', label: 'Motion graphics', group: 'Create', run: () => navigate('motion') },
       { id: 'captions', label: 'Captions', group: 'Create', run: () => navigate('captions') },
       { id: 'export', label: 'Export video', group: 'Output', run: () => navigate('export') },

@@ -10,6 +10,7 @@
  *  - Local runtimes (Ollama / LM Studio) need no key at all.
  */
 import type {
+  CliProviderOptions,
   ModelCapabilities,
   ModelInfo,
   ProviderAdapterId,
@@ -36,6 +37,7 @@ export const ADAPTER_LABELS: Record<ProviderAdapterId, string> = {
   'openai-compatible': 'OpenAI-compatible',
   gemini: 'Google Gemini',
   anthropic: 'Anthropic',
+  cli: 'Local CLI command',
 };
 
 // ---------------------------------------------------------------------------
@@ -145,6 +147,8 @@ export interface ProviderPreset {
   notes?: string;
   defaultModels: ModelInfo[];
   defaultTaskRouting: TaskRouting;
+  /** present only for CLI-backed presets */
+  cli?: CliProviderOptions;
 }
 
 const cap = (caps: ModelCapabilities): ModelCapabilities => caps;
@@ -491,6 +495,98 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     defaultModels: [],
     defaultTaskRouting: {},
   },
+
+  // ---- local CLI providers -------------------------------------------------
+  // These have no HTTP API at all: MittiMotion runs the installed binary. They
+  // only work in the desktop build (see docs/BRIEF-2026.md §2D) and cost nothing
+  // per token — the CLI uses whatever account it is already signed in to.
+  {
+    id: 'cli-claude',
+    label: 'Claude Code CLI',
+    adapter: 'cli',
+    baseUrl: '',
+    requiresKey: false,
+    local: true,
+    freeTier: 'No per-token cost to MittiMotion: the CLI uses your existing Claude subscription or key.',
+    notes: 'Needs the Claude Code CLI on your PATH. The prompt is passed as the -p argument.',
+    defaultModels: [{ id: 'claude-cli', label: 'Claude Code (default model)', capabilities: cap({ json: true, tools: true, context: 200_000 }) }],
+    defaultTaskRouting: { planner: 'claude-cli', fast: 'claude-cli' },
+    cli: { command: 'claude', args: ['-p', '{prompt}'], promptMode: 'arg', extractJson: true, timeoutSec: 120 },
+  },
+  {
+    id: 'cli-gemini',
+    label: 'Gemini CLI',
+    adapter: 'cli',
+    baseUrl: '',
+    requiresKey: false,
+    local: true,
+    freeTier: 'Google offers a generous free tier through the Gemini CLI sign-in.',
+    notes: 'Needs the Gemini CLI on your PATH. The prompt is passed as the -p argument.',
+    defaultModels: [{ id: 'gemini-cli', label: 'Gemini CLI (default model)', capabilities: cap({ vision: true, json: true, tools: true, context: 1_048_576 }) }],
+    defaultTaskRouting: { planner: 'gemini-cli', fast: 'gemini-cli' },
+    cli: { command: 'gemini', args: ['-p', '{prompt}'], promptMode: 'arg', extractJson: true, timeoutSec: 120 },
+  },
+  {
+    id: 'cli-codex',
+    label: 'Codex CLI',
+    adapter: 'cli',
+    baseUrl: '',
+    requiresKey: false,
+    local: true,
+    notes: 'Needs the Codex CLI on your PATH. Uses `codex exec` for a one-shot, non-interactive run.',
+    defaultModels: [{ id: 'codex-cli', label: 'Codex CLI (default model)', capabilities: cap({ json: true, context: 200_000 }) }],
+    defaultTaskRouting: { planner: 'codex-cli' },
+    cli: { command: 'codex', args: ['exec', '{prompt}'], promptMode: 'arg', extractJson: true, timeoutSec: 180 },
+  },
+  {
+    id: 'cli-ollama',
+    label: 'Ollama (local models)',
+    adapter: 'cli',
+    baseUrl: '',
+    requiresKey: false,
+    local: true,
+    freeTier: 'Fully free and fully offline — the model runs on this machine.',
+    notes: 'Runs `ollama run <model>` and sends the prompt on standard input. Set the model in the args.',
+    defaultModels: [{ id: 'ollama-cli', label: 'Ollama model', capabilities: cap({ json: true, context: 32_768 }) }],
+    defaultTaskRouting: { planner: 'ollama-cli', fast: 'ollama-cli' },
+    cli: { command: 'ollama', args: ['run', 'llama3.2'], promptMode: 'stdin', extractJson: true, timeoutSec: 300 },
+  },
+  {
+    id: 'cli-llm',
+    label: 'Simon Willison’s llm',
+    adapter: 'cli',
+    baseUrl: '',
+    requiresKey: false,
+    local: true,
+    notes: 'The `llm` command with whichever model plugins you have installed.',
+    defaultModels: [{ id: 'llm-cli', label: 'llm (default model)', capabilities: cap({ json: true, context: 128_000 }) }],
+    defaultTaskRouting: { planner: 'llm-cli' },
+    cli: { command: 'llm', args: ['{prompt}'], promptMode: 'arg', extractJson: true, timeoutSec: 120 },
+  },
+  {
+    id: 'cli-aichat',
+    label: 'aichat',
+    adapter: 'cli',
+    baseUrl: '',
+    requiresKey: false,
+    local: true,
+    notes: 'The `aichat` CLI with your configured provider and model.',
+    defaultModels: [{ id: 'aichat-cli', label: 'aichat (default model)', capabilities: cap({ json: true, context: 128_000 }) }],
+    defaultTaskRouting: { planner: 'aichat-cli' },
+    cli: { command: 'aichat', args: ['{prompt}'], promptMode: 'arg', extractJson: true, timeoutSec: 120 },
+  },
+  {
+    id: 'cli-custom',
+    label: 'Custom CLI command',
+    adapter: 'cli',
+    baseUrl: '',
+    requiresKey: false,
+    local: true,
+    notes: 'Any executable on your PATH. Use the {prompt} token to place the prompt in the arguments, or send it on stdin.',
+    defaultModels: [],
+    defaultTaskRouting: {},
+    cli: { command: '', args: [], promptMode: 'stdin', extractJson: true, timeoutSec: 120 },
+  },
 ];
 
 export function getPreset(presetId: string): ProviderPreset | undefined {
@@ -552,7 +648,7 @@ export function listFreeTranscriptionModels(): FreeModelEntry[] {
 // Provider config factory / validation
 // ---------------------------------------------------------------------------
 
-const ADAPTER_IDS: ProviderAdapterId[] = ['openai-compatible', 'gemini', 'anthropic'];
+const ADAPTER_IDS: ProviderAdapterId[] = ['openai-compatible', 'gemini', 'anthropic', 'cli'];
 
 export function isAdapterId(value: unknown): value is ProviderAdapterId {
   return typeof value === 'string' && (ADAPTER_IDS as string[]).includes(value);
@@ -597,7 +693,20 @@ export function createProviderConfig(presetId: string, overrides: Partial<Provid
     order: overrides.order ?? 0,
     enabled: overrides.enabled ?? true,
     ...(overrides.extraHeaders ? { extraHeaders: { ...overrides.extraHeaders } } : {}),
+    ...(overrides.cli ?? preset.cli
+      ? { cli: { ...(overrides.cli ?? preset.cli)!, args: [...((overrides.cli ?? preset.cli)!.args ?? [])] } }
+      : {}),
   };
+}
+
+/** Presets that run a local CLI rather than calling an HTTP API. */
+export function isCliPreset(presetId: string): boolean {
+  return getPreset(presetId)?.adapter === 'cli';
+}
+
+/** The CLI presets, in the order the "Add CLI provider" picker shows them. */
+export function getCliPresets(): ProviderPreset[] {
+  return PROVIDER_PRESETS.filter((preset) => preset.adapter === 'cli');
 }
 
 /** Fresh-install providers: Gemini (free tier) + OpenRouter (:free models), no keys. */
@@ -690,6 +799,31 @@ export function sanitizeProviderConfig(value: unknown, fallbackOrder = 0): Provi
     order: orderRaw,
     enabled: record.enabled !== false,
     ...(sanitizeHeaderRecord(record.extraHeaders) ? { extraHeaders: sanitizeHeaderRecord(record.extraHeaders) } : {}),
+    ...(sanitizeCliOptions(record.cli) ? { cli: sanitizeCliOptions(record.cli) } : {}),
+  };
+}
+
+/**
+ * Validate a persisted CLI provider block. A command that contains shell
+ * metacharacters is dropped rather than stored: the bridge spawns without a
+ * shell, so such a command could never work and must not be queued up as one.
+ */
+export function sanitizeCliOptions(value: unknown): CliProviderOptions | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  const command = sanitizeString(record.command).trim();
+  if (!command) return undefined;
+  const args = Array.isArray(record.args)
+    ? record.args.filter((arg): arg is string => typeof arg === 'string').slice(0, 64)
+    : [];
+  const promptMode = record.promptMode === 'arg' ? 'arg' : 'stdin';
+  const timeoutRaw = typeof record.timeoutSec === 'number' && Number.isFinite(record.timeoutSec) ? record.timeoutSec : 120;
+  return {
+    command,
+    args,
+    promptMode,
+    extractJson: record.extractJson !== false,
+    timeoutSec: Math.min(Math.max(Math.round(timeoutRaw), 5), 600),
   };
 }
 
@@ -844,13 +978,20 @@ export function resolveRoutingFromStore(
 }
 
 /**
- * True when a provider needs an API key before it can be used. Local runtimes
- * (Ollama / LM Studio) run without one; anything remote is assumed to need a
- * key (custom keyless servers can still be added and will simply receive the
- * stored key if one exists).
+ * True when a provider needs an API key before it can be used.
+ *
+ * Keyless by construction:
+ *  - `cli` providers run an installed binary that is already signed in;
+ *  - local runtimes (Ollama / LM Studio) and loopback endpoints;
+ *  - presets explicitly marked `requiresKey: false` (e.g. the custom
+ *    OpenAI-compatible preset pointed at a self-hosted, keyless server).
+ * Everything else is assumed to need a stored key.
  */
 export function providerNeedsKey(provider: ProviderConfig): boolean {
-  return !isLocalBaseUrl(provider.baseUrl);
+  if (provider.adapter === 'cli') return false;
+  if (isLocalBaseUrl(provider.baseUrl)) return false;
+  const preset = getPreset(provider.id);
+  return preset ? preset.requiresKey : true;
 }
 
 // ---------------------------------------------------------------------------

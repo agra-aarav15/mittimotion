@@ -562,6 +562,14 @@ export const IconEqualizer = (p: IconProps) => (
   </Icon>
 );
 
+/** Terminal window with a prompt chevron — local CLI providers. */
+export const IconTerminal = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.5" y="4" width="19" height="16" rx="2.5" />
+    <path d="M7 9.5 9.8 12 7 14.5M12.5 15h4.5" />
+  </Icon>
+);
+
 
 /**
  * Wordmark: a paper step and a frame corner - a cut mark on a timeline.

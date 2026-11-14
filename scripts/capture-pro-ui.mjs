@@ -38,7 +38,7 @@ async function main() {
   }
 
   // 3. Click Auto-Edit tool in the rail to show AutoEditRailPanel
-  const railAutoEdit = page.locator('button[aria-label="Auto Edit"]');
+  const railAutoEdit = page.locator('.edtop__autoedit-btn');
   if (await railAutoEdit.isVisible()) {
     await railAutoEdit.click();
     await page.waitForTimeout(800);

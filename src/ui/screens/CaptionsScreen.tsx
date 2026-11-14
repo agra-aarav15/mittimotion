@@ -22,6 +22,8 @@ import './captionsScreen.css';
 export interface CaptionsScreenProps {
   onBackToEditor?: () => void;
   onOpenLibrary?: () => void;
+  onOpenSettings?: () => void;
+  onCommandPalette?: () => void;
   platformLabel?: string;
 }
 
@@ -30,6 +32,8 @@ const PRESETS: CaptionPresetId[] = ['clean', 'bold', 'boxed', 'karaoke', 'minima
 export default function CaptionsScreen({
   onBackToEditor,
   onOpenLibrary,
+  onOpenSettings,
+  onCommandPalette,
   platformLabel = 'local-first',
 }: CaptionsScreenProps) {
   const { toast } = useToast();
@@ -115,7 +119,13 @@ export default function CaptionsScreen({
   };
 
   return (
-    <ScreenChrome active="none" onOpenLibrary={onOpenLibrary} platformLabel={platformLabel}>
+    <ScreenChrome
+      active="none"
+      onOpenLibrary={onOpenLibrary}
+      onOpenSettings={onOpenSettings}
+      onCommandPalette={onCommandPalette}
+      platformLabel={platformLabel}
+    >
       <div className="capscreen">
         <div className="capscreen__head">
           <div>

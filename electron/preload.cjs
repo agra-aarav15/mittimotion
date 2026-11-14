@@ -9,7 +9,7 @@
  */
 const { contextBridge, ipcRenderer } = require('electron');
 
-let info = { platform: process.platform, version: '0.2.0', userData: '', autosaveDir: '' };
+let info = { platform: process.platform, version: '0.2.0', userData: '', autosaveDir: '', isPackaged: false };
 try {
   const synced = ipcRenderer.sendSync('platform:info-sync');
   if (synced && typeof synced === 'object') info = synced;
@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld('mitti', {
   version: info.version || '0.2.0',
   userData: info.userData || '',
   autosaveDir: info.autosaveDir || '',
+  isPackaged: Boolean(info.isPackaged),
   invoke: (channel, payload) => ipcRenderer.invoke(channel, payload),
   invokeStream,
   on,

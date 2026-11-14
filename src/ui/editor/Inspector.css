@@ -1,0 +1,365 @@
+/* ---------------------------------------------------------------------------
+ * Inspector: the tabbed right-hand panel.
+ *
+ * Only two things live here: the tab strip and the compact controls the tabs
+ * add on top of `.edinspect*` / `.isection` in editor.css. Spacing is on the
+ * 4px grid, radii come from the token ladder, and every colour is a token:
+ * var(--accent) for state, var(--surface-*) / var(--line) for surfaces.
+ * ------------------------------------------------------------------------- */
+
+/* --------------------------------- tab strip ------------------------------ */
+/* Six equal columns. At the 320px inspector width each cell is ~50px, so the
+   longest label (Captions, Anim) sits well inside its cell: no truncation and
+   no horizontal scrollbar at any breakpoint. */
+
+.edinsp__tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  flex: none;
+  min-width: 0;
+  border-bottom: var(--stroke) solid var(--line);
+  background: var(--surface-1);
+}
+.edinsp__tab {
+  position: relative;
+  min-width: 0;
+  height: auto;
+  padding: 6px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  text-align: center;
+  color: var(--fg-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--radius-xs);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.edinsp__tab:hover {
+  color: var(--fg-dim);
+  background: var(--hover);
+}
+.edinsp__tab:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.edinsp__tab.is-active {
+  color: var(--fg);
+  background: var(--surface-4);
+}
+.edinsp__tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 2px;
+  height: 1px;
+  background: var(--accent);
+}
+
+/* ------------------------------- shared bits ------------------------------ */
+
+.edinsp__chips,
+.edinsp__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.edinsp__chip {
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  font-size: 10.5px;
+  letter-spacing: -0.005em;
+  color: var(--fg-muted);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.edinsp__chip:hover {
+  border-color: var(--line-strong);
+  color: var(--fg-dim);
+}
+.edinsp__chip:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.edinsp__chip.is-active {
+  border-color: var(--accent);
+  color: var(--fg);
+  background: var(--surface-4);
+}
+
+.edinsp__inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.edinsp__readouts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.edinsp__hint {
+  padding: var(--space-3) var(--space-4);
+}
+
+/* ------------------------------ colour wheels ----------------------------- */
+
+.edinsp__wheels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.edinsp__wheel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.edinsp__wheel-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.edinsp__wheel-label {
+  font-size: 11px;
+  letter-spacing: -0.005em;
+  color: var(--fg-dim);
+}
+.edinsp__wheel-note {
+  font-size: 9px;
+  color: var(--fg-faint);
+  letter-spacing: 0;
+}
+.edinsp__wheel-canvas {
+  width: 100%;
+  aspect-ratio: 1;
+  max-width: 76px;
+  border-radius: var(--radius-full);
+  cursor: crosshair;
+  touch-action: none;
+  background: var(--surface-2);
+}
+.edinsp__wheel-canvas:active {
+  cursor: grabbing;
+}
+.edinsp__wheel-slider {
+  width: 100%;
+  max-width: 76px;
+  height: 12px;
+  accent-color: var(--accent);
+  cursor: ew-resize;
+}
+.edinsp__wheel-slider:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.edinsp__wheel-readout {
+  font-size: 8px;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--fg-faint);
+  word-break: break-word;
+}
+
+/* -------------------------------- speed ramp ------------------------------ */
+
+.edinsp__curve {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+.edinsp__ramp-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.edinsp__ramp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.edinsp__ramp-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) auto;
+  gap: var(--space-1);
+  align-items: end;
+}
+.edinsp__ramp-index {
+  font-size: 8.5px;
+  color: var(--fg-faint);
+  padding-bottom: var(--space-2);
+}
+.edinsp__mini {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.edinsp__mini-label {
+  font-size: 9px;
+  letter-spacing: -0.005em;
+  color: var(--fg-faint);
+}
+.edinsp__ramp-row .mm-input,
+.edinsp__ramp-row .mm-selectbox__native {
+  height: 26px;
+  font-size: 10.5px;
+}
+
+/* -------------------------------- keyframes ------------------------------- */
+
+.edinsp__keylist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.edinsp__keyprop {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-1);
+  border-bottom: var(--stroke) solid var(--line-faint);
+  color: var(--fg-faint);
+  text-align: left;
+}
+.edinsp__keyprop:hover {
+  color: var(--fg-dim);
+}
+.edinsp__keyprop.is-active {
+  color: var(--fg);
+  background: var(--surface-3);
+}
+.edinsp__keyprop-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edinsp__keyprop.is-active .edinsp__keyprop-name {
+  color: var(--fg);
+}
+.edinsp__keyprop-count {
+  font-size: 8.5px;
+  color: var(--fg-faint);
+}
+.edinsp__key-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.edinsp__keyrows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.edinsp__keyrow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) auto;
+  gap: var(--space-1);
+  align-items: end;
+  padding-bottom: var(--space-2);
+  border-bottom: var(--stroke) solid var(--line-faint);
+}
+.edinsp__keyrow .mm-field {
+  gap: 2px;
+}
+.edinsp__keyrow .mm-field__label,
+.edinsp__keyrow .edinsp__mini-label {
+  font-size: 9px;
+  letter-spacing: -0.005em;
+}
+.edinsp__keyrow .mm-input,
+.edinsp__keyrow .mm-selectbox__native {
+  height: 26px;
+  font-size: 10.5px;
+}
+.edinsp__keyjump {
+  align-self: end;
+  height: 26px;
+  padding: 0 var(--space-1);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  font-size: 9px;
+  color: var(--fg-muted);
+}
+.edinsp__keyjump:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+.edinsp__keyjump:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ------------------------------- mask / chroma ---------------------------- */
+
+.edinsp__color {
+  width: 100%;
+  height: 28px;
+  padding: 2px;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.edinsp__color:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.edinsp__swatch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.edinsp__swatch {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: var(--stroke) solid var(--line-strong);
+  border-radius: var(--radius-xs);
+}
+.edinsp__swatch-label {
+  font-size: 10px;
+  color: var(--fg-faint);
+  letter-spacing: -0.005em;
+}
+
+/* The Inspector is hidden below 1180px, so a single narrow column is all the
+   tab strip ever has to fit. */
+@media (max-width: 1360px) {
+  .edinsp__wheels {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .edinsp__wheel-canvas,
+  .edinsp__wheel-slider {
+    max-width: 64px;
+  }
+}

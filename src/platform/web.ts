@@ -9,7 +9,16 @@
  *  - Secrets (API keys) use localStorage and are DEV-ONLY. Never rely on this for a real
  *    install; the UI marks it via PlatformCapabilities.secretStorage = 'localstorage-dev-only'.
  */
-import type { Filter, HttpResponse, HttpRequestSpec, PickedFile, PlatformInfo } from './types';
+import type {
+  CliCapability,
+  CliRunResult,
+  Filter,
+  HttpResponse,
+  HttpRequestSpec,
+  PickedFile,
+  PlatformInfo,
+} from './types';
+import { CLI_UNAVAILABLE_REASON } from './types';
 import type { AppPlatform, HttpFormSpec, SseResult } from './extras';
 import { detectWebCodecs } from './detect';
 import { parseSseStream } from './sse';
@@ -145,6 +154,21 @@ export class WebPlatform implements AppPlatform {
   readonly info: PlatformInfo;
   /** Non-secret runtime note surfaced by the UI: keys are not protected in web mode. */
   readonly devOnlySecrets = true;
+
+  /**
+   * A browser tab cannot start a local process. This is reported honestly so the
+   * CLI provider form renders a calm explanation instead of a dead button.
+   */
+  readonly cli: CliCapability = {
+    canRunCli: false,
+    cliReason: CLI_UNAVAILABLE_REASON,
+    runCli: async (): Promise<CliRunResult> => {
+      throw new Error(CLI_UNAVAILABLE_REASON);
+    },
+    pingCli: async (): Promise<CliRunResult> => {
+      throw new Error(CLI_UNAVAILABLE_REASON);
+    },
+  };
 
   private syntheticCounter = 0;
   private readonly saveHandles = new Map<string, FileSystemFileHandle>();

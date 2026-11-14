@@ -104,19 +104,56 @@ export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new AiError('aborted');
 }
 
-/** Map an HTTP status to the error kind the UI cares about. */
-export function classifyHttpStatus(status: number): AiErrorKind {
+/**
+ * Bodies that mean "the key itself was rejected" even when the provider answers
+ * with HTTP 400. Google Gemini uses `400 INVALID_ARGUMENT` (or the literal
+ * `API_KEY_INVALID`) for a bad key, where OpenAI-compatible providers use 401.
+ *
+ * Detection normalizes underscores/hyphens/whitespace to spaces first, so
+ * `API_KEY_INVALID`, `API_KEY_NOT_VALID` and "API key not valid." all match. The
+ * last rule is deliberately bounded: "api key" must be followed by a rejection
+ * word within a short window, so a generic 400 ("Invalid JSON payload received")
+ * is never misread as an auth failure.
+ */
+const KEY_REJECTION_PHRASES: readonly string[] = [
+  'api key invalid',
+  'api key not valid',
+  'invalid api key',
+];
+
+/** True when a provider body reports that the API key itself was rejected. */
+function isKeyRejectionBody(body: string | undefined): boolean {
+  if (!body) return false;
+  const normalized = body.toLowerCase().replace(/[_\s-]+/g, ' ');
+  if (KEY_REJECTION_PHRASES.some((phrase) => normalized.includes(phrase))) return true;
+  return /\bapi key\b[^.]{0,48}\b(invalid|not valid|expired|revoked|rejected|deactivated|disabled)\b/.test(
+    normalized,
+  );
+}
+
+/**
+ * Map an HTTP status to the error kind the UI cares about.
+ *
+ * `body` is optional and only consulted for HTTP 400: Gemini reports an invalid
+ * key as `400 INVALID_ARGUMENT` rather than 401, and the UI must still fall back
+ * to the offline Film Grammar plan instead of dead-ending on an error box. Every
+ * other status keeps its existing classification, and single-argument callers
+ * behave exactly as before.
+ */
+export function classifyHttpStatus(status: number, body?: string): AiErrorKind {
   if (status === 401 || status === 403) return 'auth';
   if (status === 429) return 'rate-limit';
   if (status >= 500) return 'server';
   if (status === 408) return 'network';
+  if (status === 400 && isKeyRejectionBody(body)) return 'auth';
   return 'invalid';
 }
 
 /**
  * Build an AiError from a provider HTTP failure. `body` is the provider's
  * response text; it may echo request headers in rare cases, so it is always
- * redacted and truncated.
+ * redacted and truncated. The body also decides whether an HTTP 400 is really a
+ * rejected-key response (see {@link classifyHttpStatus}).
  */
 export function httpStatusError(
   status: number,
@@ -124,7 +161,7 @@ export function httpStatusError(
   body: string | undefined,
   options: { model?: string; hint?: string } = {},
 ): AiError {
-  const kind = classifyHttpStatus(status);
+  const kind = classifyHttpStatus(status, body);
   const clean = redactSecrets(truncate(extractProviderMessage(body) ?? '', 400));
   const base = options.hint || KIND_DEFAULT_MESSAGE[kind];
   const statusNote = status ? ` (HTTP ${status})` : '';

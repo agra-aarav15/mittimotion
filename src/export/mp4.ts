@@ -3,7 +3,10 @@
  *
  * Pipeline: per output frame -> pre-decode exact source frames (mediabunny + WebCodecs
  * decode) -> core FrameRenderer (injected; the only compositor) -> CanvasSource ->
- * VideoEncoder H.264/VP9 -> mux with AAC/Opus audio via mediabunny -> bytes.
+ * VideoEncoder H.264/VP9/AV1 -> mux with AAC/Opus audio via mediabunny -> bytes.
+ *
+ * Audio-only presets (`videoCodec: null`) skip the video encoder entirely and mux
+ * the mixed audio track alone (`.m4a` for AAC-in-MP4, `.webm` for Opus-in-WebM).
  *
  * Contract surface: {@link Exporter} / ExportRequest / ExportResult from src/media/types.
  * App wiring: `createExporter({ renderer, motion, bridge, save })`.
@@ -30,29 +33,31 @@ import type {
 } from '../media/types';
 import {
   encodedDurationFor,
-  extensionFor,
   frameCountFor,
-  mimeFor,
   timeForFrame,
   timelineDuration,
-  validatePreset,
-  videoBitrateForPreset,
 } from '../media/exportMath';
 import {
   createFrameSource,
-  MediabunnyFrameSource,
   sourceTimeForTimeline,
   type ExportFrameSource,
 } from '../media/decode';
 import { projectHasAudibleAudio } from '../media/audio/mix';
 import { createAudioEngine } from '../media/audio/engine';
 import { pickExportAudioCodec, type AudioCodecChoice } from './audioCodecs';
+import { ExportConfigurationError, ExportUnsupportedError } from './errors';
+import {
+  DEFAULT_AUDIO_BITRATE_KBPS,
+  audioCodecLabel,
+  presetExtension,
+  presetMime,
+  resolvePresetConfig,
+  videoCodecLabel,
+} from './presetConfig';
 import { verifyExport } from './verify';
 
 /** Default output sample rate for the mix; matches ProjectSettings default. */
 export const EXPORT_SAMPLE_RATE = 48_000;
-
-const DEFAULT_VIDEO_QUALITY = new Quality({ bitrate: 8_000_000 });
 
 /** Thrown when the caller aborts via AbortSignal. */
 export class ExportCancelledError extends Error {
@@ -119,43 +124,59 @@ export class MediabunnyExporter implements Exporter {
 
     emit({ stage: 'prepare', progress: 0, message: 'Checking export settings' });
 
-    const issues = validatePreset(preset);
-    if (issues.length > 0) {
-      throw new Error(`Invalid export preset: ${issues.map((issue) => issue.message).join('; ')}`);
-    }
+    // Typed errors: unsupported container/codec pairs fail before any encoding,
+    // instead of being silently swapped for a different format.
+    const config = resolvePresetConfig(preset);
+    const videoConfig = config.video;
+
     const duration = timelineDuration(project.clips);
     if (!(duration > 0)) {
-      throw new Error('Timeline is empty: add at least one clip before exporting.');
-    }
-    const framesTotal = frameCountFor(duration, preset.fps);
-    if (framesTotal <= 0) throw new Error('Timeline duration is too short to export a single frame.');
-
-    const container = preset.format;
-    const videoCodec = container === 'webm' ? 'vp9' : 'avc';
-    const videoBitrate = videoBitrateForPreset(preset);
-    const renderSize = { width: preset.width, height: preset.height };
-
-    const encodable = await canEncodeVideo(videoCodec, {
-      width: preset.width,
-      height: preset.height,
-      frameRate: preset.fps,
-      quality: new Quality({ bitrate: videoBitrate }),
-    });
-    if (!encodable) {
-      throw new Error(
-        `This browser cannot encode ${videoCodec === 'avc' ? 'H.264' : 'VP9'} at ${preset.width}\u00d7${preset.height}. ` +
-          'Try a smaller preset or the WebM format.',
+      throw new ExportConfigurationError(
+        'empty-timeline',
+        'Timeline is empty: add at least one clip before exporting.',
       );
+    }
+    const framesTotal = videoConfig ? frameCountFor(duration, videoConfig.fps) : 0;
+    if (videoConfig && framesTotal <= 0) {
+      throw new ExportConfigurationError(
+        'invalid-preset',
+        'Timeline duration is too short to export a single frame.',
+      );
+    }
+
+    if (videoConfig) {
+      const encodable = await canEncodeVideo(videoConfig.codec, {
+        width: videoConfig.width,
+        height: videoConfig.height,
+        frameRate: videoConfig.fps,
+        quality: new Quality({ bitrate: videoConfig.bitrateBps }),
+      });
+      if (!encodable) {
+        throw new ExportUnsupportedError(
+          'video-codec',
+          `This browser cannot encode ${videoCodecLabel(videoConfig.codec)} at ` +
+            `${videoConfig.width}\u00d7${videoConfig.height} ${videoConfig.fps} fps. ` +
+            'Try a smaller preset or the WebM format.',
+          {
+            container: config.container,
+            videoCodec: videoConfig.codec,
+            width: videoConfig.width,
+            height: videoConfig.height,
+            fps: videoConfig.fps,
+          },
+        );
+      }
     }
     throwIfAborted();
     emit({ stage: 'prepare', progress: 0.05, framesDone: 0, framesTotal, message: 'Preparing encoders' });
 
     const renderer = this.options.renderer ?? defaultFrameRenderer;
     const motion = this.options.motion ?? NO_MOTION;
-    const ownsFrameSource = !this.options.frameSource;
-    const frameSource: ExportFrameSource =
-      this.options.frameSource ??
-      createFrameSource({ mode: 'export', cacheSize: 6 });
+    // Audio-only exports have no frames to decode, so don't spin up the video source.
+    const ownsFrameSource = videoConfig !== null && !this.options.frameSource;
+    const frameSource: ExportFrameSource | null = videoConfig
+      ? this.options.frameSource ?? createFrameSource({ mode: 'export', cacheSize: 6 })
+      : null;
     const ownsAudioEngine = !this.options.audioEngine;
     const audioEngine = this.options.audioEngine ?? createAudioEngine({ outputChannels: 2 });
 
@@ -165,63 +186,119 @@ export class MediabunnyExporter implements Exporter {
     let cancelled = false;
 
     try {
-      await frameSource.prepare(project);
+      if (frameSource) await frameSource.prepare(project);
 
       // --- audio: mix first so the export fails fast if audio is impossible ---
       let pcm: Float32Array[] = [];
       let audioChoice: AudioCodecChoice | null = null;
-      const wantsAudio = projectHasAudibleAudio(project);
-      if (wantsAudio) {
-        emit({ stage: 'audio', progress: 0.06, message: 'Mixing audio' });
-        try {
-          pcm = await audioEngine.renderMix(project, {
-            sampleRate: EXPORT_SAMPLE_RATE,
-            duration,
-            signal,
+      let framesDone = 0;
+      const audioConfig = config.audio;
+      if (audioConfig) {
+        const hasAudibleAudio = projectHasAudibleAudio(project);
+        if (!hasAudibleAudio) {
+          if (config.audioOnly) {
+            throw new ExportConfigurationError(
+              'no-audio',
+              'This preset is audio-only, but the project has no audible audio. Add or unmute an audio clip first.',
+            );
+          }
+        } else {
+          emit({ stage: 'audio', progress: 0.06, message: 'Mixing audio' });
+          try {
+            pcm = await audioEngine.renderMix(project, {
+              sampleRate: EXPORT_SAMPLE_RATE,
+              duration,
+              signal,
+            });
+          } catch (error) {
+            if (signal?.aborted) throw new ExportCancelledError();
+            if (config.audioOnly) {
+              throw new ExportConfigurationError(
+                'audio-unavailable',
+                `Audio-only export could not mix the timeline: ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+              );
+            }
+            // Audio failure is not fatal for video: export video-only and label it honestly.
+            emit({ stage: 'audio', progress: 0.12, message: `Audio mix failed: ${String(error)}` });
+            pcm = [];
+          }
+          throwIfAborted();
+
+          const audible = pcm.length > 0 && channelsHaveSignal(pcm);
+          if (!audible && config.audioOnly) {
+            throw new ExportConfigurationError(
+              'no-audio',
+              'The exported audio mix is silent; there is nothing to write for an audio-only preset.',
+            );
+          }
+          if (audible) {
+            if (config.audioOnly) {
+              // Pin the preset's codec: a .m4a file must never be silently written as Opus.
+              audioChoice = await pickExportAudioCodec(
+                config.container,
+                EXPORT_SAMPLE_RATE,
+                pcm.length,
+                audioConfig.codec,
+              );
+              if (!audioChoice || audioChoice.codec !== audioConfig.codec) {
+                throw new ExportUnsupportedError(
+                  'audio-codec',
+                  `This browser cannot encode ${audioCodecLabel(audioConfig.codec)} audio for an audio-only ` +
+                    `${config.container.toUpperCase()} file. Try the other audio preset.`,
+                  { container: config.container, audioCodec: audioConfig.codec },
+                );
+              }
+            } else {
+              audioChoice = await pickExportAudioCodec(config.container, EXPORT_SAMPLE_RATE, pcm.length);
+            }
+          }
+          emit({
+            stage: 'audio',
+            progress: 0.15,
+            message: audioChoice
+              ? `Audio: ${audioChoice.codec.toUpperCase()}${
+                  audioChoice.usedExtension ? ' (extension encoder)' : ''
+                }`
+              : 'Audio: unavailable, exporting video only',
           });
-        } catch (error) {
-          if (signal?.aborted) throw new ExportCancelledError();
-          // Audio failure is not fatal: export video-only and label it honestly.
-          emit({ stage: 'audio', progress: 0.12, message: `Audio mix failed: ${String(error)}` });
-          pcm = [];
         }
-        throwIfAborted();
-        if (pcm.length > 0 && channelsHaveSignal(pcm)) {
-          audioChoice = await pickExportAudioCodec(container, EXPORT_SAMPLE_RATE, pcm.length);
-        }
-        emit({
-          stage: 'audio',
-          progress: 0.15,
-          message: audioChoice
-            ? `Audio: ${audioChoice.codec.toUpperCase()}${audioChoice.usedExtension ? ' (extension encoder)' : ''}`
-            : 'Audio: unavailable, exporting video only',
-        });
       }
 
       // --- set up muxer + encoders ---
       const target = new BufferTarget();
-      const format = container === 'webm' ? new WebMOutputFormat() : new Mp4OutputFormat({ fastStart: 'in-memory' });
+      const format =
+        config.container === 'webm'
+          ? new WebMOutputFormat()
+          : new Mp4OutputFormat({ fastStart: 'in-memory' });
       output = new Output({ format, target });
+
       // The compositor contract takes a CanvasRenderingContext2D, so export renders into
       // a DOM canvas (available in every shell we ship: Electron, Capacitor WebView, browser).
-      const canvas = document.createElement('canvas');
-      canvas.width = renderSize.width;
-      canvas.height = renderSize.height;
-      const ctx = canvas.getContext('2d', { alpha: false });
-      if (!ctx) throw new Error('Could not create the export canvas context.');
-
-      videoSource = new CanvasSource(canvas, {
-        codec: videoCodec,
-        quality: new Quality({ bitrate: videoBitrate }),
-        keyFrameInterval: 2,
-        latencyMode: 'quality',
-      });
-      output.addVideoTrack(videoSource, { frameRate: preset.fps });
+      let renderCtx: CanvasRenderingContext2D | null = null;
+      if (videoConfig) {
+        const canvas = document.createElement('canvas');
+        canvas.width = videoConfig.width;
+        canvas.height = videoConfig.height;
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) throw new Error('Could not create the export canvas context.');
+        renderCtx = ctx;
+        videoSource = new CanvasSource(canvas, {
+          codec: videoConfig.codec,
+          quality: new Quality({ bitrate: videoConfig.bitrateBps }),
+          keyFrameInterval: 2,
+          latencyMode: 'quality',
+        });
+        output.addVideoTrack(videoSource, { frameRate: videoConfig.fps });
+      }
 
       if (audioChoice && pcm.length > 0) {
         audioSource = new AudioBufferSource({
           codec: audioChoice.codec,
-          quality: new Quality({ bitrate: 128_000 }),
+          quality: new Quality({
+            bitrate: audioConfig?.bitrateBps ?? DEFAULT_AUDIO_BITRATE_KBPS * 1000,
+          }),
         });
         output.addAudioTrack(audioSource, {});
       }
@@ -235,57 +312,68 @@ export class MediabunnyExporter implements Exporter {
         await audioSource.add(audioBuffer);
         audioSource.close();
         audioSource = null;
+        if (config.audioOnly) {
+          emit({ stage: 'audio', progress: 0.45, framesDone, framesTotal, message: 'Audio track encoded' });
+        }
       }
 
-      // --- video frame loop ---
+      // --- video frame loop (skipped entirely for audio-only presets) ---
       const mediaClips = new Map(
         project.clips
           .filter((clip) => clip.kind === 'video' || clip.kind === 'image')
           .map((clip) => [clip.id, clip] as const),
       );
       const mediaById = new Map(project.media.map((asset) => [asset.id, asset] as const));
-      const frameDuration = 1 / preset.fps;
-      let framesDone = 0;
-      for (let frame = 0; frame < framesTotal; frame += 1) {
-        if (signal?.aborted) throw new ExportCancelledError();
-        const time = timeForFrame(frame, preset.fps);
+      if (videoConfig && videoSource && frameSource && renderCtx) {
+        const { width, height, fps } = videoConfig;
+        const renderSize = { width, height };
+        const frameDuration = 1 / fps;
+        const videoTrack = videoSource;
+        const source = frameSource;
+        const ctx = renderCtx;
+        for (let frame = 0; frame < framesTotal; frame += 1) {
+          if (signal?.aborted) throw new ExportCancelledError();
+          const time = timeForFrame(frame, fps);
 
-        // Pre-decode every visible media clip so the sync compositor draws real frames.
-        const active = renderer.activeClips(project, time);
-        for (const clip of active) {
-          if (!mediaClips.has(clip.id)) continue;
-          const sourceTime = sourceTimeForTimeline(clip, time);
-          if (clip.kind === 'image') {
-            const asset = clip.mediaId ? mediaById.get(clip.mediaId) : undefined;
-            if (asset && frameSource.imageForAsset) await frameSource.imageForAsset(asset);
-            continue;
+          // Pre-decode every visible media clip so the sync compositor draws real frames.
+          const active = renderer.activeClips(project, time);
+          for (const clip of active) {
+            if (!mediaClips.has(clip.id)) continue;
+            const sourceTime = sourceTimeForTimeline(clip, time);
+            if (clip.kind === 'image') {
+              const asset = clip.mediaId ? mediaById.get(clip.mediaId) : undefined;
+              if (asset && source.imageForAsset) await source.imageForAsset(asset);
+              continue;
+            }
+            await source.getFrameAsync(clip, sourceTime, renderSize);
           }
-          await frameSource.getFrameAsync(clip, sourceTime, renderSize);
-        }
 
-        renderer.render(ctx, {
-          project,
-          time,
-          size: renderSize,
-          source: frameSource,
-          motion,
-        });
-        await videoSource.add(time, frameDuration);
-        framesDone += 1;
-
-        if (frame % 5 === 0 || frame === framesTotal - 1) {
-          emit({
-            stage: 'video',
-            progress: 0.15 + (0.75 * framesDone) / framesTotal,
-            framesDone,
-            framesTotal,
-            message: `Encoding frame ${framesDone}/${framesTotal}`,
+          renderer.render(ctx, {
+            project,
+            time,
+            size: renderSize,
+            source,
+            motion,
           });
+          await videoTrack.add(time, frameDuration);
+          framesDone += 1;
+
+          if (frame % 5 === 0 || frame === framesTotal - 1) {
+            emit({
+              stage: 'video',
+              progress: 0.15 + (0.75 * framesDone) / framesTotal,
+              framesDone,
+              framesTotal,
+              message: `Encoding frame ${framesDone}/${framesTotal}`,
+            });
+          }
         }
       }
 
-      videoSource.close();
-      videoSource = null;
+      if (videoSource) {
+        videoSource.close();
+        videoSource = null;
+      }
       throwIfAborted();
 
       emit({ stage: 'mux', progress: 0.91, framesDone, framesTotal, message: 'Finalising container' });
@@ -293,19 +381,20 @@ export class MediabunnyExporter implements Exporter {
       const mime = await output.getMimeType();
       const buffer = target.buffer;
       if (!buffer) throw new Error('Muxer produced no output bytes.');
-      const blob = new Blob([buffer], { type: mimeFor(container) });
+      const blob = new Blob([buffer], { type: presetMime(preset) });
       output = null;
 
-      const verification = await verifyExport(blob, { expectedFrames: framesTotal });
+      // Audio-only files have no video frames, so don't invent an `expectedFrames`.
+      const verification = await verifyExport(blob, videoConfig ? { expectedFrames: framesTotal } : {});
       emit({ stage: 'mux', progress: 0.95, framesDone, framesTotal, message: 'Writing file' });
 
-      const fileName = `${sanitiseFileName(outputName)}.${extensionFor(container)}`;
+      const fileName = `${sanitiseFileName(outputName)}.${presetExtension(preset)}`;
       const preliminary: Omit<ExportResult, 'filePath'> = {
         blob,
         fileName,
         mime,
         bytes: blob.size,
-        duration: encodedDurationFor(framesTotal, preset.fps),
+        duration: videoConfig ? encodedDurationFor(framesTotal, videoConfig.fps) : duration,
         verification,
       };
 
@@ -347,7 +436,7 @@ export class MediabunnyExporter implements Exporter {
       });
       throw error;
     } finally {
-      if (ownsFrameSource) frameSource.dispose();
+      if (ownsFrameSource) frameSource?.dispose();
       if (ownsAudioEngine) audioEngine.dispose();
     }
   }

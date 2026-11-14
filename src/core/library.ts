@@ -12,6 +12,19 @@ import { projectDuration } from './project';
 
 const LIBRARY_KEY = 'mittimotion:library:v1';
 
+/**
+ * Fired on `window` after every successful library write, so screens showing
+ * saved projects can refresh immediately instead of polling or waiting for a
+ * remount.
+ */
+export const LIBRARY_UPDATED_EVENT = 'mittimotion:library-updated';
+
+/** Tell listeners the library changed. No-op outside a DOM (node unit tests). */
+function notifyLibraryUpdated(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(LIBRARY_UPDATED_EVENT));
+}
+
 export interface LibraryEntry {
   id: string;
   name: string;
@@ -43,11 +56,14 @@ function readStore(): Store {
   }
 }
 
-function writeStore(store: Store): void {
+/** Writes the store; returns false when storage rejected it (quota/blocked). */
+function writeStore(store: Store): boolean {
   try {
     localStorage.setItem(LIBRARY_KEY, JSON.stringify(store));
+    return true;
   } catch {
     // Quota or blocked storage: the library is a convenience, never fatal.
+    return false;
   }
 }
 
@@ -62,6 +78,7 @@ export function listLibraryEntries(): LibraryEntry[] {
 export function toEntry(project: Project): LibraryEntry {
   const width = project.settings.width;
   const height = project.settings.height;
+  const ratio = width / Math.max(1, height);
   return {
     id: project.id,
     name: project.name,
@@ -69,7 +86,16 @@ export function toEntry(project: Project): LibraryEntry {
     durationSec: projectDuration(project),
     clipCount: project.clips.length,
     mediaCount: project.media.length,
-    aspectLabel: width === height ? 'Square 1:1' : width > height ? 'Landscape 16:9' : 'Vertical 9:16',
+    // 4:5 is its own frame, not a short 9:16: without this the portrait
+    // New Project frame was mislabelled "Vertical 9:16" in the library.
+    aspectLabel:
+      width === height
+        ? 'Square 1:1'
+        : Math.abs(ratio - 4 / 5) < 0.02
+          ? 'Portrait 4:5'
+          : width > height
+            ? 'Landscape 16:9'
+            : 'Vertical 9:16',
     resolution: `${width} × ${height}`,
     fps: project.settings.fps,
   };
@@ -82,13 +108,13 @@ export function getProject(id: string): Project | null {
 export function saveProjectToLibrary(project: Project): void {
   const store = readStore();
   store[project.id] = { ...project, updatedAt: Date.now() };
-  writeStore(store);
+  if (writeStore(store)) notifyLibraryUpdated();
 }
 
 export function deleteProjectFromLibrary(id: string): void {
   const store = readStore();
   delete store[id];
-  writeStore(store);
+  if (writeStore(store)) notifyLibraryUpdated();
 }
 
 export type NewProjectAspect = 'vertical' | 'landscape' | 'square' | 'portrait';

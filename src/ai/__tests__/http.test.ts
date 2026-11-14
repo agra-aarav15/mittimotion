@@ -1,12 +1,55 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { resetAiPlatformForTests, setAiPlatform } from '../platform';
 import { createSseParser, httpRequest, openSse, parseSseDataJson, parseSseText } from '../http';
-import { AiError, isAiError, redactSecrets, httpStatusError } from '../errors';
-import { createFakePlatform, jsonBodyResponse, jsonResponse, responseFromSseBody, sseBody, stubFetch, textResponse } from './testUtils';
+import { AiError, classifyHttpStatus, isAiError, redactSecrets, httpStatusError } from '../errors';
+import { createGeminiAdapter } from '../providers/gemini';
+import {
+  createFakePlatform,
+  FAKE_MESSAGES,
+  jsonBodyResponse,
+  jsonResponse,
+  makeProvider,
+  responseFromSseBody,
+  sseBody,
+  stubFetch,
+  textResponse,
+} from './testUtils';
 
 afterEach(() => {
   resetAiPlatformForTests();
 });
+
+/** Drain a provider stream so the thrown error can be inspected. */
+async function captureStreamError(run: () => AsyncIterable<unknown>): Promise<unknown> {
+  try {
+    for await (const chunk of run()) {
+      void chunk;
+    }
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+
+/** Google's real answer for a rejected key: HTTP 400 + INVALID_ARGUMENT. */
+const GEMINI_INVALID_ARGUMENT_BODY = JSON.stringify({
+  error: {
+    code: 400,
+    message: 'API key not valid. Please pass a valid API key.',
+    status: 'INVALID_ARGUMENT',
+  },
+});
+/** The literal API_KEY_INVALID variant seen on some Gemini endpoints. */
+const GEMINI_API_KEY_INVALID_BODY = JSON.stringify({
+  error: { code: 400, message: 'API key not valid', status: 'API_KEY_INVALID' },
+});
+
+/** A streaming bridge that drops the response body on failures (web + Electron). */
+function droppedBodyStream(): AsyncIterable<{ data: string }> {
+  return (async function* () {
+    /* the real bridges yield no events for a non-2xx answer */
+  })();
+}
 
 describe('SSE parsing', () => {
   it('parses split chunks, multiline data and events incrementally', () => {
@@ -173,5 +216,134 @@ describe('secret redaction', () => {
   it('keeps user-facing messages free of raw key material', () => {
     const error = new AiError('auth', 'bad key sk-1234567890abcdefg');
     expect(error.userMessage).not.toContain('sk-1234567890abcdefg');
+  });
+});
+
+describe('HTTP 400 key rejection (Gemini INVALID_ARGUMENT)', () => {
+  it('classifies a Gemini INVALID_ARGUMENT 400 as an auth error', () => {
+    const error = httpStatusError(400, 'gemini', GEMINI_INVALID_ARGUMENT_BODY);
+    expect(error.kind).toBe('auth');
+    expect(error.status).toBe(400);
+    expect(error.retryable).toBe(false);
+    expect(error.message).toContain('API key not valid');
+  });
+
+  it('classifies the literal API_KEY_INVALID variant and other key-rejection phrasings as auth', () => {
+    expect(httpStatusError(400, 'gemini', GEMINI_API_KEY_INVALID_BODY).kind).toBe('auth');
+    expect(classifyHttpStatus(400, 'API_KEY_INVALID')).toBe('auth');
+    expect(classifyHttpStatus(400, '{"error":{"status":"API_KEY_NOT_VALID"}}')).toBe('auth');
+    expect(classifyHttpStatus(400, 'The API key has expired.')).toBe('auth');
+  });
+
+  it('keeps generic 400 bodies invalid and leaves every other status unchanged', () => {
+    const generic = JSON.stringify({
+      error: { code: 400, message: 'Invalid JSON payload received. Unknown name "foo".', status: 'INVALID_ARGUMENT' },
+    });
+    expect(httpStatusError(400, 'gemini', generic).kind).toBe('invalid');
+    expect(httpStatusError(400, 'gemini', 'Bad Request').kind).toBe('invalid');
+    expect(httpStatusError(400, 'gemini', undefined).kind).toBe('invalid');
+    // Single-argument callers behave exactly as before.
+    expect(classifyHttpStatus(400)).toBe('invalid');
+    expect(classifyHttpStatus(401)).toBe('auth');
+    expect(classifyHttpStatus(403)).toBe('auth');
+    expect(classifyHttpStatus(408)).toBe('network');
+    expect(classifyHttpStatus(422)).toBe('invalid');
+    expect(classifyHttpStatus(429)).toBe('rate-limit');
+    expect(classifyHttpStatus(500)).toBe('server');
+  });
+
+  it('surfaces a rejected Gemini key from the adapter as auth without leaking the key', async () => {
+    const fake = createFakePlatform({ http: async () => jsonResponse(GEMINI_INVALID_ARGUMENT_BODY, 400) });
+    setAiPlatform(fake.platform);
+    const provider = makeProvider({
+      id: 'gemini',
+      adapter: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    });
+    const adapter = createGeminiAdapter(() => provider);
+    const key = 'AIzaSyTEST-abcdefghijklmnop';
+
+    const error = await captureStreamError(() =>
+      adapter.chat({ providerId: 'gemini', model: 'gemini-2.5-flash', messages: FAKE_MESSAGES }, key),
+    );
+
+    expect(isAiError(error)).toBe(true);
+    expect(isAiError(error) && error.kind).toBe('auth');
+    expect(isAiError(error) && error.message).not.toContain(key);
+    expect(isAiError(error) && error.message).not.toContain('AIzaSyTEST');
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0].url).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+    );
+    expect(fake.requests[0].url).not.toContain(key);
+    expect(fake.requests[0].headers['x-goog-api-key']).toBe(key);
+  });
+});
+
+describe('streaming bridge that drops the failed body', () => {
+  it('recovers the provider body through the buffered transport for a non-2xx stream', async () => {
+    const fake = createFakePlatform({
+      httpSse: async () => ({ status: 400, ok: false, headers: {}, events: droppedBodyStream() }),
+      http: async () => jsonResponse(GEMINI_INVALID_ARGUMENT_BODY, 400),
+    });
+    setAiPlatform(fake.platform);
+
+    const stream = await openSse({ url: 'https://example.test/stream', json: { contents: [] } });
+
+    expect(stream.ok).toBe(false);
+    expect(stream.status).toBe(400);
+    expect(stream.mode).toBe('buffered');
+    expect(stream.rawText).toContain('API key not valid');
+    // The failed stream is not recorded by the fake bridge; exactly one recovery
+    // request goes through the buffered transport.
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]).toMatchObject({ url: 'https://example.test/stream', method: 'POST', json: { contents: [] } });
+  });
+
+  it('never re-reads a successful stream', async () => {
+    const events = (async function* () {
+      yield { data: '{"ok":true}' };
+    })();
+    const fake = createFakePlatform({
+      httpSse: async () => ({ status: 200, ok: true, headers: {}, events }),
+      http: async () => {
+        throw new Error('buffered transport must not be used for a 2xx stream');
+      },
+    });
+    setAiPlatform(fake.platform);
+
+    const stream = await openSse({ url: 'https://example.test/stream' });
+    expect(stream.ok).toBe(true);
+    const payloads: string[] = [];
+    for await (const event of stream.events) payloads.push(event.data);
+    expect(payloads).toEqual(['{"ok":true}']);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('classifies a Gemini rejected key as auth when the streaming bridge drops the body', async () => {
+    const fake = createFakePlatform({
+      httpSse: async () => ({ status: 400, ok: false, headers: {}, events: droppedBodyStream() }),
+      http: async () => jsonResponse(GEMINI_INVALID_ARGUMENT_BODY, 400),
+    });
+    setAiPlatform(fake.platform);
+    const provider = makeProvider({
+      id: 'gemini',
+      adapter: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    });
+    const adapter = createGeminiAdapter(() => provider);
+    const key = 'AIzaSyTEST-abcdefghijklmnop';
+
+    const error = await captureStreamError(() =>
+      adapter.chat({ providerId: 'gemini', model: 'gemini-2.5-flash', messages: FAKE_MESSAGES }, key),
+    );
+
+    expect(isAiError(error)).toBe(true);
+    expect(isAiError(error) && error.kind).toBe('auth');
+    expect(isAiError(error) && error.message).not.toContain(key);
+    // Single recorded request = the error-body recovery through the buffered transport.
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0].method).toBe('POST');
+    expect(fake.requests[0].json).toBeDefined();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CanvasFrameRenderer, renderFrame } from '../render/compositor';
+import { blendCompositeOperation, CanvasFrameRenderer, renderFrame } from '../render/compositor';
 import { createClip, createProject } from '../project';
 import { DEFAULT_TRACKS } from '../types';
 import type { Clip, Project } from '../types';
@@ -8,22 +8,29 @@ import { DEFAULT_CAPTION_STYLE, DEFAULT_TEXT_STYLE } from '../project';
 import {
   DEFAULT_FRAME,
   FakeCanvasContext,
+  FramesByClip,
   RecordingFrameSource,
   RecordingMotionDrawer,
   TEST_MEDIA,
   TRACK_IDS,
 } from './testUtils';
+import { hashPixels, installPixelScratchFactory, PixelCanvasContext, pixelAt, TestFrame } from './pixelCanvas';
 
 const renderer = new CanvasFrameRenderer();
 
 function projectWith(clips: Clip[], settings: FrameSize = DEFAULT_FRAME): Project {
-  return createProject({
+  const project = createProject({
     name: 'Render fixture',
     settings: { width: settings.width, height: settings.height },
     tracks: DEFAULT_TRACKS.map((track) => ({ ...track })),
     media: [{ ...TEST_MEDIA }],
     clips,
   });
+  // createProject normalises tiny sizes up to its 16px floor; pixel tests need
+  // the authoring resolution to match the render size they ask for.
+  project.settings.width = settings.width;
+  project.settings.height = settings.height;
+  return project;
 }
 
 function textClip(overrides: Partial<Clip> = {}): Clip {
@@ -64,15 +71,24 @@ function captionClip(overrides: Partial<Clip> = {}): Clip {
 }
 
 function videoClip(overrides: Partial<Clip> = {}): Clip {
-  return createClip({
+  const clip = createClip({
     id: 'clip-video',
     trackId: TRACK_IDS.video,
     kind: 'video',
     mediaId: TEST_MEDIA.id,
     start: 0,
     duration: 6,
-    ...overrides,
   });
+  // `createClip` in project.ts does not carry the extended per-clip fields yet,
+  // so pixel fixtures attach them after construction.
+  const extended: Partial<Clip> = {};
+  if (overrides.mask) extended.mask = overrides.mask;
+  if (overrides.chroma) extended.chroma = overrides.chroma;
+  if (overrides.blend) extended.blend = overrides.blend;
+  if (overrides.grade) extended.grade = overrides.grade;
+  if (overrides.effects) extended.effects = overrides.effects;
+  if (overrides.speedRamp) extended.speedRamp = overrides.speedRamp;
+  return { ...clip, ...overrides, ...extended };
 }
 
 function render(
@@ -367,5 +383,337 @@ describe('guides and determinism', () => {
       motion: new RecordingMotionDrawer(),
     });
     expect(zero.ops).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// pixel-level checks (a real software canvas, no DOM)
+// ---------------------------------------------------------------------------
+
+describe('per-clip pipeline (pixels)', () => {
+  it('composites a masked clip over the clip below it', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const base = videoClip({ id: 'clip-red', start: 0, duration: 4 });
+      const overlay = videoClip({
+        id: 'clip-blue',
+        trackId: TRACK_IDS.overlay,
+        start: 0,
+        duration: 4,
+        mask: {
+          shape: 'ellipse',
+          x: 0.5,
+          y: 0.5,
+          w: 0.5,
+          h: 0.5,
+          feather: 0,
+          roundness: 0,
+          rotation: 0,
+          angle: 0,
+          invert: false,
+        },
+      });
+      const project = projectWith([base, overlay], { width: 4, height: 4 });
+      const ctx = new PixelCanvasContext(4, 4);
+      const source = new FramesByClip({ 'clip-red': new TestFrame(4, 4, ['#ff0000']), 'clip-blue': new TestFrame(4, 4, ['#0000ff']) });
+      renderer.render(ctx as unknown as CanvasRenderingContext2D, {
+        project,
+        time: 1,
+        size: { width: 4, height: 4 },
+        source,
+        motion: new RecordingMotionDrawer(),
+      });
+      const centre = pixelAt(ctx, 2, 2);
+      const corner = pixelAt(ctx, 0, 0);
+      expect(centre.b).toBeGreaterThan(200);
+      expect(centre.r).toBeLessThan(40);
+      expect(corner.r).toBeGreaterThan(200);
+      expect(corner.b).toBeLessThan(40);
+    } finally {
+      teardown();
+    }
+  });
+
+  it('keys a green screen so the clip below shows through', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const base = videoClip({ id: 'clip-red', start: 0, duration: 4 });
+      const overlay = videoClip({
+        id: 'clip-green',
+        trackId: TRACK_IDS.overlay,
+        start: 0,
+        duration: 4,
+        chroma: {
+          enabled: true,
+          color: 'green',
+          custom: '#00b140',
+          tolerance: 0.2,
+          softness: 0.2,
+          spill: 0.5,
+          choke: 0,
+        },
+      });
+      const project = projectWith([base, overlay], { width: 4, height: 4 });
+      const ctx = new PixelCanvasContext(4, 4);
+      const source = new FramesByClip({ 'clip-red': new TestFrame(4, 4, ['#ff0000']), 'clip-green': new TestFrame(4, 4, ['#00ff00']) });
+      renderer.render(ctx as unknown as CanvasRenderingContext2D, {
+        project,
+        time: 1,
+        size: { width: 4, height: 4 },
+        source,
+        motion: new RecordingMotionDrawer(),
+      });
+      const centre = pixelAt(ctx, 2, 2);
+      expect(centre.r).toBeGreaterThan(200);
+      expect(centre.g).toBeLessThan(60);
+    } finally {
+      teardown();
+    }
+  });
+
+  it('maps every blend mode onto a composite operation', () => {
+    const modes = [
+      ['normal', 'source-over'],
+      ['multiply', 'multiply'],
+      ['screen', 'screen'],
+      ['overlay', 'overlay'],
+      ['lighten', 'lighten'],
+      ['darken', 'darken'],
+      ['color-dodge', 'color-dodge'],
+      ['soft-light', 'soft-light'],
+      ['hard-light', 'hard-light'],
+      ['difference', 'difference'],
+      ['exclusion', 'exclusion'],
+      ['add', 'lighter'],
+    ] as const;
+    for (const [mode, expected] of modes) {
+      expect(blendCompositeOperation(mode), mode).toBe(expected);
+    }
+    expect(blendCompositeOperation(undefined)).toBe('source-over');
+  });
+
+  it('blends a clip with multiply onto the layer below', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const base = videoClip({ id: 'clip-red', start: 0, duration: 4 });
+      const overlay = videoClip({
+        id: 'clip-half',
+        trackId: TRACK_IDS.overlay,
+        start: 0,
+        duration: 4,
+        blend: 'multiply',
+      });
+      const project = projectWith([base, overlay], { width: 4, height: 4 });
+      const ctx = new PixelCanvasContext(4, 4);
+      const source = new FramesByClip({ 'clip-red': new TestFrame(4, 4, ['#ff0000']), 'clip-half': new TestFrame(4, 4, ['#404040']) });
+      renderer.render(ctx as unknown as CanvasRenderingContext2D, {
+        project,
+        time: 1,
+        size: { width: 4, height: 4 },
+        source,
+        motion: new RecordingMotionDrawer(),
+      });
+      // multiply: red(255) * grey(64) / 255 = 64
+      const centre = pixelAt(ctx, 2, 2);
+      expect(centre.r).toBeGreaterThan(50);
+      expect(centre.r).toBeLessThan(80);
+      expect(centre.g).toBeLessThan(20);
+    } finally {
+      teardown();
+    }
+  });
+
+  it('applies the grade and the effect stack on the clip layer', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const clip = videoClip({
+        id: 'clip-graded',
+        start: 0,
+        duration: 4,
+        grade: { exposure: -1, vignette: 1 },
+        effects: [{ id: 'fx-1', effectId: 'scanlines', enabled: true, amount: 1, params: { spacing: 2 } }],
+      });
+      const project = projectWith([clip], { width: 8, height: 8 });
+      const ctx = new PixelCanvasContext(8, 8);
+      const source = new FramesByClip({ 'clip-graded': new TestFrame(8, 8, ['#ffffff']) });
+      renderer.render(ctx as unknown as CanvasRenderingContext2D, {
+        project,
+        time: 1,
+        size: { width: 8, height: 8 },
+        source,
+        motion: new RecordingMotionDrawer(),
+      });
+      // -1 exposure halves the white frame, the vignette darkens the corner further.
+      const centre = pixelAt(ctx, 4, 4);
+      const corner = pixelAt(ctx, 0, 0);
+      expect(centre.r).toBeLessThan(255);
+      expect(centre.a).toBe(255);
+      expect(corner.r).toBeLessThanOrEqual(centre.r);
+    } finally {
+      teardown();
+    }
+  });
+
+  it('samples media through clipSourceTime (speed ramp)', () => {
+    // The clip spans the whole timeline so no cross-cut window is involved.
+    const clip = videoClip({
+      id: 'clip-ramped',
+      start: 0,
+      duration: 6,
+      speedRamp: { points: [{ t: 0, v: 0.5 }, { t: 2, v: 0.5 }, { t: 4, v: 1 }] },
+    });
+    const source = new RecordingFrameSource();
+    render(projectWith([clip]), 4, { source });
+    expect(source.calls[0].sourceTime).toBeCloseTo(2.5, 4);
+  });
+
+  it('produces identical pixel hashes for identical project + time', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const project = projectWith(
+        [
+          videoClip({
+            id: 'clip-a',
+            start: 0,
+            duration: 4,
+            grade: { exposure: 0.3, contrast: 1.2, grain: 0.6, vignette: 0.4 },
+            effects: [
+              { id: 'fx-grain', effectId: 'grain', enabled: true, amount: 0.5 },
+              { id: 'fx-vhs', effectId: 'vhs', enabled: true, amount: 0.6 },
+            ],
+            mask: {
+              shape: 'rect',
+              x: 0.5,
+              y: 0.5,
+              w: 0.8,
+              h: 0.8,
+              feather: 0.3,
+              roundness: 0.2,
+              rotation: 12,
+              angle: 0,
+              invert: false,
+            },
+          }),
+          textClip({ id: 'clip-text', start: 0, duration: 4 }),
+        ],
+        { width: 16, height: 16 },
+      );
+      const run = (): string => {
+        const ctx = new PixelCanvasContext(16, 16);
+        const source = new FramesByClip({ 'clip-a': new TestFrame(16, 16, ['#336699', '#88cc44']) });
+        renderer.render(ctx as unknown as CanvasRenderingContext2D, {
+          project,
+          time: 1.25,
+          size: { width: 16, height: 16 },
+          source,
+          motion: new RecordingMotionDrawer(),
+        });
+        return hashPixels(ctx);
+      };
+      const first = run();
+      expect(run()).toBe(first);
+    } finally {
+      teardown();
+    }
+  });
+});
+
+describe('cross-cut transitions (pixels)', () => {
+  function transitionProject(size: FrameSize = { width: 72, height: 72 }): Project {
+    return projectWith(
+      [
+        videoClip({ id: 'clip-a', start: 0, duration: 2 }),
+        videoClip({ id: 'clip-b', start: 2, duration: 2 }),
+      ],
+      size,
+    );
+  }
+
+  function renderPixels(project: Project, time: number, size: FrameSize = { width: 72, height: 72 }) {
+    const ctx = new PixelCanvasContext(size.width, size.height);
+    const source = new FramesByClip({
+      'clip-a': new TestFrame(size.width, size.height, ['#ff0000']),
+      'clip-b': new TestFrame(size.width, size.height, ['#0000ff']),
+    });
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, {
+      project,
+      time,
+      size,
+      source,
+      motion: new RecordingMotionDrawer(),
+    });
+    return ctx;
+  }
+
+  it('cross-dissolves a butt cut at the midpoint instead of hard cutting', () => {
+    const ctx = renderPixels(transitionProject(), 2);
+    const pixel = pixelAt(ctx, 36, 36);
+    // A and B are mixed: red is dimmed, blue has come up, both are visible.
+    expect(pixel.r).toBeGreaterThan(45);
+    expect(pixel.r).toBeLessThan(90);
+    expect(pixel.b).toBeGreaterThan(100);
+    expect(pixel.b).toBeLessThan(160);
+  });
+
+  it('keeps both clips visible across the whole window', () => {
+    const project = transitionProject();
+    const before = pixelAt(renderPixels(project, 1.8), 36, 36);
+    const after = pixelAt(renderPixels(project, 2.2), 36, 36);
+    // A is stronger before the cut, B after it, and both carry some of the other.
+    expect(before.r).toBeGreaterThan(before.b);
+    expect(after.b).toBeGreaterThan(after.r);
+    expect(before.b).toBeGreaterThan(15);
+    expect(after.r).toBeGreaterThan(15);
+  });
+
+  it('leaves the frame alone outside the transition window', () => {
+    const project = transitionProject();
+    const early = pixelAt(renderPixels(project, 1.0), 36, 36);
+    expect(early.r).toBeGreaterThan(240);
+    expect(early.b).toBeLessThan(15);
+
+    const late = pixelAt(renderPixels(project, 2.6), 36, 36);
+    expect(late.b).toBeGreaterThan(240);
+    expect(late.r).toBeLessThan(15);
+  });
+
+  it('uses an explicit transition type when one is set', () => {
+    const project = projectWith(
+      [
+        videoClip({ id: 'clip-a', start: 0, duration: 2, transitionOut: { type: 'wipe-right', duration: 1 } }),
+        videoClip({ id: 'clip-b', start: 2, duration: 2 }),
+      ],
+      { width: 72, height: 72 },
+    );
+    const ctx = renderPixels(project, 2);
+    // At the cut a wipe is half way: the left half shows B, the right half A.
+    const left = pixelAt(ctx, 18, 36);
+    const right = pixelAt(ctx, 54, 36);
+    expect(left.b).toBeGreaterThan(200);
+    expect(left.r).toBeLessThan(40);
+    expect(right.r).toBeGreaterThan(200);
+    expect(right.b).toBeLessThan(40);
+  });
+
+  it('freezes the boundary frame of each clip', () => {
+    const project = transitionProject();
+    const source = new FramesByClip({
+      'clip-a': new TestFrame(72, 72, ['#ff0000']),
+      'clip-b': new TestFrame(72, 72, ['#0000ff']),
+    });
+    const ctx = new PixelCanvasContext(72, 72);
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, {
+      project,
+      time: 2.2,
+      size: { width: 72, height: 72 },
+      source,
+      motion: new RecordingMotionDrawer(),
+    });
+    // A is sampled at the cut (its end, timeline 2) and B at the cut (its head,
+    // timeline 2) — never past each other's boundary.
+    const times = source.calls.map((call) => call.sourceTime);
+    expect(times).toContain(2);
+    for (const time of times) expect(time).toBeLessThanOrEqual(2.2);
+    expect(times.some((time) => time < 2)).toBe(true);
   });
 });

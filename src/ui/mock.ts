@@ -98,10 +98,10 @@ export interface UiAspectPreset {
 
 /** Mirrors ASPECT_PRESETS in src/core/types.ts; UI-only arrangement. */
 export const MOCK_ASPECTS: UiAspectPreset[] = [
-  { id: 'vertical', label: 'Vertical', dimensions: '1080 × 1920', ratio: '9:16' },
-  { id: 'landscape', label: 'Landscape', dimensions: '1920 × 1080', ratio: '16:9' },
-  { id: 'square', label: 'Square', dimensions: '1080 × 1080', ratio: '1:1' },
-  { id: 'portrait', label: 'Portrait', dimensions: '1080 × 1350', ratio: '4:5' },
+  { id: 'landscape', label: 'Landscape Cinema', dimensions: '1920 × 1080', ratio: '16:9' },
+  { id: 'vertical', label: 'Vertical Reels', dimensions: '1080 × 1920', ratio: '9:16' },
+  { id: 'square', label: 'Square Feed', dimensions: '1080 × 1080', ratio: '1:1' },
+  { id: 'portrait', label: 'Portrait Social', dimensions: '1080 × 1350', ratio: '4:5' },
 ];
 
 /* -------------------------------------------------------------------------- */
@@ -119,6 +119,7 @@ export interface UiAsset {
   videoCodec?: string;
   audioCodec?: string;
   hasAudio?: boolean;
+  thumbnailDataUrl?: string;
   seed: number;
 }
 
@@ -229,6 +230,13 @@ export interface UiClip {
   selected?: boolean;
   hasKeyframes?: boolean;
   motionTemplateId?: string;
+  inSec?: number;
+  /** Normalized 0..1 peak amplitudes sliced to this clip's [in, in + duration] window */
+  peaks?: number[];
+  /** Normalized 0..1 positions within [0, duration] where keyframes actually exist */
+  keyframeFractions?: number[];
+  /** Real frame still for the timeline thumbnail, when the source asset has one */
+  thumbnailUrl?: string;
 }
 
 export const MOCK_CLIPS: UiClip[] = [

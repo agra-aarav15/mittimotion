@@ -1,57 +1,136 @@
 /*
  * MittiMotion design tokens.
- * Direction: the owner's portfolio (aarav.runs-on.dev) - monochrome, editorial,
- * hairline rules, film grain, Bricolage Grotesque, one job per pixel.
- * ui-design owns this file. Keep it honest: no decorative colour.
  *
- * Colour policy: the interface is ink + paper only. --danger/--success/--warning
- * appear exclusively when they carry meaning (record, error, validated state).
- * Media content is the only other place colour is allowed, and it comes from the
- * media itself, never from chrome.
+ * Direction: "Mitti" - a warm, tactile dark cinema studio. Basalt-stone
+ * surfaces, warm stone hairlines, crisp ivory type and one sunlit terracotta
+ * accent, like clay under a darkroom lamp. Typography is Bricolage Grotesque +
+ * JetBrains Mono.
+ *
+ * COLOUR POLICY (hard rule):
+ *   - the surfaces are a WARM basalt ramp (never pure flat black) and stay
+ *     low-chroma. No colour washes behind content.
+ *   - there is exactly ONE accent: --accent (sunlit terracotta). It marks
+ *     selection, the active tool, progress, the live figure and the focus
+ *     ring, and it is used rarely. --accent-hover is its lift state.
+ *   - primary actions are not coloured. They are --frost, a warm ivory from
+ *     the paper ramp with dark ink, so the brightest thing on a screen is the
+ *     one action that matters.
+ *   - NEVER purple, violet, indigo, magenta or cold sci-fi cyan, and never
+ *     cyan-tinted chrome. No hue-crossing gradients, no gradient text, no neon
+ *     glow, no coloured shadows. Those are the AI-slop tells.
+ *   - --danger/--success/--warning appear only when they carry meaning.
+ *   - the video monitor's canvas surround stays neutral (--monitor-neutral in
+ *     editor.css) so grading is never tinted by the warm studio chrome.
+ *
+ * This file is Lead-owned. Other files must reference tokens by name; if a
+ * token is missing, ask the Lead rather than hard-coding a new value.
  */
 :root {
   color-scheme: dark;
 
-  /* ---------- surfaces ---------- */
-  --ink: #080808;
-  --ink-2: #0b0b0b;
-  --ink-3: #050505;
-  --panel: #0f0f0f;
-  --panel-2: #121212;
-  --panel-3: #161616;
-  --raised: #171717;
-  --raised-2: #1d1d1d;
-  --hover: rgba(242, 240, 234, 0.045);
-  --active: rgba(242, 240, 234, 0.085);
-  --paper: #f2f0ea;
-  --paper-bright: #fbfaf6;
-  --paper-2: #e6e3da;
-  --paper-3: #d5d1c6;
-  --scrim: rgba(5, 5, 5, 0.74);
+  /* ---------- warm dark cinema surfaces (4-step elevation hierarchy) ---------- */
+  --surface-0: #0f0e0d; /* deepest well */
+  --surface-1: #141210; /* app background */
+  --surface-2: #1b1816; /* cards, panels */
+  --surface-3: #24201d; /* raised controls, inputs */
+  --surface-4: #2e2925; /* hover / active / pressed */
 
-  /* ---------- text ---------- */
-  --fg: #f2f0ea;
-  --fg-2: #cfcdc5;
-  --fg-dim: #aaa9a2;
-  --fg-muted: #7d7c76;
-  --fg-faint: #555450;
-  --fg-inverse: #080808;
+  /* Named elevation ladder: bg < elev < raised < float. */
+  --bg: #12100e;
+  --bg-elev: #181614;
+  --bg-raised: #201d1a;
+  --bg-float: #292521;
+  --bg-hover: rgba(245, 236, 224, 0.055);
+  --bg-active: rgba(245, 236, 224, 0.095);
 
-  /* ---------- lines ---------- */
-  --line: rgba(242, 240, 234, 0.12);
-  --line-strong: rgba(242, 240, 234, 0.32);
-  --line-bright: rgba(242, 240, 234, 0.55);
-  --line-faint: rgba(242, 240, 234, 0.06);
-  --line-dashed: rgba(242, 240, 234, 0.2);
+  /* Legacy aliases - kept so existing rules keep working, now part of the warm
+     basalt ladder instead of the old cold monochrome. */
+  --ink: #0f0e0d;
+  --ink-2: #181614;
+  --ink-3: #0f0e0d;
+  --panel: #1b1816;
+  --panel-2: #24201d;
+  --panel-3: #2e2925;
+  --raised: #24201d;
+  --raised-2: #2e2925;
+  --hover: rgba(245, 236, 224, 0.055);
+  --active: rgba(245, 236, 224, 0.095);
+  --paper: #f3ede4;
+  --paper-bright: #fdfaf4;
+  --paper-2: #e6ded2;
+  --paper-3: #d4c9ba;
+  --scrim: rgba(10, 9, 8, 0.72);
+
+  /* ---------- elevation: three real levels ---------- */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.45), 0 10px 28px rgba(0, 0, 0, 0.4);
+  --shadow-3: 0 10px 20px rgba(0, 0, 0, 0.5), 0 28px 72px rgba(0, 0, 0, 0.55);
+  --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.6), 0 2px 0 rgba(255, 255, 255, 0.03) inset;
+  /* A 1px top highlight reads as a milled edge rather than a glow. */
+  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --edge-strong: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+
+  /* ---------- the one accent: sunlit terracotta clay ---------- */
+  --accent: #e07a4f;
+  --accent-hover: #eb8b62;
+  --accent-bright: #f0a077;
+  --accent-dim: #9a4a26;
+  --accent-soft: rgba(224, 122, 79, 0.14);
+  --accent-faint: rgba(224, 122, 79, 0.07);
+  --accent-line: rgba(224, 122, 79, 0.36);
+  --accent-ink: #170c06; /* text on an accent fill */
+
+  /* ---------- primary actions: warm ivory from the paper ramp ----------
+     The same ivory as --fg, so text, playhead, trim handles and the primary
+     button are one material. Dark ink goes on top. */
+  --frost: #f3ede4;
+  --frost-bright: #fdfaf4;
+  --frost-dim: #d4c9ba;
+  --frost-ink: #0f0e0d;
+
+  --ring: rgba(224, 122, 79, 0.55);
+
+  /* ---------- text: crisp warm ivory ---------- */
+  --fg: #f3ede4;
+  --fg-2: #dcd3c6;
+  --fg-dim: #b6ada1;
+  --fg-muted: #a89f94;
+  --fg-subtle: #736a60;
+  --fg-faint: #736a60;
+  --fg-disabled: #4d463f;
+  --fg-inverse: #170c06;
+
+  /* ---------- warm stone hairlines ---------- */
+  --line: rgba(245, 236, 224, 0.085);
+  --line-strong: rgba(245, 236, 224, 0.16);
+  --line-bright: rgba(245, 236, 224, 0.3);
+  --line-faint: rgba(245, 236, 224, 0.045);
+  --line-dashed: rgba(245, 236, 224, 0.18);
+  --line-focus: rgba(224, 122, 79, 0.65);
 
   /* ---------- semantic only - never decorative ---------- */
-  --danger: #ff5a3c;
-  --danger-soft: rgba(255, 90, 60, 0.12);
-  --success: #7fe0a0;
-  --success-soft: rgba(127, 224, 160, 0.12);
-  --warning: #e8c07a;
-  --warning-soft: rgba(232, 192, 122, 0.12);
-  --record: #ff5a3c;
+  --danger: #df655b;
+  --danger-soft: rgba(223, 101, 91, 0.14);
+  --danger-line: rgba(223, 101, 91, 0.34);
+  --success: #5fb384;
+  --success-soft: rgba(95, 179, 132, 0.14);
+  --success-line: rgba(95, 179, 132, 0.32);
+  --warning: #e0a44f;
+  --warning-soft: rgba(224, 164, 79, 0.14);
+  --warning-line: rgba(224, 164, 79, 0.32);
+  --record: #df655b;
+
+  /* ---------- NLE track clips: muted cinema tones, zero neon ---------- */
+  --clip-video: #2f455c;
+  --clip-video-line: #4d7094;
+  --clip-audio: #294d40;
+  --clip-audio-line: #48826d;
+  --clip-title: #5c4328;
+  --clip-title-line: #9c7244;
+  --clip-motion: #4e354c;
+  --clip-motion-line: #875c83;
+  --clip-caption: #4a432b;
+  --clip-caption-line: #877a4d;
 
   /* ---------- type families ---------- */
   --font-ui: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
@@ -87,17 +166,22 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-io: cubic-bezier(0.76, 0, 0.24, 1);
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.5, 1);
   --dur-fast: 120ms;
   --dur: 200ms;
   --dur-slow: 320ms;
   --dur-slower: 560ms;
 
-  /* ---------- geometry ---------- */
-  --radius-xs: 2px;
-  --radius-sm: 4px;
-  --radius: 6px;
-  --radius-lg: 10px;
+  /* ---------- geometry: a real radius ladder ---------- */
+  --radius-xs: 6px; /* chips, tags, tiny keys */
+  --radius-sm: 8px; /* buttons, inputs */
+  --radius: 12px; /* default: cards, list rows */
+  --radius-lg: 16px; /* panels, dialogs */
+  --radius-xl: 24px; /* hero surfaces, modals */
+  --radius-2xl: 32px;
   --radius-full: 999px;
+  --radius-pill: 999px;
+
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -112,12 +196,12 @@
   --stroke-strong: 1.5px;
 
   /* ---------- layout ---------- */
-  --topbar-h: 52px;
-  --statusbar-h: 24px;
+  --topbar-h: 56px;
+  --statusbar-h: 26px;
   --timeline-h: 324px;
-  --rail-w: 56px;
+  --rail-w: 64px;
   --panel-w: 312px;
-  --inspector-w: 300px;
+  --inspector-w: 320px;
   --track-head-w: 172px;
   --timeline-toolbar-h: 38px;
   --ruler-h: 26px;
@@ -134,7 +218,7 @@
   --z-tooltip: 70;
 
   /* ---------- texture ---------- */
-  --grain-opacity: 0.035;
+  --grain-opacity: 0.018;
   --grain-size: 160px;
 }
 
@@ -142,11 +226,20 @@
 @media (pointer: coarse) {
   :root {
     --touch-min: 44px;
+    --radius: 14px;
+    --radius-lg: 18px;
   }
 }
 
 @media (min-width: 1280px) {
   :root {
     --gutter: var(--space-6);
+  }
+}
+
+/* Users who ask for less transparency also want less blur and less shadow. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --scrim: rgba(6, 6, 7, 0.94);
   }
 }

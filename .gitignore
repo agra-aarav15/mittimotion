@@ -40,3 +40,9 @@ tests/fixtures/*.png
 
 # local export test output
 tmp-export/
+
+# scratch dumps / verification artifacts (docs/screenshots/ stays tracked)
+*.log
+.tsc-*.txt
+final-test.txt
+verify-*.png

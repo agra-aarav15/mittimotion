@@ -89,7 +89,7 @@ async function main() {
   console.log(`${canvasPass ? 'PASS' : 'FAIL'}  Program monitor renders compositor [painted: ${painted}%]`);
 
   // 5. Motion panel: open Motion panel on rail, click a tile -> clip added with kind === 'motion'
-  await page.locator('button[aria-label="Motion"]').click();
+  await page.getByRole('tab', { name: 'Motion' }).click();
   await page.waitForTimeout(800);
   const clipsBeforeMotion = await page.evaluate(() => window.__EDITOR_STORE__.getState().project.clips.length);
   await page.locator('.motiontile').first().click();
@@ -104,7 +104,7 @@ async function main() {
   console.log(`${motionPass ? 'PASS' : 'FAIL'}  Motion panel tile click inserts real motion clip [kind: ${clipsAfterMotion.kind}, template: ${clipsAfterMotion.templateId}]`);
 
   // 6. Transitions panel: select a clip, apply Cross fade -> transitionIn.type === 'fade'
-  await page.locator('button[aria-label="Transitions"]').click();
+  await page.getByRole('tab', { name: 'Transitions' }).click();
   await page.waitForTimeout(600);
   const firstVideoId = await page.evaluate(() => {
     const st = window.__EDITOR_STORE__.getState();
@@ -129,7 +129,7 @@ async function main() {
   console.log(`${transPass ? 'PASS' : 'FAIL'}  Transitions panel applies real transition [type: ${transitionResult}]`);
 
   // 7. Captions panel: add cue -> cues +1, edit text -> persisted
-  await page.locator('button[aria-label="Captions"]').click();
+  await page.getByRole('tab', { name: 'Captions' }).click();
   await page.waitForTimeout(600);
 
   const initialCuesCount = await page.evaluate(() => {
@@ -162,6 +162,7 @@ async function main() {
   console.log(`${captionsPass ? 'PASS' : 'FAIL'}  Captions panel adds and persists edited cue [cues: ${afterAddCues}, text: "${persistedText}"]`);
 
   console.log(`\nPage errors: ${errors.length}`);
+  errors.forEach((e) => console.error('  error:', e));
   await browser.close();
 
   if (failures > 0 || errors.length > 0) {

@@ -11,7 +11,7 @@
  * safeStorage, Android EncryptedSharedPreferences); the web fallback is
  * localStorage and is clearly labelled as development-only.
  */
-import type { HttpRequestSpec, HttpResponse, PlatformBridge } from '../platform/types';
+import type { CliCapability, HttpRequestSpec, HttpResponse, PlatformBridge } from '../platform/types';
 import { AiError, toAiError } from './errors';
 
 /** One SSE event as decoded by a streaming-capable bridge. */
@@ -70,6 +70,8 @@ export interface AiPlatform {
   httpSse?(request: HttpRequestSpec): Promise<AiPlatformStreamResponse>;
   /** optional multipart upload support */
   httpForm?(request: AiPlatformFormRequest): Promise<HttpResponse>;
+  /** optional local CLI execution (desktop builds only) */
+  cli?: CliCapability;
 }
 
 export type AiPlatformSource = 'bridge' | 'web-fallback';
@@ -86,6 +88,82 @@ let injected: AiPlatform | null = null;
 /** Called once by app composition with the real platform bridge. */
 export function setAiPlatform(platform: AiPlatform | null): void {
   injected = platform;
+}
+
+/**
+ * The shape `src/platform`'s bridge actually has. Declared here (structurally)
+ * so the AI layer never imports the concrete bridge classes and stays testable.
+ * The one real difference from `AiPlatform` is multipart: the bridge takes a
+ * DOM `FormData`, the AI layer describes parts. {@link toAiPlatform} bridges it.
+ */
+export interface BridgeLike {
+  info?: { os?: string; isDesktop?: boolean; isMobile?: boolean };
+  http(request: HttpRequestSpec): Promise<HttpResponse>;
+  getSecret(ref: string): Promise<string | null>;
+  setSecret(ref: string, value: string): Promise<void>;
+  deleteSecret(ref: string): Promise<void>;
+  cli?: CliCapability;
+  getPreference?(key: string): Promise<string | null>;
+  setPreference?(key: string, value: string): Promise<void>;
+  httpSse?(request: HttpRequestSpec): Promise<{
+    status: number;
+    ok?: boolean;
+    headers: Record<string, string>;
+    events: AsyncIterable<{ event?: string; data: string }>;
+  }>;
+  httpForm?(spec: {
+    url: string;
+    method: 'GET' | 'POST';
+    headers: Record<string, string>;
+    form: FormData;
+    signal?: AbortSignal;
+  }): Promise<HttpResponse>;
+}
+
+/** Build one multipart body from the AI layer's part descriptions. */
+function partsToFormData(parts: AiPlatformFormPart[]): FormData {
+  const form = new FormData();
+  for (const part of parts) {
+    if (part.bytes) {
+      form.append(
+        part.name,
+        new Blob([part.bytes], { type: part.mime ?? 'application/octet-stream' }),
+        part.filename ?? part.name,
+      );
+    } else {
+      form.append(part.name, part.value ?? '');
+    }
+  }
+  return form;
+}
+
+/**
+ * Adapt the OS bridge to the AI layer's slice of it. Use this in app bootstrap:
+ * `setAiPlatform(toAiPlatform(platform))`.
+ */
+export function toAiPlatform(bridge: BridgeLike): AiPlatform {
+  const adapted: AiPlatform = {
+    ...(bridge.info ? { info: bridge.info } : {}),
+    http: (request) => bridge.http(request),
+    getSecret: (ref) => bridge.getSecret(ref),
+    setSecret: (ref, value) => bridge.setSecret(ref, value),
+    deleteSecret: (ref) => bridge.deleteSecret(ref),
+  };
+  if (bridge.cli) adapted.cli = bridge.cli;
+  if (bridge.getPreference) adapted.getPreference = (key) => bridge.getPreference!(key);
+  if (bridge.setPreference) adapted.setPreference = (key, value) => bridge.setPreference!(key, value);
+  if (bridge.httpSse) adapted.httpSse = (request) => bridge.httpSse!(request);
+  if (bridge.httpForm) {
+    adapted.httpForm = (request) =>
+      bridge.httpForm!({
+        url: request.url,
+        method: request.method,
+        headers: request.headers,
+        form: partsToFormData(request.form),
+        ...(request.signal ? { signal: request.signal } : {}),
+      });
+  }
+  return adapted;
 }
 
 export function getAiPlatformSource(): AiPlatformSource {
@@ -235,6 +313,24 @@ export function describeKeyStorage(): { source: AiPlatformSource; label: string;
 }
 
 export const KEY_STORAGE_DEV_WARNING = DEV_SECRET_WARNING;
+
+/**
+ * The active platform's local-CLI capability, or `null` when this runtime cannot
+ * spawn processes (browser tab, Android). Never a stub: callers must show the
+ * real reason from `cli.cliReason` instead of pretending a run happened.
+ */
+export function getCliCapability(): CliCapability | null {
+  const cli = injected?.cli;
+  if (!cli || !cli.canRunCli) return null;
+  return cli;
+}
+
+/** Plain-language reason why CLIs are unavailable here (empty when they are). */
+export function cliUnavailableReason(): string {
+  const cli = injected?.cli;
+  if (cli?.canRunCli) return '';
+  return cli?.cliReason || 'CLI providers need the desktop build — a browser tab cannot run local commands.';
+}
 
 // ---- preference helpers ---------------------------------------------------
 

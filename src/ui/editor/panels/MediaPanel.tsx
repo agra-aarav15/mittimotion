@@ -16,12 +16,13 @@ import {
 import type { IconProps } from '@/ui/icons';
 import type { UiAsset } from '@/ui/mock';
 import { useEditorStore } from '@/core/store';
-import { pickAndImportMedia } from '@/ui/media/pickAndImport';
+import { importRawFiles, pickAndImportMedia } from '@/ui/media/pickAndImport';
 
 export interface MediaPanelProps {
   assets: UiAsset[];
   selectedAssetId?: string;
   onSelectAsset?: (id: string) => void;
+  onAddMediaClip?: (mediaId: string) => void;
 }
 
 function assetGlyph(kind: UiAsset['kind']): ComponentType<IconProps> {
@@ -34,6 +35,7 @@ export function MediaPanel({
   assets,
   selectedAssetId,
   onSelectAsset,
+  onAddMediaClip,
 }: MediaPanelProps) {
   const { toast } = useToast();
   const addMedia = useEditorStore((s) => s.addMedia);
@@ -43,6 +45,11 @@ export function MediaPanel({
     () => assets.filter((asset) => asset.name.toLowerCase().includes(query.trim().toLowerCase())),
     [assets, query],
   );
+
+  function handleDragStart(e: React.DragEvent, assetId: string) {
+    e.dataTransfer.setData('application/mitti-media-id', assetId);
+    e.dataTransfer.effectAllowed = 'copy';
+  }
 
   async function handleImport() {
     setImporting(true);
@@ -76,8 +83,43 @@ export function MediaPanel({
     }
   }
 
+  async function handleDropFiles(e: React.DragEvent) {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
+    setImporting(true);
+    try {
+      const { imported, failed } = await importRawFiles(files);
+      if (imported.length > 0) {
+        addMedia(imported);
+        toast({
+          message:
+            imported.length === 1
+              ? `Imported ${imported[0].name}.`
+              : `Imported ${imported.length} files.`,
+          tone: 'success',
+        });
+      }
+      if (failed.length > 0) {
+        toast({ message: `Could not import ${failed[0].name}: ${failed[0].message}`, tone: 'danger' });
+      }
+    } finally {
+      setImporting(false);
+    }
+  }
+
   return (
-    <div className="panelstack">
+    <div
+      className="panelstack"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={handleDropFiles}
+    >
       <div className="edsearch">
         <IconSearch size={14} />
         <input
@@ -116,15 +158,24 @@ export function MediaPanel({
             const Glyph = assetGlyph(asset.kind);
             const selected = asset.id === selectedAssetId;
             return (
-              <li key={asset.id}>
-                <button
-                  type="button"
+              <li key={asset.id} draggable onDragStart={(e) => handleDragStart(e, asset.id)}>
+                <div
+                  role="button"
+                  tabIndex={0}
                   className={`mediaitem ${selected ? 'is-selected' : ''}`.trim()}
                   aria-pressed={selected}
                   onClick={() => onSelectAsset?.(asset.id)}
+                  onDoubleClick={() => onAddMediaClip?.(asset.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') onSelectAsset?.(asset.id);
+                  }}
                 >
                   <span className="mediaitem__thumb" aria-hidden="true">
-                    <FrameStill seed={asset.seed} />
+                    {asset.thumbnailDataUrl ? (
+                      <img src={asset.thumbnailDataUrl} alt="" className="mediaitem__thumbimg" />
+                    ) : (
+                      <FrameStill seed={asset.seed} />
+                    )}
                     <span className="mediaitem__kind">
                       <Glyph size={10} />
                     </span>
@@ -137,10 +188,20 @@ export function MediaPanel({
                         : `${asset.width ? `${asset.width} × ${asset.height} · ` : ''}${asset.videoCodec ?? asset.audioCodec ?? asset.kind}`}
                     </span>
                   </span>
-                  <span className="mediaitem__dur t-num">
-                    {asset.durationSec > 0 ? formatDuration(asset.durationSec) : '—'}
+                  <span className="mediaitem__actions">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Add to timeline"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAddMediaClip?.(asset.id);
+                      }}
+                    >
+                      +
+                    </Button>
                   </span>
-                </button>
+                </div>
               </li>
             );
           })}

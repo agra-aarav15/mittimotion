@@ -58,13 +58,26 @@ export async function ensureAacEncoder(sampleRate = 48_000, channels = 2): Promi
 /**
  * Pick the best audio codec for a container. Never returns a codec the runtime
  * cannot encode — callers must handle `null` (video-only export).
+ *
+ * `preferred` pins one codec (used by audio-only presets, e.g. `.m4a` needs AAC):
+ * when it is provided the function returns that codec or `null`, never a
+ * different codec as a silent substitute.
  */
 export async function pickExportAudioCodec(
   format: 'mp4' | 'webm',
   sampleRate = 48_000,
   channels = 2,
+  preferred?: 'aac' | 'opus',
 ): Promise<AudioCodecChoice | null> {
   if (format === 'webm') {
+    if (preferred !== undefined && preferred !== 'opus') return null;
+    if (await canEncodeAudio('opus', { numberOfChannels: channels, sampleRate, quality: AUDIO_QUALITY })) {
+      return { codec: 'opus', usedExtension: false };
+    }
+    return null;
+  }
+
+  if (preferred === 'opus') {
     if (await canEncodeAudio('opus', { numberOfChannels: channels, sampleRate, quality: AUDIO_QUALITY })) {
       return { codec: 'opus', usedExtension: false };
     }
@@ -74,6 +87,8 @@ export async function pickExportAudioCodec(
   if (await ensureAacEncoder(sampleRate, channels)) {
     return { codec: 'aac', usedExtension: !(await nativeAacSupported(sampleRate, channels)) };
   }
+  // A caller that pinned AAC (audio-only .m4a) must not receive Opus instead.
+  if (preferred === 'aac') return null;
   if (await canEncodeAudio('opus', { numberOfChannels: channels, sampleRate, quality: AUDIO_QUALITY })) {
     return {
       codec: 'opus',

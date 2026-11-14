@@ -6,17 +6,55 @@
  * by the injected FrameSource, so preview (video elements) and export
  * (WebCodecs frames) share exactly this code path.
  *
+ * Per-clip pipeline, in contract order:
+ *
+ *   source frame -> chroma key -> mask -> grade -> effects
+ *     -> transform / opacity -> blend onto lower layers -> transitions
+ *
+ * Clips that need layer-local work (key, mask, grade, effects, a non-normal
+ * blend mode or a transition) are composed on a pooled offscreen layer and then
+ * blitted onto the output frame with the right `globalCompositeOperation`.
+ * Simple clips still draw straight through, so the fast path stays a single
+ * `drawImage`.
+ *
  * Layer order is the timeline row order, bottom-to-top: video, overlay,
  * text/shape/motion, captions. Audio clips are not drawn.
  */
 import { clipsAtTime, DEFAULT_TEXT_STYLE, trackById } from '../project';
 import { resolveNumericProp } from '../keyframes';
-import { clipTransitionEffect } from '../transitions';
+import { resolveGrade } from '../types';
+import {
+  clipTransitionEffect,
+  crossPartner,
+  crossSampleTime,
+  findCrossTransition,
+  IDENTITY_EFFECT,
+  type CrossTransition,
+  type TransitionEffect,
+} from '../transitions';
 import type { FrameRenderer, FrameSize, RenderInput } from '../renderer';
-import type { Clip, Project } from '../types';
+import type { BlendMode, Clip, Grade, Project } from '../types';
 import { clamp, clamp01 } from '../util';
+import {
+  acquireScratch,
+  beginFrame,
+  endFrame,
+  readPixels,
+  releaseScratch,
+  supportsScratchLayers,
+  type ScratchContext,
+} from './canvas';
 import { captionBounds, drawCaptionClip } from './captions';
-import { colorFilterFor, fadeFactorFor } from './color';
+import { fadeFactorFor } from './color';
+import { applyEffects } from './effects';
+import {
+  applyGrade,
+  createGradeFilter,
+  gradeLutFor,
+  gradeSignature,
+  buildGradeLut,
+  isNeutralGrade,
+} from './grade';
 import {
   clipGeometry,
   frameRect,
@@ -26,9 +64,13 @@ import {
   type Rect,
 } from './geometry';
 import { drawSafeZones } from './guides';
+import { applyChromaKey, applyMask } from './mask';
+import { clipSourceTime } from './speed';
 import { drawTextClip } from './text';
 
 const TRANSPARENT_THRESHOLD = 0.001;
+/** Hard cap on nested offscreen layers so a pathological project cannot blow up. */
+const MAX_LAYER_DEPTH = 6;
 
 function degreesToRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;
@@ -44,6 +86,80 @@ function unionRect(a: Rect | null, b: Rect | null): Rect | null {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** Map a contract blend mode onto a Canvas2D composite operation. */
+export function blendCompositeOperation(blend: BlendMode | undefined): GlobalCompositeOperation {
+  switch (blend) {
+    case 'multiply':
+      return 'multiply';
+    case 'screen':
+      return 'screen';
+    case 'overlay':
+      return 'overlay';
+    case 'lighten':
+      return 'lighten';
+    case 'darken':
+      return 'darken';
+    case 'color-dodge':
+      return 'color-dodge';
+    case 'soft-light':
+      return 'soft-light';
+    case 'hard-light':
+      return 'hard-light';
+    case 'difference':
+      return 'difference';
+    case 'exclusion':
+      return 'exclusion';
+    case 'add':
+      return 'lighter';
+    case 'normal':
+    default:
+      return 'source-over';
+  }
+}
+
+/** True when a clip field forces it onto its own offscreen layer. */
+function needsLayer(clip: Clip): boolean {
+  if (clip.chroma && clip.chroma.enabled !== false) return true;
+  if (clip.mask) return true;
+  if (clip.grade && !isNeutralGrade(resolveGrade(clip.grade))) return true;
+  if (!clip.grade && clip.color && !isNeutralGrade(legacyColorGrade(clip))) return true;
+  if (clip.effects && clip.effects.some((effect) => effect.enabled !== false && effect.amount > 0)) return true;
+  if (clip.blend && clip.blend !== 'normal') return true;
+  return false;
+}
+
+/**
+ * Legacy per-clip `ColorAdjust` folded into a grade.
+ *
+ * `clip.color` predates the full `Grade`; when a clip has no `grade` its
+ * brightness/contrast/saturation are treated as a grade so old projects keep
+ * rendering (and so the fast `ctx.filter` path still has one source of truth).
+ */
+export function legacyColorGrade(clip: Clip): Grade {
+  const color = clip.color;
+  return resolveGrade(
+    color
+      ? {
+          // `exposure` is stored as the neutral-1 multiplier offset, so the
+          // legacy brightness survives the round trip through createGradeFilter.
+          exposure: color.brightness - 1,
+          contrast: color.contrast,
+          saturation: color.saturation,
+        }
+      : undefined,
+  );
+}
+
+/** Grade for a clip: the full grade when set, else the legacy colour adjust. */
+export function effectiveGrade(clip: Clip): Grade {
+  if (clip.grade) return resolveGrade(clip.grade);
+  return legacyColorGrade(clip);
+}
+
+interface GraderState {
+  disabled?: boolean;
+}
+
 export class CanvasFrameRenderer implements FrameRenderer {
   /** Clips visible at a time, bottom-to-top (contract method). */
   activeClips(project: Project, time: number): Clip[] {
@@ -57,38 +173,87 @@ export class CanvasFrameRenderer implements FrameRenderer {
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
     if (!Number.isFinite(time)) return;
 
+    const host = ctx as unknown as ScratchContext;
     ctx.fillStyle = project.settings.background || '#000000';
     ctx.fillRect(0, 0, width, height);
 
+    beginFrame(host);
     ctx.save();
     try {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalAlpha = 1;
       ctx.filter = 'none';
 
+      const drawn = new Set<string>();
       for (const clip of this.activeClips(project, time)) {
+        if (drawn.has(clip.id)) continue;
         const track = trackById(project, clip.trackId);
         if (!track || track.hidden) continue;
         if (clip.kind === 'audio') continue;
-        this.drawClip(ctx, clip, input);
+        this.drawClip(ctx, clip, input, drawn, {});
       }
 
       if (input.showGuides) drawSafeZones(ctx, size);
     } finally {
       ctx.restore();
+      endFrame(host);
     }
   }
 
-  /** Draw one clip with its fades, transitions, colour and opacity. */
-  private drawClip(ctx: CanvasRenderingContext2D, clip: Clip, input: RenderInput): void {
-    const { project, size, time } = input;
-    const localTime = clamp(time - clip.start, 0, clip.duration);
-    const effect = clipTransitionEffect(clip, time, size);
-    const fade = fadeFactorFor(clip, localTime);
-    const opacity =
-      clamp01(resolveNumericProp(clip, 'opacity', localTime, clip.opacity)) * fade * effect.alpha;
+  // -------------------------------------------------------------------------
+  // one clip
+  // -------------------------------------------------------------------------
 
+  /** Draw one clip, using the cross-cut path when a transition is active. */
+  private drawClip(
+    ctx: CanvasRenderingContext2D,
+    clip: Clip,
+    input: RenderInput,
+    drawn: Set<string>,
+    state: GraderState,
+  ): void {
+    const { time, size } = input;
+    const cross = findCrossTransition(input.project.clips, clip, time, size);
+    if (cross && cross.left && cross.right) {
+      const left = cross.left;
+      const right = cross.right;
+      drawn.add(left.id);
+      drawn.add(right.id);
+      this.drawCrossTransition(ctx, cross, input, state);
+      return;
+    }
+    drawn.add(clip.id);
+    const opacity = this.clipOpacity(clip, time);
+    const effect = clipTransitionEffect(clip, time, size);
     if (opacity <= TRANSPARENT_THRESHOLD && effect.matteAlpha <= TRANSPARENT_THRESHOLD) return;
+    this.renderSingleClip(ctx, clip, time, opacity, effect, input, state);
+  }
+
+  /** Opacity for a clip at a timeline time (transform keyframes + fades). */
+  private clipOpacity(clip: Clip, time: number): number {
+    const localTime = clamp(time - clip.start, 0, clip.duration);
+    const fade = fadeFactorFor(clip, localTime);
+    return clamp01(resolveNumericProp(clip, 'opacity', localTime, clip.opacity)) * fade;
+  }
+
+  /**
+   * Draw a clip that has no cross-cut partner: its own content with the edge
+   * transition character applied.
+   */
+  private renderSingleClip(
+    ctx: CanvasRenderingContext2D,
+    clip: Clip,
+    time: number,
+    opacity: number,
+    effect: TransitionEffect,
+    input: RenderInput,
+    state: GraderState,
+  ): void {
+    const { size } = input;
+    const host = ctx as unknown as ScratchContext;
+    const localTime = clamp(time - clip.start, 0, clip.duration);
+    const wanted = opacity * effect.alpha;
+    if (wanted <= TRANSPARENT_THRESHOLD && effect.matteAlpha <= TRANSPARENT_THRESHOLD) return;
 
     ctx.save();
     try {
@@ -97,44 +262,59 @@ export class CanvasFrameRenderer implements FrameRenderer {
         ctx.rect(effect.rect.x, effect.rect.y, effect.rect.width, effect.rect.height);
         ctx.clip();
       }
-      // Transition slide/zoom happens around the frame centre for every kind.
+      applyShapeClip(ctx, effect.clip, size);
       if (effect.scale !== 1 || effect.offsetX !== 0 || effect.offsetY !== 0) {
         const centreX = size.width / 2;
         const centreY = size.height / 2;
         ctx.translate(centreX + effect.offsetX, centreY + effect.offsetY);
+        if (effect.rotate !== 0) ctx.rotate(degreesToRadians(effect.rotate));
         ctx.scale(effect.scale, effect.scale);
         ctx.translate(-centreX, -centreY);
       }
-      ctx.globalAlpha = clamp01(opacity);
+      ctx.globalAlpha = clamp01(wanted);
 
+      // A blurred transition needs its own layer, because ctx.filter applies to
+      // the content draw, not to the frame that is already there.
+      const wantsLayer = needsLayer(clip) || effect.blur > 0.5;
       let bounds: Rect | null = null;
-      switch (clip.kind) {
-        case 'video':
-        case 'image':
-          bounds = this.drawMediaClip(ctx, clip, input, localTime);
-          break;
-        case 'text':
-          bounds = drawTextClip(ctx, clip, localTime, project, size);
-          break;
-        case 'caption':
-          bounds = captionBounds(drawCaptionClip(ctx, clip, time, project, size));
-          break;
-        case 'motion':
-          bounds = this.drawMotionClip(ctx, clip, input, localTime);
-          break;
-        case 'shape':
-          bounds = this.drawShapeClip(ctx, clip, project, size);
-          break;
-        case 'audio':
-          break;
+      if (wantsLayer) {
+        const layer = this.acquireLayer(host, input, state);
+        if (layer) {
+          try {
+            this.drawContent(layer.ctx, clip, time, localTime, input, effect, state);
+            if (effect.blur > 0.5) applyBlurLayer(layer.ctx, size, effect.blur);
+            ctx.filter = 'none';
+            // Per-clip blend modes composite the finished layer onto what is
+            // underneath it; the content itself is always drawn source-over.
+            ctx.globalCompositeOperation = blendCompositeOperation(clip.blend);
+            ctx.drawImage(layer.canvas, 0, 0, size.width, size.height);
+          } finally {
+            releaseScratch(host, layer);
+          }
+          bounds = this.clipBounds(clip, input, localTime);
+        } else {
+          bounds = this.drawContentDirect(ctx, clip, time, localTime, input, effect, state);
+        }
+      } else {
+        bounds = this.drawContentDirect(ctx, clip, time, localTime, input, effect, state);
       }
 
-      // 'dip' transitions paint the project background over the clip itself.
+      if (effect.overlay && effect.overlay.alpha > 0) {
+        ctx.filter = 'none';
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = clamp01(effect.overlay.alpha);
+        ctx.fillStyle = effect.overlay.color;
+        ctx.fillRect(0, 0, size.width, size.height);
+      }
+
+      // 'dip' transitions paint the project background (or their own matte
+      // colour) over the clip itself.
       if (effect.matteAlpha > TRANSPARENT_THRESHOLD) {
         const matte = bounds ?? frameRect(size);
         ctx.filter = 'none';
+        ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = clamp01(effect.matteAlpha);
-        ctx.fillStyle = project.settings.background || '#000000';
+        ctx.fillStyle = effect.matteColor ?? (input.project.settings.background || '#000000');
         ctx.fillRect(matte.x, matte.y, matte.width, matte.height);
       }
     } finally {
@@ -142,15 +322,319 @@ export class CanvasFrameRenderer implements FrameRenderer {
     }
   }
 
+  /**
+   * The clip's own content on its own layer: chroma key, mask, grade, effects,
+   * then the media/text/... draw and its per-clip blend mode.
+   */
+  private drawContent(
+    layer: CanvasRenderingContext2D,
+    clip: Clip,
+    time: number,
+    localTime: number,
+    input: RenderInput,
+    effect: TransitionEffect,
+    state: GraderState,
+  ): void {
+    const host = layer as unknown as ScratchContext;
+    const { size } = input;
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.globalAlpha = 1;
+    layer.globalCompositeOperation = 'source-over';
+    layer.filter = 'none';
+    layer.clearRect(0, 0, size.width, size.height);
+
+    this.drawContentDirect(layer, clip, time, localTime, input, effect, state);
+
+    layer.save();
+    try {
+      layer.setTransform(1, 0, 0, 1, 0, 0);
+      layer.globalAlpha = 1;
+      layer.globalCompositeOperation = 'source-over';
+      layer.filter = 'none';
+      this.applyLocalStack(host, clip, localTime, input, state);
+    } catch {
+      // A failed post pass must never take the frame down: keep what we have.
+    } finally {
+      layer.restore();
+    }
+  }
+
+  /** Draw the clip's raw content (source frame / text / shape / motion). */
+  private drawContentDirect(
+    ctx: CanvasRenderingContext2D,
+    clip: Clip,
+    time: number,
+    localTime: number,
+    input: RenderInput,
+    effect: TransitionEffect,
+    state: GraderState,
+  ): Rect | null {
+    const { project, size } = input;
+    switch (clip.kind) {
+      case 'video':
+      case 'image':
+        return this.drawMediaClip(ctx, clip, input, localTime, time, state);
+      case 'text':
+        return drawTextClip(ctx, clip, localTime, project, size);
+      case 'caption':
+        return captionBounds(drawCaptionClip(ctx, clip, time, project, size));
+      case 'motion':
+        return this.drawMotionClip(ctx, clip, input, localTime);
+      case 'shape':
+        return this.drawShapeClip(ctx, clip, project, size);
+      case 'audio':
+      default:
+        return null;
+    }
+  }
+
+  /** Post passes applied on the clip's own layer, in contract order. */
+  private applyLocalStack(
+    layer: ScratchContext,
+    clip: Clip,
+    localTime: number,
+    input: RenderInput,
+    state: GraderState,
+  ): void {
+    const { size } = input;
+    if (clip.chroma && clip.chroma.enabled !== false) {
+      applyChromaKey(layer, size.width, size.height, clip.chroma);
+    }
+    if (clip.mask) {
+      applyMask(layer, size.width, size.height, clip.mask);
+    }
+    if (clip.grade || clip.color) {
+      const grade = effectiveGrade(clip);
+      if (!isNeutralGrade(grade)) {
+        applyGrade(layer, size.width, size.height, grade, {
+          seedKey: clip.id,
+          timeSec: localTime,
+          layerWidth: layer.canvas.width,
+          layerHeight: layer.canvas.height,
+        });
+      }
+    }
+    if (clip.effects && clip.effects.length > 0) {
+      applyEffects(layer, size.width, size.height, clip.effects, localTime, {
+        seedKey: clip.id,
+        layerWidth: layer.canvas.width,
+        layerHeight: layer.canvas.height,
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // across a cut
+  // -------------------------------------------------------------------------
+
+  /**
+   * Render two adjacent clips as one blended frame.
+   *
+   * The outgoing panel is drawn first and the incoming panel on top: the
+   * incoming character (alpha, wipe rect, slide offset, shape clip) decides
+   * which part of the frame it covers, and the outgoing character decides where
+   * the old clip survives. Nothing is cleared, so the transition composites over
+   * the background and any lower tracks exactly like a single clip does.
+   */
+  private drawCrossTransition(
+    ctx: CanvasRenderingContext2D,
+    cross: CrossTransition,
+    input: RenderInput,
+    state: GraderState,
+  ): void {
+    const { project, time } = input;
+    const background = project.settings.background || '#000000';
+    const panels: Array<{ clip: Clip | null; effect: TransitionEffect; side: 'left' | 'right' }> = [
+      { clip: cross.left, effect: cross.outgoing, side: 'left' },
+      { clip: cross.right, effect: cross.incoming, side: 'right' },
+    ];
+    ctx.save();
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.filter = 'none';
+      for (const panel of panels) {
+        if (!panel.clip) continue;
+        const opacity = this.crossPanelAlpha(panel.clip, cross, panel.side, time);
+        if (opacity <= TRANSPARENT_THRESHOLD) continue;
+        this.drawPanel(ctx, panel.clip, cross, panel.effect, opacity, input, state, background);
+      }
+    } finally {
+      ctx.restore();
+    }
+  }
+
+  /** Opacity of one panel of a cross transition (own fades + transition mix). */
+  private crossPanelAlpha(
+    clip: Clip | null,
+    cross: CrossTransition,
+    side: 'left' | 'right',
+    time: number,
+  ): number {
+    if (!clip) return 0;
+    const local = clamp(time - clip.start, 0, clip.duration);
+    // Fades/keyframes are sampled on the transition side of the cut; the
+    // transition's own alpha carries the timing.
+    const own = clamp01(resolveNumericProp(clip, 'opacity', local, clip.opacity)) * fadeFactorFor(clip, local);
+    const effect = side === 'left' ? cross.outgoing : cross.incoming;
+    return clamp01(own * effect.alpha);
+  }
+
+  /**
+   * Draw one transition panel.
+   *
+   * Each panel is painted on its own output-sized layer (so a clip-local blur or
+   * grade cannot leak into the other panel) and blitted source-over. Without a
+   * scratch layer the panel draws straight through instead.
+   */
+  private drawPanel(
+    ctx: CanvasRenderingContext2D,
+    clip: Clip,
+    cross: CrossTransition,
+    effect: TransitionEffect,
+    opacity: number,
+    input: RenderInput,
+    state: GraderState,
+    background: string,
+  ): void {
+    const { size, time } = input;
+    const host = ctx as unknown as ScratchContext;
+    const side: 'left' | 'right' = cross.left?.id === clip.id ? 'left' : 'right';
+    const sampleTime = crossSampleTime(cross, time, side);
+    const localTime = clamp(sampleTime - clip.start, 0, clip.duration);
+
+    const layer = this.acquireLayer(host, input, state);
+    const target = (layer ? layer.ctx : ctx) as CanvasRenderingContext2D;
+    if (layer) {
+      const lctx = layer.ctx;
+      lctx.setTransform(1, 0, 0, 1, 0, 0);
+      lctx.globalAlpha = 1;
+      lctx.globalCompositeOperation = 'source-over';
+      lctx.filter = 'none';
+      lctx.clearRect(0, 0, size.width, size.height);
+    }
+    try {
+      this.paintPanel(target, clip, effect, opacity, sampleTime, localTime, input, state, background);
+      if (layer) {
+        ctx.save();
+        try {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          ctx.filter = 'none';
+          ctx.drawImage(layer.canvas, 0, 0, size.width, size.height);
+        } finally {
+          ctx.restore();
+        }
+      }
+    } finally {
+      if (layer) releaseScratch(host, layer);
+    }
+  }
+
+  /** Paint one panel: card, content, clip-local stack, overlay and matte. */
+  private paintPanel(
+    ctx: CanvasRenderingContext2D,
+    clip: Clip,
+    effect: TransitionEffect,
+    opacity: number,
+    sampleTime: number,
+    localTime: number,
+    input: RenderInput,
+    state: GraderState,
+    background: string,
+  ): void {
+    const { size } = input;
+    const alpha = clamp01(opacity);
+    ctx.save();
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.filter = 'none';
+      // Region / shape clips are evaluated in output space, before the panel
+      // transform, so they describe where the panel lives on screen.
+      if (effect.rect) {
+        ctx.beginPath();
+        ctx.rect(effect.rect.x, effect.rect.y, effect.rect.width, effect.rect.height);
+        ctx.clip();
+      }
+      applyShapeClip(ctx, effect.clip, size);
+      const transformed =
+        effect.scale !== 1 || effect.offsetX !== 0 || effect.offsetY !== 0 || effect.rotate !== 0;
+      if (transformed) {
+        const centreX = size.width / 2;
+        const centreY = size.height / 2;
+        ctx.translate(centreX + effect.offsetX, centreY + effect.offsetY);
+        if (effect.rotate !== 0) ctx.rotate(degreesToRadians(effect.rotate));
+        ctx.scale(effect.scale, effect.scale);
+        ctx.translate(-centreX, -centreY);
+      }
+      // The opaque card for a hard transition lives inside the panel's region,
+      // so it never paints over the other panel.
+      const plate = panelPlate(effect, background);
+      if (plate) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = plate;
+        ctx.fillRect(0, 0, size.width, size.height);
+      }
+      ctx.globalAlpha = alpha;
+      this.drawContentDirect(ctx, clip, sampleTime, localTime, input, effect, state);
+      // Clip-local passes (chroma, mask, grade, effects) run in layer space,
+      // not through the panel transform.
+      ctx.save();
+      try {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        this.applyLocalStack(ctx as unknown as ScratchContext, clip, localTime, input, state);
+      } finally {
+        ctx.restore();
+      }
+      if (effect.blur > 0.5) applyBlurLayer(ctx, size, effect.blur);
+      if (effect.overlay && effect.overlay.alpha > 0) {
+        ctx.save();
+        try {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = 'screen';
+          ctx.globalAlpha = clamp01(effect.overlay.alpha);
+          ctx.fillStyle = effect.overlay.color;
+          ctx.fillRect(0, 0, size.width, size.height);
+        } finally {
+          ctx.restore();
+        }
+      }
+      if (effect.matteAlpha > TRANSPARENT_THRESHOLD) {
+        ctx.save();
+        try {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = clamp01(effect.matteAlpha);
+          ctx.fillStyle = effect.matteColor ?? background;
+          ctx.fillRect(0, 0, size.width, size.height);
+        } finally {
+          ctx.restore();
+        }
+      }
+    } finally {
+      ctx.restore();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // clip content
+  // -------------------------------------------------------------------------
+
   /** Cover-fit a decoded frame into the frame, with transform + colour filter. */
   private drawMediaClip(
     ctx: CanvasRenderingContext2D,
     clip: Clip,
     input: RenderInput,
     localTime: number,
+    sampleTime: number,
+    state: GraderState,
   ): Rect | null {
     const source = input.source;
-    const sourceTime = clip.in + localTime * clip.speed;
+    const sourceTime = clipSourceTime(clip, sampleTime);
     const frame = source.getFrame(clip, sourceTime, input.size);
     if (!frame) return null;
 
@@ -164,7 +648,9 @@ export class CanvasFrameRenderer implements FrameRenderer {
 
     ctx.save();
     try {
-      const filter = colorFilterFor(clip, localTime);
+      const filter = state.disabled
+        ? 'none'
+        : createGradeFilter(effectiveGrade(clip));
       if (filter !== 'none') ctx.filter = filter;
       ctx.translate(geometry.centreX, geometry.centreY);
       if (geometry.rotation !== 0) ctx.rotate(degreesToRadians(geometry.rotation));
@@ -175,7 +661,7 @@ export class CanvasFrameRenderer implements FrameRenderer {
     return geometryBounds(geometry);
   }
 
-  /** Shape clips: the contract has no shape geometry yet, so draw a marked block. */
+  /** Shape clips: backdrop shapes fill the frame; others draw a marked block. */
   private drawShapeClip(
     ctx: CanvasRenderingContext2D,
     clip: Clip,
@@ -183,8 +669,12 @@ export class CanvasFrameRenderer implements FrameRenderer {
     size: FrameSize,
   ): Rect {
     const scale = projectScale(project, size);
-    const width = Math.max(1, size.width * 0.4) * Math.abs(clip.transform.scale);
-    const height = Math.max(1, size.height * 0.22) * Math.abs(clip.transform.scale);
+    const isBackdrop =
+      clip.label?.toLowerCase().includes('backdrop') ||
+      clip.label?.toLowerCase().includes('bg') ||
+      clip.label?.toLowerCase().includes('full');
+    const width = (isBackdrop ? size.width : Math.max(1, size.width * 0.4)) * Math.abs(clip.transform.scale);
+    const height = (isBackdrop ? size.height : Math.max(1, size.height * 0.22)) * Math.abs(clip.transform.scale);
     const centreX = size.width / 2 + clip.transform.x * scale;
     const centreY = size.height / 2 + clip.transform.y * scale;
 
@@ -192,11 +682,20 @@ export class CanvasFrameRenderer implements FrameRenderer {
     try {
       ctx.translate(centreX, centreY);
       if (clip.transform.rotation !== 0) ctx.rotate(degreesToRadians(clip.transform.rotation));
-      ctx.fillStyle = clip.text?.background ?? '#f2f0ea';
-      ctx.fillRect(-width / 2, -height / 2, width, height);
-      ctx.strokeStyle = clip.text?.color ?? 'rgba(8, 8, 8, 0.9)';
-      ctx.lineWidth = Math.max(1, size.width / 1080);
-      ctx.strokeRect(-width / 2, -height / 2, width, height);
+      if (isBackdrop) {
+        const grad = ctx.createLinearGradient(0, -height / 2, 0, height / 2);
+        grad.addColorStop(0, '#0f172a');
+        grad.addColorStop(0.5, '#1e293b');
+        grad.addColorStop(1, '#090d16');
+        ctx.fillStyle = grad;
+        ctx.fillRect(-width / 2, -height / 2, width, height);
+      } else {
+        ctx.fillStyle = clip.text?.background ?? '#f2f0ea';
+        ctx.fillRect(-width / 2, -height / 2, width, height);
+        ctx.strokeStyle = clip.text?.color ?? 'rgba(8, 8, 8, 0.9)';
+        ctx.lineWidth = Math.max(1, size.width / 1080);
+        ctx.strokeRect(-width / 2, -height / 2, width, height);
+      }
     } finally {
       ctx.restore();
     }
@@ -228,6 +727,154 @@ export class CanvasFrameRenderer implements FrameRenderer {
     }
     return frameRect(input.size);
   }
+
+  /** Bounds of a clip's content (used for mattes). */
+  private clipBounds(clip: Clip, input: RenderInput, localTime: number): Rect | null {
+    void localTime;
+    if (clip.kind === 'text' || clip.kind === 'caption' || clip.kind === 'motion') {
+      return frameRect(input.size);
+    }
+    if (clip.kind === 'shape') {
+      return frameRect(input.size);
+    }
+    return frameRect(input.size);
+  }
+
+  // -------------------------------------------------------------------------
+  // layers
+  // -------------------------------------------------------------------------
+
+  /** Acquire an output-sized offscreen layer, or null when unavailable. */
+  private acquireLayer(
+    host: ScratchContext,
+    input: RenderInput,
+    state: GraderState,
+  ): { canvas: HTMLCanvasElement | OffscreenCanvas; ctx: CanvasRenderingContext2D } | null {
+    if (state.disabled) return null;
+    if (!supportsScratchLayers()) return null;
+    return acquireScratch(host, input.size.width, input.size.height);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+/** Apply a transition shape clip in output-space pixels. */
+function applyShapeClip(
+  ctx: CanvasRenderingContext2D,
+  clip: TransitionEffect['clip'],
+  size: FrameSize,
+): void {
+  if (!clip) return;
+  const cx = clip.cx * size.width;
+  const cy = clip.cy * size.height;
+  if (clip.kind === 'split') {
+    // A central band whose width grows with `value`; at 1 it is the full frame.
+    const half = (clamp01(clip.value) * size.width) / 2;
+    const left = Math.max(0, Math.min(size.width, cx - half));
+    const right = Math.max(0, Math.min(size.width, cx + half));
+    ctx.beginPath();
+    ctx.rect(left, 0, Math.max(0, right - left), size.height);
+    ctx.clip();
+    return;
+  }
+  const outer = Math.hypot(size.width, size.height) / 2;
+  const radius = Math.max(0, clamp01(clip.value) * outer);
+  ctx.beginPath();
+  // An inverted circle clips to the frame *minus* the circle; even-odd does
+  // that with two subpaths in one clip call.
+  if (clip.invert) ctx.rect(0, 0, size.width, size.height);
+  const arc = (ctx as unknown as { arc?: (x: number, y: number, r: number, a: number, b: number) => void }).arc;
+  if (typeof arc === 'function') {
+    arc.call(ctx, cx, cy, radius, 0, Math.PI * 2);
+  } else {
+    ctx.rect(cx - radius, cy - radius, radius * 2, radius * 2);
+  }
+  ctx.clip(clip.invert ? 'evenodd' : 'nonzero');
+}
+
+/** Blur a whole layer through a filtered copy (null-safe for test contexts). */
+function applyBlurLayer(ctx: CanvasRenderingContext2D, size: FrameSize, radius: number): void {
+  if (radius <= 0.5) return;
+  const host = ctx as unknown as ScratchContext;
+  const layer = acquireScratch(host, size.width, size.height);
+  if (!layer) return;
+  try {
+    const scratch = layer.ctx as unknown as ScratchContext;
+    scratch.setTransform(1, 0, 0, 1, 0, 0);
+    scratch.globalAlpha = 1;
+    scratch.globalCompositeOperation = 'source-over';
+    scratch.clearRect(0, 0, size.width, size.height);
+    scratch.filter = `blur(${radius.toFixed(2)}px)`;
+    scratch.drawImage(ctx.canvas as unknown as CanvasImageSource, 0, 0, size.width, size.height);
+    scratch.filter = 'none';
+    ctx.save();
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'copy';
+      ctx.filter = 'none';
+      ctx.drawImage(layer.canvas as unknown as CanvasImageSource, 0, 0, size.width, size.height);
+    } finally {
+      ctx.restore();
+    }
+  } finally {
+    releaseScratch(host, layer);
+  }
+}
+
+/**
+ * The flat card drawn under a transition panel: `null` means "show the lower
+ * layers", a colour means "this panel is opaque".
+ *
+ * Only the geometric transitions carry a card. The alpha-based ones (fade,
+ * dissolve, dips, blur, flash, glitch, light-leak) mix with what is underneath.
+ */
+function panelPlate(effect: TransitionEffect, background: string): string | null {
+  switch (effect.type) {
+    case 'wipe-right':
+    case 'wipe-left':
+    case 'wipe-up':
+    case 'wipe-down':
+    case 'slide-up':
+    case 'slide-down':
+    case 'slide-left':
+    case 'slide-right':
+    case 'push-left':
+    case 'push-right':
+    case 'circle-open':
+    case 'circle-close':
+    case 'split-open':
+    case 'page-turn':
+    case 'whip-pan-left':
+    case 'whip-pan-right':
+    case 'film-burn':
+      break;
+    default:
+      return null;
+  }
+  if (effect.overlay && effect.overlay.alpha > 0) {
+    return blendPlate(background, effect.overlay.color, effect.overlay.alpha);
+  }
+  return background;
+}
+
+/** Pre-blend a colour overlay into a solid plate colour. */
+function blendPlate(under: string, color: string, alpha: number): string {
+  const parsed = /^#?([0-9a-f]{6})$/i.exec(under.trim());
+  const base = parsed ? parsed[1] : '000000';
+  const overlay = /^#?([0-9a-f]{6})$/i.exec(color.trim());
+  const top = overlay ? overlay[1] : 'ffffff';
+  const a = clamp01(alpha);
+  const channel = (index: number): string => {
+    const from = Number.parseInt(base.slice(index, index + 2), 16);
+    const to = Number.parseInt(top.slice(index, index + 2), 16);
+    return Math.round(from + (to - from) * a)
+      .toString(16)
+      .padStart(2, '0');
+  };
+  return `#${channel(0)}${channel(2)}${channel(4)}`;
 }
 
 export function createFrameRenderer(): FrameRenderer {
@@ -253,3 +900,10 @@ export { DEFAULT_TEXT_STYLE };
 
 /** Utility kept for callers that need to union visual bounds. */
 export { unionRect as unionVisualBounds };
+
+/** Extra exports used by tests and tooling. */
+export { clipSourceTime } from './speed';
+export { gradeLutFor, gradeSignature, buildGradeLut, createGradeFilter, applyGrade } from './grade';
+export { applyEffects, SUPPORTED_EFFECT_IDS } from './effects';
+export { applyMask, applyChromaKey } from './mask';
+export { readPixels, writePixels } from './canvas';

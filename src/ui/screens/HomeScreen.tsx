@@ -1,302 +1,316 @@
-import { useEffect, useState } from 'react';
-import { ScreenChrome, SectionLabel } from '@/ui/shell/ScreenChrome';
-import { Button, Tag } from '@/ui/primitives';
-import { listLibraryEntries, type LibraryEntry } from '@/core/library';
-import { AspectDiagram, type Ratio } from '@/ui/frames';
-import { FrameStill } from '@/ui/primitives';
-import { formatDuration } from '@/ui/primitives';
-import {
-  MOCK_ASPECTS,
-  MOCK_PROJECTS,
-  type UiAspectPreset,
-  type UiProjectSummary,
-} from '@/ui/mock';
-import {
-  IconArrowRight,
-  IconArrowUpRight,
-  IconDrive,
-  IconExternal,
-  IconPlus,
-} from '@/ui/icons';
+/**
+ * Studio Launcher: the one place a project starts.
+ *
+ * Drop/import real footage or start a blank frame; an optional AI brief rides
+ * into the editor as an `ai-director` intent. Below it, the real saved projects —
+ * a compositor frame when clips exist, a clean aspect outline when empty. No
+ * sample projects, no mock rows, no fabricated thumbnails.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { useToast } from '@/ui/primitives';
+import { shortcutHint } from '@/ui/shell/ScreenChrome';
+import { IconFilm, IconImport, IconKey, IconPlus, IconWand } from '@/ui/icons';
+import { importRawFiles, pickAndImportMedia, type PickImportResult } from '@/ui/media/pickAndImport';
+import { useEditorStore } from '@/core/store';
+import { deleteProjectFromLibrary, LIBRARY_UPDATED_EVENT, listProjects } from '@/core/library';
+import { AUTOSAVE_KEY } from '@/core/persist';
+import { persistLiveProject } from '@/core/persistLive';
+import type { MediaAsset, Project } from '@/core/types';
+import { ProjectCard } from './homeProjectCard';
 import './screens.css';
+import './HomeScreen.css';
+
+export type LaunchAspect = 'landscape' | 'vertical' | 'square' | 'portrait';
+
+export interface StartProjectOptions {
+  aspectId: LaunchAspect;
+  prompt?: string;
+  /** open the AI Director on the new project even when the brief is empty */
+  openAiDirector?: boolean;
+}
 
 export interface HomeScreenProps {
-  projects?: UiProjectSummary[];
-  aspects?: UiAspectPreset[];
   platformLabel?: string;
+  /** create + load a project for this frame, then land in the editor */
+  onStartProject?: (options: StartProjectOptions) => void;
   onOpenProject?: (projectId: string) => void;
-  onCreateProject?: (aspectId: UiAspectPreset['id']) => void;
+  /** legacy blank-project entry point, kept for standalone mounts */
+  onCreateProject?: (aspectId: string) => void;
   onOpenSettings?: () => void;
-  onOpenImport?: () => void;
   onCommandPalette?: () => void;
-  /** opens a .mitti.json project file from disk (native picker on desktop) */
   onOpenProjectFile?: () => Promise<void>;
 }
 
-interface BuildStatusRow {
-  label: string;
-  note: string;
-  tag: string;
-  tone: 'outline' | 'neutral' | 'warning';
-}
-
-function toSummary(entry: LibraryEntry): UiProjectSummary {
-  const aspectId =
-    entry.resolution.split('×').length === 2 && entry.aspectLabel.startsWith('Square')
-      ? 'square'
-      : entry.aspectLabel.startsWith('Landscape')
-        ? 'landscape'
-        : entry.aspectLabel.startsWith('Portrait')
-          ? 'portrait'
-          : 'vertical';
-  const updated = new Date(entry.updatedAt);
-  const minutes = Math.round((Date.now() - entry.updatedAt) / 60000);
-  return {
-    id: entry.id,
-    name: entry.name,
-    aspectId: aspectId as UiProjectSummary['aspectId'],
-    aspectLabel: entry.aspectLabel,
-    resolution: entry.resolution,
-    fps: entry.fps,
-    durationSec: entry.durationSec,
-    clipCount: entry.clipCount,
-    mediaCount: entry.mediaCount,
-    updatedLabel: minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes} min ago` : updated.toLocaleDateString(),
-    createdAtLabel: updated.toLocaleDateString(),
-  };
-}
-
-/**
- * Honest capability status for this build. Update as milestones land; never
- * claim more than the repo can actually do.
- */
-const BUILD_STATUS: BuildStatusRow[] = [
-  { label: 'Import + probe', note: 'media engine', tag: 'in build', tone: 'neutral' },
-  { label: 'Timeline + undo', note: 'editor core', tag: 'in build', tone: 'neutral' },
-  { label: 'Compositor preview', note: 'render path', tag: 'in build', tone: 'neutral' },
-  { label: 'MP4 export', note: 'export pipeline', tag: 'in build', tone: 'neutral' },
-  { label: 'Master auto-edit', note: 'dual engine', tag: 'in build', tone: 'neutral' },
-  { label: 'AI agent', note: 'provider', tag: 'needs key', tone: 'warning' },
+const ASPECTS: Array<{ id: LaunchAspect; ratio: string; label: string }> = [
+  { id: 'landscape', ratio: '16:9', label: 'Landscape' },
+  { id: 'vertical', ratio: '9:16', label: 'Vertical' },
+  { id: 'square', ratio: '1:1', label: 'Square' },
+  { id: 'portrait', ratio: '4:5', label: 'Portrait' },
 ];
+const PROMPTS = ['30s Viral Reel · Beat Sync', 'Clean Talking-Head · Cut Silences', 'Warm Travel Montage'];
 
-/**
- * Library / Home. Editorial, list-first: big statement type, a hairline project
- * register, a start panel with aspect presets, and honest build status.
- */
 export default function HomeScreen({
-  projects,
-  aspects = MOCK_ASPECTS,
-  platformLabel,
+  platformLabel = 'local-first',
+  onStartProject,
   onOpenProject,
   onCreateProject,
   onOpenSettings,
-  onOpenImport,
   onCommandPalette,
   onOpenProjectFile,
 }: HomeScreenProps) {
-  const [aspect, setAspect] = useState<UiAspectPreset['id']>('vertical');
-  const selectedAspect = aspects.find((a) => a.id === aspect) ?? aspects[0];
-  const [library, setLibrary] = useState<UiProjectSummary[]>(() => projects ?? listLibraryEntries().map(toSummary));
-
+  const { toast } = useToast();
+  const [aspect, setAspect] = useState<LaunchAspect>('landscape');
+  const [prompt, setPrompt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [projects, setProjects] = useState<Project[]>(() => listProjects());
+  const refresh = useCallback(() => setProjects(listProjects()), []);
+  useEffect(() => refresh(), [refresh]);
+  // The library is written from several places (import flush, autosave, delete),
+  // so follow its event instead of trusting a single snapshot in time.
   useEffect(() => {
-    if (projects) return;
-    setLibrary(listLibraryEntries().map(toSummary));
-  }, [projects]);
+    const onLibraryUpdated = () => refresh();
+    window.addEventListener(LIBRARY_UPDATED_EVENT, onLibraryUpdated);
+    return () => window.removeEventListener(LIBRARY_UPDATED_EVENT, onLibraryUpdated);
+  }, [refresh]);
 
-  const visible = projects ?? library;
+  /** Put imported media on the timeline: V1 for picture, A1 for sound, in order. */
+  const placeOnTimeline = useCallback((imported: MediaAsset[]) => {
+    useEditorStore.getState().addMedia(imported);
+    const track = useEditorStore.getState().project.tracks.find((item) => item.kind === 'video');
+    let cursor = 0;
+    for (const asset of imported) {
+      if (asset.kind === 'audio') {
+        useEditorStore.getState().addMediaClip(asset.id);
+        continue;
+      }
+      useEditorStore.getState().addMediaClip(asset.id, cursor, track?.id);
+      cursor += asset.kind === 'image' ? 5 : Math.max(0.2, asset.duration || 1);
+    }
+  }, []);
+
+  /** Create the project for the chosen frame, then commit the media into it. */
+  const beginProject = useCallback(
+    (result: PickImportResult) => {
+      for (const failure of result.failed) {
+        toast({ message: `${failure.name}: ${failure.message}`, tone: 'danger' });
+      }
+      // Nothing usable came back: say so and do not create an empty project.
+      if (result.imported.length === 0) {
+        if (result.failed.length === 0) toast('Nothing was imported — those files are not media.');
+        return;
+      }
+      // A vertical first video is a vertical project: match it automatically.
+      const tall = result.imported.some((asset) => asset.kind === 'video' && (asset.height ?? 0) > (asset.width ?? 0));
+      const nextAspect: LaunchAspect = tall && aspect === 'landscape' ? 'vertical' : aspect;
+      const brief = prompt.trim();
+      const options: StartProjectOptions = { aspectId: nextAspect, ...(brief ? { prompt: brief } : {}) };
+      const started = Boolean(onStartProject ?? onCreateProject);
+      if (onStartProject) onStartProject(options);
+      else onCreateProject?.(nextAspect);
+      placeOnTimeline(result.imported);
+      // Write the freshly imported clip to the library NOW: leaving Home inside
+      // the autosave debounce window used to show an "Empty" card and lose it.
+      persistLiveProject();
+      refresh();
+      if (!started) toast({ message: `Imported ${result.imported.length} files into the current project.`, tone: 'success' });
+    },
+    [aspect, onCreateProject, onStartProject, placeOnTimeline, prompt, refresh, toast],
+  );
+
+  const startFiles = useCallback(
+    async (pick: () => Promise<PickImportResult>) => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const result = await pick();
+        if (!result.cancelled) beginProject(result);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [beginProject, busy],
+  );
+
+  /** Hand the editor a blank project plus the brief: the AI Director opens on it. */
+  const startBlank = useCallback(() => {
+    const brief = prompt.trim();
+    const options: StartProjectOptions = { aspectId: aspect, ...(brief ? { prompt: brief } : {}) };
+    if (onStartProject) onStartProject(options);
+    else onCreateProject?.(aspect);
+  }, [aspect, onCreateProject, onStartProject, prompt]);
+
+  /** Same new project, but the AI Director opens whether or not a brief was typed. */
+  const startAiDirector = useCallback(() => {
+    if (onStartProject) onStartProject({ aspectId: aspect, prompt: prompt.trim(), openAiDirector: true });
+    else onCreateProject?.(aspect);
+  }, [aspect, onCreateProject, onStartProject, prompt]);
+
+  /**
+   * Deleting the open project must not leave it live behind the launcher: reset
+   * the workspace, then drop the entry and its autosave so a relaunch cannot
+   * resurrect it.
+   */
+  const removeProject = useCallback(
+    (project: Project) => {
+      const store = useEditorStore.getState();
+      const wasOpen = store.project.id === project.id;
+      if (wasOpen) store.newProject();
+      deleteProjectFromLibrary(project.id);
+      if (wasOpen) {
+        try {
+          window.localStorage.removeItem(AUTOSAVE_KEY);
+        } catch {
+          // Blocked storage: the library entry is gone, which is what counts.
+        }
+      }
+      refresh();
+      toast(`Deleted “${project.name}”.`);
+    },
+    [refresh, toast],
+  );
 
   return (
-    <ScreenChrome
-      active="library"
-      platformLabel={platformLabel}
-      onOpenLibrary={() => undefined}
-      onOpenSettings={onOpenSettings}
-      onCommandPalette={onCommandPalette}
-    >
-      <div className="home">
-        <div className="home__inner">
-          <section className="home__hero" aria-labelledby="home-title">
-            <div className="home__heromain">
-              <div className="home__kicker">
-                <span className="t-eyebrow">Library</span>
-                <span className="home__kicker-dot" aria-hidden="true" />
-                <span className="t-meta">
-                  {String(visible.length).padStart(2, '0')} projects on this device
-                </span>
-              </div>
-              <h1 className="home__title" id="home-title">
-                Everything starts
-                <br />
-                as footage.
-              </h1>
-              <p className="home__lede">
-                Open a project, or start from an empty timeline. Media is read from your disk and
-                referenced in place — no account, no upload, no telemetry.
-              </p>
-              <div className="home__heroactions">
-                <Button variant="ghost" size="lg" onClick={onOpenImport} iconRight={<IconArrowRight size={15} />}>
-                  Import &amp; brief
-                </Button>
-              </div>
+    <div className="launch">
+      <header className="launch__bar">
+        <span className="launch__brand">
+          <MittiMark />
+          <span className="launch__word">MittiMotion</span>
+          <span className="launch__ver">v3</span>
+        </span>
+        <span className="launch__runtime">{platformLabel}</span>
+        <span className="launch__barspacer" />
+        {onOpenProjectFile ? (
+          <button type="button" className="launch__barbtn" onClick={() => void onOpenProjectFile()}>Open .mitti.json</button>
+        ) : null}
+        {onOpenSettings ? (
+          <button type="button" className="launch__barbtn" onClick={onOpenSettings}>
+            <IconKey size={13} />AI keys &amp; settings
+          </button>
+        ) : null}
+        {onCommandPalette ? (
+          <button type="button" className="launch__kbd" onClick={onCommandPalette} aria-label="Open command palette">
+            Command <kbd>{shortcutHint()}</kbd>
+          </button>
+        ) : null}
+      </header>
+
+      <main className="launch__main">
+        <section
+          className={`launch__hero${dragOver ? ' is-dragover' : ''}`.trim()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragOver(false);
+            void startFiles(() => importRawFiles(Array.from(event.dataTransfer.files)));
+          }}
+        >
+          <div className="launch__stage">
+            <span className="launch__stageicon"><IconImport size={22} /></span>
+            <h1 className="launch__title">Drop footage. Direct the cut.</h1>
+            <p className="launch__lede">
+              Your media stays on this machine. Import a clip and the timeline is ready — or write a brief and let the AI
+              Director plan the first cut.
+            </p>
+            <div className="launch__aspects" role="radiogroup" aria-label="Project frame">
+              {ASPECTS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={aspect === item.id}
+                  className={`launch__aspect${aspect === item.id ? ' is-active' : ''}`.trim()}
+                  onClick={() => setAspect(item.id)}
+                >
+                  <span className="launch__aspectratio">{item.ratio}</span>
+                  <span className="launch__aspectlabel">{item.label}</span>
+                </button>
+              ))}
             </div>
-
-            <div className="home__start">
-              <SectionLabel index="01" right={<span className="t-meta">{selectedAspect.ratio}</span>}>
-                New project
-              </SectionLabel>
-              <div className="home__aspects" role="radiogroup" aria-label="Project aspect ratio">
-                {aspects.map((item) => {
-                  const checked = item.id === aspect;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={checked}
-                      className={`home__aspect ${checked ? 'is-checked' : ''}`.trim()}
-                      onClick={() => setAspect(item.id)}
-                    >
-                      <AspectDiagram ratio={item.ratio as Ratio} active={checked} />
-                      <span className="home__aspect-label">{item.label}</span>
-                      <span className="home__aspect-dims t-mono">{item.ratio}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <Button
-                variant="primary"
-                block
-                onClick={() => onCreateProject?.(aspect)}
-                iconLeft={<IconPlus size={15} />}
-              >
-                Start a project
-              </Button>
-              <p className="home__startnote t-meta">
-                {selectedAspect.dimensions} · 30 fps · changeable later
-              </p>
-            </div>
-          </section>
-
-          <hr className="u-rule" />
-
-          <div className="home__grid">
-            <section className="home__projects" aria-labelledby="projects-heading">
-              <SectionLabel
-                index="02"
-                right={
-                  <button
-                    type="button"
-                    className="home__openfile"
-                    disabled={!onOpenProjectFile}
-                    title={
-                      onOpenProjectFile
-                        ? 'Open a .mitti.json project file from your disk'
-                        : 'Needs the app shell wiring (AppShell passes the file-open handler)'
-                    }
-                    onClick={() => {
-                      void onOpenProjectFile?.();
-                    }}
-                  >
-                    Open project file
-                    <IconExternal size={12} />
-                  </button>
-                }
-              >
-                <span id="projects-heading">Projects</span>
-              </SectionLabel>
-
-              {visible.length === 0 ? (
-                <div className="home__empty">
-                  <h2 className="home__empty-title">No projects yet.</h2>
-                  <p className="home__empty-body">
-                    Start one above, or import footage you already have. Projects are files on your
-                    disk; they open without an account on any machine you sign in to.
-                  </p>
-                </div>
-              ) : (
-                <ul className="projlist">
-                  {visible.map((project, index) => (
-                    <li key={project.id}>
-                      <button
-                        type="button"
-                        className="projrow"
-                        onClick={() => onOpenProject?.(project.id)}
-                        aria-label={`Open ${project.name}`}
-                      >
-                        <span className="projrow__index t-num">{String(index + 1).padStart(2, '0')}</span>
-                        <span className="projrow__thumb" aria-hidden="true">
-                          <FrameStill seed={project.name.length * 7 + index} />
-                        </span>
-                        <span className="projrow__main">
-                          <span className="projrow__name">{project.name}</span>
-                          <span className="projrow__meta t-meta">
-                            {project.mediaCount} media · {project.clipCount} clips · {project.updatedLabel}
-                          </span>
-                        </span>
-                        <span className="projrow__aspect">
-                          <Tag tone="outline">{project.aspectLabel}</Tag>
-                        </span>
-                        <span className="projrow__dur t-num">
-                          {project.durationSec > 0 ? formatDuration(project.durationSec) : '—'}
-                        </span>
-                        <span className="projrow__res t-mono">
-                          {project.resolution}
-                        </span>
-                        <span className="projrow__go" aria-hidden="true">
-                          <IconArrowUpRight size={15} />
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <button type="button" className="home__newrow" onClick={() => onCreateProject?.(aspect)}>
-                <IconPlus size={14} />
-                Start something new
+            <div className="launch__actions">
+              <button type="button" className="launch__primary" disabled={busy} onClick={() => void startFiles(pickAndImportMedia)}>
+                <IconFilm size={15} />{busy ? 'Importing…' : 'Import footage & edit'}
               </button>
-            </section>
-
-            <aside className="home__rail" aria-label="Project and build information">
-              <div className="home__panel">
-                <SectionLabel right={<span className="t-meta">this build</span>}>Build status</SectionLabel>
-                <ul className="statuslist">
-                  {BUILD_STATUS.map((row) => (
-                    <li className="statuslist__row" key={row.label}>
-                      <span className="statuslist__label">
-                        {row.label}
-                        <span className="statuslist__note t-mono">{row.note}</span>
-                      </span>
-                      <Tag tone={row.tone}>{row.tag}</Tag>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="home__panel">
-                <SectionLabel index="03">Providers</SectionLabel>
-                <p className="home__paneltext">
-                  No provider connected. The agent needs a key you own — OpenAI-compatible, Gemini,
-                  Anthropic, or a local model on this machine.
-                </p>
-                <Button variant="secondary" size="sm" onClick={onOpenSettings} iconRight={<IconArrowRight size={13} />}>
-                  Open providers
-                </Button>
-              </div>
-
-              <p className="home__locality">
-                <IconDrive size={14} />
-                Projects and media never leave this device.
-              </p>
-            </aside>
+              <button type="button" className="launch__secondary" disabled={busy} onClick={startBlank}>
+                <IconPlus size={15} />Start blank project
+              </button>
+            </div>
+            <p className="launch__drophint">…or drop video, audio and images straight onto this card</p>
           </div>
 
-          <footer className="home__foot">
-            <span className="t-meta">MittiMotion v2 · local-first video editor</span>
-            <span className="t-meta">Windows · Linux · Android</span>
-          </footer>
-        </div>
-      </div>
-    </ScreenChrome>
+          <div className="launch__brief">
+            <label className="launch__brieflabel" htmlFor="launch-prompt">
+              <IconWand size={13} />Direct with AI
+            </label>
+            <textarea
+              id="launch-prompt"
+              className="launch__prompt"
+              rows={3}
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                  event.preventDefault();
+                  void startFiles(pickAndImportMedia);
+                }
+              }}
+              placeholder="Optional: tell AI how to cut it — e.g. punchy 30s vertical reel, cut silences, warm film grade, bold captions."
+            />
+            <div className="launch__pills">
+              {PROMPTS.map((suggestion) => (
+                <button key={suggestion} type="button" className="launch__pill" onClick={() => setPrompt(suggestion)}>
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+            <div className="launch__aiActions">
+              <button type="button" className="launch__primary" disabled={busy} onClick={() => void startFiles(pickAndImportMedia)}>
+                <IconFilm size={15} />Import &amp; Direct with AI
+              </button>
+              <button type="button" className="launch__secondary" disabled={busy} onClick={startAiDirector}>
+                <IconWand size={15} />Open in AI Director
+              </button>
+            </div>
+            <p className="launch__briefnote">
+              Import adds the footage and hands the brief to the AI Director. Open in AI Director starts empty. Press
+              Ctrl/Cmd + Enter to run the import.
+            </p>
+          </div>
+        </section>
+
+        <section className="launch__recent" aria-label="Recent projects">
+          <div className="launch__recenthead">
+            <h2 className="launch__recenttitle">Recent projects</h2>
+            {projects.length > 0 ? <span className="launch__recentcount">{projects.length}</span> : null}
+          </div>
+          {projects.length === 0 ? (
+            <p className="launch__empty">Your saved projects will appear here — everything stays local on your device.</p>
+          ) : (
+            <div className="launch__grid">
+              {projects.map((project) => (
+                <ProjectCard key={project.id} project={project} onOpen={onOpenProject} onDelete={removeProject} />
+              ))}
+            </div>
+          )}
+        </section>
+
+        <footer className="launch__foot">
+          <span className="launch__footnote">Projects are plain JSON on this machine.</span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+function MittiMark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 17.6V6.4l5.4 5.2L14.8 6.4v11.2" />
+      <path d="M17 4.4h2.6v2.6M17 19.6h2.6v-2.6" strokeWidth="1.2" opacity="0.55" />
+    </svg>
   );
 }

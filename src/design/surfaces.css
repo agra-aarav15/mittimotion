@@ -1,0 +1,612 @@
+/*
+ * Surfaces: the Lead-owned polish layer that gives the app chrome its real
+ * radii and real elevation. Loaded after every component stylesheet (see
+ * src/main.tsx) so it can lift the shared containers without touching each
+ * component's own file.
+ *
+ * Rules it follows:
+ *   - radius comes from the token ladder (8 / 12 / 16 / 24 / pill), never a
+ *     one-off number;
+ *   - depth comes from --shadow-1/2/3 plus --edge; never a glow;
+ *   - colour comes from the single accent (--accent) and nothing else. The
+ *     surfaces themselves stay low-chroma warm basalt.
+ */
+
+:root {
+  /* One place to tune how "raised" the workspace feels. */
+  --lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------------------------------------------------------------------------
+ * App frame
+ * ------------------------------------------------------------------------- */
+
+.mm-screen {
+  background: var(--surface-1);
+}
+
+.mm-screen__bar {
+  background: color-mix(in srgb, var(--surface-1) 88%, transparent);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
+}
+
+/* Top-bar screen nav: one 36px pill track, one active state, hairline crisp. */
+.mm-screennav {
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.mm-screennav__link {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.mm-screennav__link:hover {
+  background: var(--surface-3);
+  color: var(--fg);
+}
+.mm-screennav__link.is-active {
+  background: var(--surface-4);
+  color: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+
+/* A quiet neutral sheen from the top edge: depth, not decoration, no hue. */
+.mm-screen__main {
+  background:
+    radial-gradient(120% 80% at 50% -10%, rgba(245, 236, 224, 0.03), transparent 60%),
+    var(--surface-1);
+}
+
+.mm-cmdhint {
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+/* ---------------------------------------------------------------------------
+ * Editor shell
+ * ------------------------------------------------------------------------- */
+
+.edtop {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+
+.edtop__cmd {
+  border-radius: var(--radius-full);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+}
+.edtop__cmd:hover {
+  border-color: var(--line-strong);
+}
+
+.edrail {
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+}
+
+.edrail__btn {
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.edrail__btn:hover {
+  background: var(--surface-4);
+}
+.edrail__btn.is-active,
+.edrail__btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.edpanel {
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+}
+
+.edpanel__head {
+  border-bottom: 1px solid var(--line-faint);
+}
+
+/* ---------------------------------------------------------------------------
+ * Left-panel content
+ * ------------------------------------------------------------------------- */
+
+.conncard,
+.agentaction,
+.captionpreset,
+.transitionrow,
+.mediaitem,
+.aestyle-mini,
+.planreview__op,
+.planissue {
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.conncard:hover,
+.agentaction:hover,
+.captionpreset:hover,
+.transitionrow:hover,
+.mediaitem:hover,
+.aestyle-mini:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-4);
+}
+
+.mediaitem.is-selected,
+.transitionrow.is-selected,
+.captionpreset.is-selected,
+.chip.is-active {
+  border-color: var(--accent-line);
+  box-shadow: inset 0 0 0 1px var(--accent-line), var(--shadow-1);
+}
+
+.mediaitem__thumb,
+.motiontile,
+.motiontile__art,
+.aestyle-mini__thumb {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.motiontile {
+  border: 1px solid var(--line);
+  background: var(--surface-3);
+  box-shadow: var(--edge);
+}
+.motiontile:hover {
+  border-color: var(--accent-line);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-2);
+}
+
+.chip {
+  border-radius: var(--radius-full);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  padding: 5px 12px;
+}
+.chip:hover {
+  background: var(--surface-4);
+  border-color: var(--line-strong);
+}
+
+.edsearch,
+.edsearch__input,
+.panelvoid,
+.agentplayhead {
+  border-radius: var(--radius);
+}
+
+.edsearch {
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+}
+
+.cuerow,
+.keylist__row,
+.statuslist__row {
+  border-radius: var(--radius-xs);
+}
+
+/* ---------------------------------------------------------------------------
+ * Stage
+ * ------------------------------------------------------------------------- */
+
+.edstage {
+  background: var(--ink-3);
+}
+
+.edstage__canvas {
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-3), 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+
+.edtransport {
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+}
+
+.edtransport__play {
+  border-radius: var(--radius-full);
+}
+
+.vumeter {
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+  overflow: hidden;
+}
+.vumeter__track {
+  border-radius: var(--radius-full);
+}
+.vumeter__fill {
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+
+.edstage__broadcast-badge {
+  border-radius: var(--radius-full);
+}
+
+/* ---------------------------------------------------------------------------
+ * Inspector
+ * ------------------------------------------------------------------------- */
+
+.edinspect {
+  background: var(--surface-2);
+  border-left: 1px solid var(--line);
+}
+
+.isection {
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  margin-bottom: var(--space-2);
+  overflow: hidden;
+  box-shadow: var(--edge);
+}
+
+.isection__head {
+  border-bottom: 1px solid var(--line-faint);
+}
+
+.irow {
+  border-radius: var(--radius-xs);
+}
+
+.icontrol,
+.ifields {
+  border-radius: var(--radius-sm);
+}
+
+.edinspect__tip-card,
+.edinspect__prop-item {
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+}
+
+/* ---------------------------------------------------------------------------
+ * Timeline
+ * ------------------------------------------------------------------------- */
+
+.edtl {
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+}
+
+.edtl__toolbar {
+  border-bottom: 1px solid var(--line-faint);
+}
+
+.thead {
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+}
+
+.tlane {
+  border-radius: var(--radius-xs);
+}
+
+.tlclip {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgba(245, 236, 224, 0.06);
+}
+
+.tlclip.is-selected,
+.tlclip[aria-selected='true'] {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    var(--shadow-2);
+}
+
+.tlclip__handle {
+  border-radius: var(--radius-xs);
+}
+
+.tlplayhead__cap {
+  border-radius: var(--radius-xs);
+}
+
+.tlmarker,
+.edtl__beatmarker-dot {
+  border-radius: var(--radius-full);
+}
+
+.edtl__zoom,
+.edtl__addtrack {
+  border-radius: var(--radius-sm);
+}
+
+/* ---------------------------------------------------------------------------
+ * Home / library
+ * ------------------------------------------------------------------------- */
+
+.home__actuator-card {
+  border-radius: var(--radius-xl);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-3), var(--edge);
+  overflow: hidden;
+}
+
+.home__feature-item {
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+  transition:
+    transform var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+.home__feature-item:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2);
+}
+
+/* Feature icons are quiet: a graphite tile with a muted glyph, no colour. */
+.home__feature-icon {
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: var(--fg-dim);
+}
+
+.home__aspect {
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.home__aspect:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-4);
+}
+.home__aspect.is-active,
+.home__aspect[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.projgrid {
+  gap: var(--space-4);
+}
+
+.projcard {
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1), var(--edge);
+  overflow: hidden;
+  transition:
+    transform var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out);
+}
+.projcard:hover {
+  transform: translateY(-3px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-3);
+}
+
+.projcard__media {
+  border-radius: 0;
+}
+
+.projcard__playicon {
+  border-radius: var(--radius-full);
+  background: rgba(15, 14, 13, 0.72);
+  box-shadow: var(--shadow-2), 0 0 0 1px var(--line-strong);
+}
+
+.projcard__dur,
+.projcard__res-badge {
+  border-radius: var(--radius-full);
+}
+
+.projcard__action {
+  border-radius: var(--radius-full);
+}
+
+.projlist {
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+}
+
+.projrow {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-faint);
+}
+.projrow:hover {
+  background: var(--surface-4);
+}
+.projrow__thumb {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.projrow__go {
+  border-radius: var(--radius-full);
+}
+
+.home__newrow {
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--line-dashed);
+}
+
+.home__searchbox {
+  border-radius: var(--radius-full);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+}
+
+.home__viewmodes {
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  padding: 3px;
+  box-shadow: var(--edge);
+}
+.home__viewbtn {
+  border-radius: var(--radius-full);
+}
+.home__viewbtn.is-active,
+.home__viewbtn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.home__rail {
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+}
+
+.home__panel,
+.home__security-card {
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+}
+
+.home__pulse-badge,
+.home__count-badge,
+.home__actuator-badge,
+.home__telemetry-ok {
+  border-radius: var(--radius-full);
+}
+
+.home__pulse-dot,
+.home__feature-dot {
+  border-radius: var(--radius-full);
+}
+
+/* ---------------------------------------------------------------------------
+ * Settings
+ * ------------------------------------------------------------------------- */
+
+.settcard {
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1), var(--edge);
+}
+
+.settadd__item,
+.settfree,
+.settnote {
+  border-radius: var(--radius);
+}
+
+.settadd__item {
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  box-shadow: var(--edge);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+.settadd__item:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-4);
+  transform: translateY(-2px);
+}
+
+.settnote {
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  box-shadow: inset 2px 0 0 var(--warning);
+}
+
+.settfree {
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+}
+
+.settkey__row {
+  border-radius: var(--radius-sm);
+}
+
+.setttest {
+  border-radius: var(--radius-full);
+}
+
+.settl_list {
+  gap: var(--space-4);
+}
+
+/* Other screens' shared cards */
+.impdrop,
+.capcue,
+.expcard,
+.mtcard,
+.mtcard__art {
+  border-radius: var(--radius-lg);
+}
+
+.impdrop {
+  border: 1px dashed var(--line-dashed);
+  background: var(--surface-2);
+}
+
+/* ---------------------------------------------------------------------------
+ * Generic screen bodies
+ * ------------------------------------------------------------------------- */
+
+.mm-sectionlabel__index {
+  border-radius: var(--radius-full);
+  background: var(--surface-3);
+  color: var(--fg-muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.planreview,
+.planreview__head,
+.planreview__summary {
+  border-radius: var(--radius-lg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .projcard:hover,
+  .home__feature-item:hover,
+  .motiontile:hover {
+    transform: none;
+  }
+}

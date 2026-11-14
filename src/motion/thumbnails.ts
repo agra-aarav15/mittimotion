@@ -20,8 +20,8 @@ import { paramDefaults, DEFAULT_EASE_IN, DEFAULT_EASE_OUT } from './values';
 /** Default thumbnail size (16:9, matches the studio gallery). */
 export const THUMBNAIL_SIZE: MotionSize = { width: 320, height: 180 };
 
-/** Default studio background (design token --panel). */
-export const THUMBNAIL_BACKGROUND = '#0f0f0f';
+/** Default studio background (design token --bg, the warm studio base). */
+export const THUMBNAIL_BACKGROUND = '#12100e';
 
 export interface ThumbnailOptions {
   width?: number;

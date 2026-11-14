@@ -25,8 +25,10 @@ import {
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
+import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { authorizeProjectMedia, createPathRegistry } from './path-allowlist.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = !app.isPackaged;
@@ -97,6 +99,50 @@ process.on('unhandledRejection', (reason) => {
 
 function autosaveDir() {
   return path.join(app.getPath('userData'), 'autosave');
+}
+
+// ---------------------------------------------------------------------------
+// Path allowlist
+//
+// The renderer can only stream/read files the user picked in a native dialog, plus
+// app-owned directories (userData / autosave dir). See electron/path-allowlist.mjs
+// for the pure, unit-tested implementation.
+// ---------------------------------------------------------------------------
+
+const pathRegistry = createPathRegistry();
+const { allowFilePath, allowRoot, isPathAllowed } = pathRegistry;
+
+/** Trusts the app-owned directories at startup (they are never user-picked). */
+function seedAllowedRoots() {
+  allowRoot(app.getPath('userData'));
+  allowRoot(autosaveDir());
+}
+
+/**
+ * True only for an existing regular file. Used to validate project media handles.
+ * @param {string} p
+ */
+function isExistingFile(p) {
+  try {
+    return fsSync.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Authorizes every existing media file referenced by a saved project, plus the
+ * project's own directory (sibling/relative assets). Never throws.
+ * @param {string} projectPath
+ * @param {string} text
+ * @returns {{ paths: string[] }}
+ */
+function authorizeProjectMediaFiles(projectPath, text) {
+  const { paths, projectDir } = authorizeProjectMedia(text, isExistingFile, undefined, projectPath);
+  if (typeof projectPath === 'string' && projectPath.length > 0) allowFilePath(projectPath);
+  if (projectDir) allowRoot(projectDir);
+  for (const p of paths) allowFilePath(p);
+  return { paths };
 }
 
 function platformInfo() {
@@ -252,6 +298,10 @@ function registerMediaProtocol() {
       const filePath = pathForMediaUrl(request.url);
       if (!filePath || !path.isAbsolute(filePath)) {
         return new Response('mitti-media: absolute file path required', { status: 400, headers: CORS_HEADERS });
+      }
+      if (!isPathAllowed(filePath)) {
+        logLine('error', `mitti-media: blocked unauthorized path: ${filePath}`);
+        return new Response('Forbidden', { status: 403, headers: CORS_HEADERS });
       }
       const stat = await fs.stat(filePath).catch(() => null);
       if (!stat || !stat.isFile()) {
@@ -460,6 +510,284 @@ function registerHttpSseHandler() {
 }
 
 // ---------------------------------------------------------------------------
+// Local AI CLIs (docs/BRIEF-2026.md §2D)
+//
+// These rules are security requirements, not preferences:
+//   * spawn() only - never a shell string, never { shell: true }. The prompt is
+//     arbitrary user text, so it must never reach anything that parses a command
+//     line.
+//   * the command must be a bare executable name with no shell metacharacters.
+//   * stdout/stderr are capped; on timeout the whole process tree is killed.
+//   * the child environment is never logged.
+// ---------------------------------------------------------------------------
+
+const CLI_DEFAULT_TIMEOUT_MS = 120_000;
+const CLI_MAX_TIMEOUT_MS = 600_000;
+const CLI_STDOUT_CAP = 2 * 1024 * 1024;
+const CLI_STDERR_CAP = 256 * 1024;
+/** Characters that would let a command escape a bare-executable invocation. */
+const CLI_FORBIDDEN = /[;&|><`$(){}"'\s]/;
+/** Allowed shape for a command: a bare name on PATH, or an absolute path. */
+const CLI_ALLOWED = /^[A-Za-z0-9._:\\/~+@-]+$/;
+
+/**
+ * Active CLI child processes keyed by the renderer-supplied `runId`, so a UI Cancel
+ * can terminate the OS process tree instead of leaving it running for minutes.
+ * @type {Map<string, { child: ReturnType<typeof spawn>, aborted: boolean }>}
+ */
+const activeCliRuns = new Map();
+
+/** @returns {string | null} an error sentence, or null when the command is safe. */
+function validateCliCommand(command) {
+  if (typeof command !== 'string') return 'command must be a string';
+  const trimmed = command.trim();
+  if (!trimmed) return 'command is required';
+  if (CLI_FORBIDDEN.test(trimmed)) {
+    return 'command must be a plain executable — no spaces, quotes or shell characters';
+  }
+  if (!CLI_ALLOWED.test(trimmed)) {
+    return 'command contains characters that are not allowed in an executable name';
+  }
+  return null;
+}
+
+function validateCliArgs(args) {
+  if (args === undefined) return [];
+  if (!Array.isArray(args)) throw new Error('cli: args must be an array');
+  if (args.length > 128) throw new Error('cli: too many arguments (max 128)');
+  return args.map((arg) => {
+    if (typeof arg !== 'string') throw new Error('cli: every argument must be a string');
+    if (arg.length > 100_000) throw new Error('cli: argument too long');
+    return arg;
+  });
+}
+
+/** Kill a process and everything it started. */
+function killProcessTree(child) {
+  if (!child || child.pid === undefined) return;
+  try {
+    if (process.platform === 'win32') {
+      // taskkill is an .exe, so this stays shell-free.
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true });
+    } else {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+    }
+  } catch {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/**
+ * Windows: npm and most installers ship a `.cmd` shim, which cannot be spawned
+ * without a shell. Resolve the shim down to the Node script it wraps and run
+ * that with Electron's own Node, so we still never touch a shell.
+ */
+function resolveWindowsShim(command) {
+  const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, command + ext.toLowerCase());
+      if (!fsSync.existsSync(candidate)) continue;
+      const lower = ext.toLowerCase();
+      if (lower === '.exe' || lower === '.com') return { kind: 'direct', file: candidate };
+      if (lower === '.cmd' || lower === '.bat') {
+        const script = extractShimScript(candidate);
+        if (script) return { kind: 'node', file: script };
+      }
+    }
+  }
+  return null;
+}
+
+/** Pull the JS entry point out of an npm-style `.cmd`/`.bat` shim. */
+function extractShimScript(shimPath) {
+  try {
+    const text = fsSync.readFileSync(shimPath, 'utf8');
+    const dir = path.dirname(shimPath);
+    const lines = text.split(/\r?\n/);
+    for (const line of lines) {
+      const match = /"?([^"'\s]*?\.(?:js|cjs|mjs))"?/.exec(line);
+      if (!match) continue;
+      const raw = match[1].replace(/%~?dp0%?/gi, dir).replace(/\$basedir/g, dir);
+      const resolved = path.resolve(dir, raw);
+      if (fsSync.existsSync(resolved)) return resolved;
+    }
+  } catch {
+    /* fall through: caller reports that the command could not be launched */
+  }
+  return null;
+}
+
+function spawnCliChild(command, args) {
+  const options = { shell: false, windowsHide: true, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] };
+  if (process.platform !== 'win32') {
+    // Own process group so the whole tree can be killed on timeout.
+    return { child: spawn(command, args, { ...options, detached: true }), note: null };
+  }
+  const shim = resolveWindowsShim(command);
+  if (shim?.kind === 'node') {
+    return {
+      child: spawn(process.execPath, [shim.file, ...args], {
+        ...options,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      }),
+      note: null,
+    };
+  }
+  if (shim?.kind === 'direct') {
+    return { child: spawn(shim.file, args, options), note: null };
+  }
+  return { child: spawn(command, args, options), note: null };
+}
+
+/** @returns {Promise<import('./main.mjs').CliRunResult>} */
+function runCliProcess(request) {
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const timeoutMs = Math.min(
+      Math.max(Number(request?.timeoutMs) || CLI_DEFAULT_TIMEOUT_MS, 1_000),
+      CLI_MAX_TIMEOUT_MS,
+    );
+
+    const commandError = validateCliCommand(request?.command);
+    if (commandError) {
+      resolve({ ok: false, code: null, stdout: '', stderr: commandError, timedOut: false, durationMs: 0 });
+      return;
+    }
+    let args;
+    try {
+      args = validateCliArgs(request?.args);
+    } catch (error) {
+      resolve({ ok: false, code: null, stdout: '', stderr: String(error?.message || error), timedOut: false, durationMs: 0 });
+      return;
+    }
+
+    let child;
+    try {
+      ({ child } = spawnCliChild(request.command.trim(), args));
+    } catch (error) {
+      resolve({
+        ok: false,
+        code: null,
+        stdout: '',
+        stderr: String(error?.message || error),
+        timedOut: false,
+        durationMs: Date.now() - startedAt,
+      });
+      return;
+    }
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let overflowed = false;
+    let settled = false;
+
+    // Abort bookkeeping: only runs with a non-empty renderer-supplied runId can be aborted.
+    const runId = typeof request?.runId === 'string' && request.runId.length > 0 ? request.runId : null;
+    const entry = runId ? { child, aborted: false } : null;
+    if (runId && entry) activeCliRuns.set(runId, entry);
+
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (runId) activeCliRuns.delete(runId);
+      const aborted = entry?.aborted === true;
+      const note = overflowed
+        ? '\n[output was truncated: the process produced more than the allowed limit and was stopped]'
+        : '';
+      resolve({
+        ok: !timedOut && !aborted && !overflowed && code === 0,
+        code,
+        stdout,
+        stderr: stderr + note,
+        timedOut: timedOut || aborted,
+        durationMs: Date.now() - startedAt,
+      });
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child);
+      // Give the kill a moment to land before reporting.
+      setTimeout(() => finish(null), 400);
+    }, timeoutMs);
+
+    child.stdout?.on('data', (buffer) => {
+      if (overflowed) return;
+      stdout += buffer.toString('utf8');
+      if (stdout.length > CLI_STDOUT_CAP) {
+        stdout = stdout.slice(0, CLI_STDOUT_CAP);
+        overflowed = true;
+        killProcessTree(child);
+      }
+    });
+    child.stderr?.on('data', (buffer) => {
+      if (stderr.length >= CLI_STDERR_CAP) return;
+      stderr += buffer.toString('utf8');
+      if (stderr.length > CLI_STDERR_CAP) stderr = stderr.slice(0, CLI_STDERR_CAP);
+    });
+
+    child.on('error', (error) => {
+      stderr += `${error?.code === 'ENOENT' ? 'ENOENT: ' : ''}${String(error?.message || error)}`;
+      finish(null);
+    });
+    child.on('close', (code) => finish(typeof code === 'number' ? code : null));
+
+    // Prompt delivery. In `arg` mode stdin is closed immediately so CLIs that
+    // wait on it are not left hanging.
+    try {
+      if (request.promptMode === 'stdin' && typeof request.prompt === 'string') {
+        child.stdin?.end(request.prompt);
+      } else {
+        child.stdin?.end();
+      }
+    } catch {
+      /* the child may have exited already */
+    }
+  });
+}
+
+function registerCliHandlers() {
+  ipcMain.handle('cli:run', async (_event, request = {}) => {
+    if (request.promptMode !== 'stdin' && request.promptMode !== 'arg') {
+      return { ok: false, code: null, stdout: '', stderr: 'cli: promptMode must be "stdin" or "arg"', timedOut: false, durationMs: 0 };
+    }
+    const result = await runCliProcess(request);
+    // Never log the prompt or the environment; only the shape of the outcome.
+    logLine('info', `cli:run ${request.command} -> code=${result.code} timedOut=${result.timedOut} ${result.durationMs}ms`);
+    return result;
+  });
+
+  ipcMain.handle('cli:ping', async (_event, payload = {}) => {
+    const pingArgs = Array.isArray(payload.args) && payload.args.length > 0 ? payload.args : ['--version'];
+    return runCliProcess({ command: payload.command, args: pingArgs, promptMode: 'stdin', prompt: '', timeoutMs: 15_000 });
+  });
+
+  // UI Cancel: kill the spawned CLI process tree and report whether the run was known.
+  ipcMain.handle('cli:abort', (_event, runId) => {
+    if (typeof runId !== 'string' || runId.length === 0) return false;
+    const entry = activeCliRuns.get(runId);
+    if (!entry) return false;
+    entry.aborted = true;
+    activeCliRuns.delete(runId);
+    killProcessTree(entry.child);
+    logLine('info', 'cli:abort -> killed a running CLI process tree');
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------------------
 // IPC surface (typed on the renderer side by src/platform/*.ts)
 // ---------------------------------------------------------------------------
 
@@ -491,7 +819,9 @@ function registerIpc() {
       properties: multi ? ['openFile', 'multiSelections'] : ['openFile'],
       filters: filters?.length ? filters : undefined,
     });
-    return result.canceled ? [] : result.filePaths;
+    if (result.canceled) return [];
+    for (const filePath of result.filePaths) allowFilePath(filePath);
+    return result.filePaths;
   });
 
   ipcMain.handle('dialog:save-path', async (_event, payload = {}) => {
@@ -500,18 +830,25 @@ function registerIpc() {
       defaultPath: defaultName,
       filters: filters?.length ? filters : undefined,
     });
-    return result.canceled ? null : result.filePath;
+    if (result.canceled || !result.filePath) return null;
+    allowFilePath(result.filePath);
+    return result.filePath;
   });
 
   ipcMain.handle('dialog:open-path', async (_event, payload = {}) => {
     const { filters } = payload;
     const result = await withWindowDialog({ properties: ['openFile'], filters });
-    return result.canceled ? null : result.filePaths[0];
+    if (result.canceled || !result.filePaths[0]) return null;
+    allowFilePath(result.filePaths[0]);
+    return result.filePaths[0];
   });
 
   // --- filesystem --------------------------------------------------------
   ipcMain.handle('fs:stat', async (_event, filePath) => {
     if (typeof filePath !== 'string' || filePath.length === 0) throw new Error('fs:stat: path required');
+    if (!isPathAllowed(filePath)) {
+      throw new Error('Access denied: path not authorized by user dialog');
+    }
     const stat = await fs.stat(filePath);
     return {
       size: stat.size,
@@ -523,12 +860,23 @@ function registerIpc() {
 
   ipcMain.handle('fs:read-text', async (_event, filePath) => {
     if (typeof filePath !== 'string' || filePath.length === 0) throw new Error('fs:read-text: path required');
-    return fs.readFile(filePath, 'utf8');
+    if (!isPathAllowed(filePath)) {
+      throw new Error('Access denied: path not authorized by user dialog');
+    }
+    const text = await fs.readFile(filePath, 'utf8');
+    // Reopening a saved project must re-authorize its media (and its own directory).
+    if (/\.json$/i.test(filePath)) {
+      authorizeProjectMediaFiles(filePath, text);
+    }
+    return text;
   });
 
   ipcMain.handle('fs:write-text', async (_event, payload = {}) => {
     const { path: filePath, text } = payload;
     if (typeof filePath !== 'string' || filePath.length === 0) throw new Error('fs:write-text: path required');
+    if (!isPathAllowed(filePath)) {
+      throw new Error('Access denied: path not authorized by user dialog');
+    }
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, String(text ?? ''), 'utf8');
     return true;
@@ -536,13 +884,35 @@ function registerIpc() {
 
   ipcMain.handle('fs:read-binary', async (_event, filePath) => {
     if (typeof filePath !== 'string' || filePath.length === 0) throw new Error('fs:read-binary: path required');
+    if (!isPathAllowed(filePath)) {
+      throw new Error('Access denied: path not authorized by user dialog');
+    }
     const buf = await fs.readFile(filePath);
     return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  });
+
+  // Optional helper: authorize a saved project's media files. The project path itself
+  // must already be authorized, and only existing media-extension files are ever added.
+  ipcMain.handle('fs:allow-project-media', async (_event, payload = {}) => {
+    const projectPath = typeof payload?.projectPath === 'string' ? payload.projectPath : '';
+    if (!projectPath || !isPathAllowed(projectPath)) return { paths: [] };
+    let text = typeof payload?.jsonText === 'string' ? payload.jsonText : '';
+    if (!text) {
+      try {
+        text = await fs.readFile(projectPath, 'utf8');
+      } catch {
+        return { paths: [] };
+      }
+    }
+    return authorizeProjectMediaFiles(projectPath, text);
   });
 
   ipcMain.handle('fs:write-binary', async (_event, payload = {}) => {
     const { path: filePath, data } = payload;
     if (typeof filePath !== 'string' || filePath.length === 0) throw new Error('fs:write-binary: path required');
+    if (!isPathAllowed(filePath)) {
+      throw new Error('Access denied: path not authorized by user dialog');
+    }
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, toBuffer(data));
     return true;
@@ -552,6 +922,7 @@ function registerIpc() {
     const { defaultName, filters, data } = payload;
     const result = await withWindowSaveDialog({ defaultPath: defaultName, filters });
     if (result.canceled || !result.filePath) return null;
+    allowFilePath(result.filePath);
     await fs.writeFile(result.filePath, toBuffer(data));
     return result.filePath;
   });
@@ -604,6 +975,7 @@ function registerIpc() {
     return true;
   });
   registerHttpSseHandler();
+  registerCliHandlers();
 
   // --- shell / window ----------------------------------------------------
   ipcMain.handle('shell:reveal', (_event, filePath) => {
@@ -862,6 +1234,9 @@ if (!app.requestSingleInstanceLock()) {
         /* ignore */
       }
 
+      // Trust app-owned directories (userData + autosave) before any IPC can run.
+      seedAllowedRoots();
+
       registerMediaProtocol();
       registerIpc();
       buildMenu();
@@ -879,6 +1254,7 @@ if (!app.requestSingleInstanceLock()) {
                   devUrl: DEV_URL,
                   sendMenuAction: (action) => win.webContents.send('app:menu', action),
                   autosaveDir: autosaveDir(),
+                  allowPath: (filePath) => allowFilePath(filePath),
                 }),
               )
               .catch((error) => {

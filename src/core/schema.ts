@@ -28,8 +28,161 @@ const colorSchema = z.object({
   saturation: z.number(),
 });
 
+const rgbTripleSchema = z.object({ r: z.number(), g: z.number(), b: z.number() });
+
+/** Full grade. Every field is optional here: a clip only stores what it overrides. */
+const gradeSchema = z.object({
+  exposure: z.number().optional(),
+  contrast: z.number().optional(),
+  saturation: z.number().optional(),
+  vibrance: z.number().optional(),
+  temperature: z.number().min(-1).max(1).optional(),
+  tint: z.number().min(-1).max(1).optional(),
+  highlights: z.number().min(-1).max(1).optional(),
+  shadows: z.number().min(-1).max(1).optional(),
+  whites: z.number().min(-1).max(1).optional(),
+  blacks: z.number().min(-1).max(1).optional(),
+  lift: rgbTripleSchema.partial().optional(),
+  gamma: rgbTripleSchema.partial().optional(),
+  gain: rgbTripleSchema.partial().optional(),
+  hue: z.number().min(-180).max(180).optional(),
+  vignette: z.number().min(0).max(1).optional(),
+  grain: z.number().min(0).max(1).optional(),
+  fade: z.number().min(0).max(1).optional(),
+  sharpen: z.number().min(0).max(1).optional(),
+  look: z.string().optional(),
+});
+
+const effectInstanceSchema = z.object({
+  id: z.string().min(1),
+  effectId: z.enum([
+    'blur',
+    'sharpen',
+    'glow',
+    'bloom',
+    'grain',
+    'vhs',
+    'chroma-split',
+    'light-leak',
+    'glitch',
+    'mirror',
+    'pixelate',
+    'halftone',
+    'scanlines',
+    'duotone',
+    'vignette',
+    'zoom-blur',
+    'film-burn',
+    'flicker',
+  ]),
+  enabled: z.boolean(),
+  amount: z.number().min(0).max(1),
+  params: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+});
+
+const maskSchema = z.object({
+  shape: z.enum(['rect', 'ellipse', 'triangle', 'linear', 'star']),
+  x: z.number(),
+  y: z.number(),
+  w: z.number(),
+  h: z.number(),
+  feather: z.number().min(0).max(1),
+  roundness: z.number().min(0).max(1),
+  rotation: z.number(),
+  angle: z.number(),
+  invert: z.boolean(),
+});
+
+const chromaSchema = z.object({
+  enabled: z.boolean(),
+  color: z.enum(['green', 'blue', 'custom']),
+  custom: z.string(),
+  tolerance: z.number().min(0).max(1),
+  softness: z.number().min(0).max(1),
+  spill: z.number().min(0).max(1),
+  choke: z.number().min(0).max(1),
+});
+
+const speedRampSchema = z.object({
+  points: z.array(z.object({ t: z.number().nonnegative(), v: z.number().positive(), ease: easeSchema.optional() })),
+});
+
+const blendSchema = z.enum([
+  'normal',
+  'multiply',
+  'screen',
+  'overlay',
+  'lighten',
+  'darken',
+  'color-dodge',
+  'soft-light',
+  'hard-light',
+  'difference',
+  'exclusion',
+  'add',
+]);
+
+const shapeStyleSchema = z.object({
+  kind: z.enum([
+    'rect',
+    'ellipse',
+    'triangle',
+    'star',
+    'ring',
+    'line',
+    'arrow',
+    'frame',
+    'highlight',
+    'progress',
+    'speech-bubble',
+    'grid',
+    'backdrop',
+    'icon',
+  ]),
+  fill: z.string(),
+  stroke: z.string().nullable(),
+  strokeWidth: z.number(),
+  radius: z.number(),
+  progress: z.number(),
+  drawOn: z.number(),
+  icon: z.string().optional(),
+});
+
+const transitionTypes = [
+  'cut',
+  'fade',
+  'dip',
+  'dip-white',
+  'dissolve',
+  'blur-dissolve',
+  'wipe-left',
+  'wipe-right',
+  'wipe-up',
+  'wipe-down',
+  'slide-up',
+  'slide-down',
+  'slide-left',
+  'slide-right',
+  'push-left',
+  'push-right',
+  'zoom-in',
+  'zoom-out',
+  'zoom-punch',
+  'spin',
+  'circle-open',
+  'circle-close',
+  'split-open',
+  'page-turn',
+  'whip-pan-left',
+  'whip-pan-right',
+  'flash',
+  'glitch',
+  'light-leak',
+  'film-burn',
+] as const;
+
 const transitionSchema = z.object({
-  type: z.enum(['cut', 'fade', 'dip', 'wipe-left', 'wipe-right', 'slide-up', 'zoom-in']),
+  type: z.enum(transitionTypes),
   duration: z.number().positive(),
 });
 
@@ -89,6 +242,13 @@ export const clipSchema = z.object({
   fadeIn: z.number().nonnegative(),
   fadeOut: z.number().nonnegative(),
   color: colorSchema.optional(),
+  grade: gradeSchema.optional(),
+  effects: z.array(effectInstanceSchema).optional(),
+  mask: maskSchema.nullable().optional(),
+  chroma: chromaSchema.nullable().optional(),
+  blend: blendSchema.optional(),
+  speedRamp: speedRampSchema.nullable().optional(),
+  shape: shapeStyleSchema.optional(),
   transitionIn: transitionSchema.nullable().optional(),
   transitionOut: transitionSchema.nullable().optional(),
   text: textStyleSchema.optional(),
@@ -96,6 +256,18 @@ export const clipSchema = z.object({
   motion: motionSchema.optional(),
   keyframes: z.record(z.array(keyframeSchema)).optional(),
   label: z.string().optional(),
+});
+
+export const trackAudioSchema = z.object({
+  volume: z.number().min(0).max(2).optional(),
+  pan: z.number().min(-1).max(1).optional(),
+  duck: z.boolean().optional(),
+  duckAmount: z.number().min(0).max(1).optional(),
+  duckRelease: z.number().min(0).max(5).optional(),
+  eqLow: z.number().min(-1).max(1).optional(),
+  eqMid: z.number().min(-1).max(1).optional(),
+  eqHigh: z.number().min(-1).max(1).optional(),
+  denoise: z.number().min(0).max(1).optional(),
 });
 
 export const trackSchema = z.object({
@@ -106,6 +278,7 @@ export const trackSchema = z.object({
   hidden: z.boolean(),
   locked: z.boolean(),
   height: z.number().positive(),
+  audio: trackAudioSchema.optional(),
 });
 
 export const mediaSchema = z.object({
@@ -224,6 +397,66 @@ const editOpSchema = z.discriminatedUnion('op', [
       sampleRate: z.number().positive().optional(),
       background: z.string().optional(),
     }),
+  }),
+  z.object({
+    op: z.literal('apply_grade'),
+    clipId: z.string(),
+    grade: gradeSchema,
+    merge: z.boolean().optional(),
+  }),
+  z.object({
+    op: z.literal('add_effect'),
+    clipId: z.string(),
+    effectId: effectInstanceSchema.shape.effectId,
+    amount: z.number().min(0).max(1).optional(),
+    params: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+  }),
+  z.object({
+    op: z.literal('remove_effect'),
+    clipId: z.string(),
+    effectId: effectInstanceSchema.shape.effectId,
+  }),
+  z.object({ op: z.literal('set_mask'), clipId: z.string(), mask: maskSchema.nullable() }),
+  z.object({ op: z.literal('set_chroma'), clipId: z.string(), chroma: chromaSchema.nullable() }),
+  z.object({ op: z.literal('set_blend'), clipId: z.string(), blend: blendSchema }),
+  z.object({ op: z.literal('set_speed_ramp'), clipId: z.string(), points: speedRampSchema.shape.points.nullable() }),
+  z.object({
+    op: z.literal('add_title'),
+    titleId: z.string(),
+    start: z.number().nonnegative(),
+    duration: z.number().positive(),
+    text: z.string().optional(),
+    trackId: z.string().optional(),
+  }),
+  z.object({
+    op: z.literal('add_shape'),
+    shape: shapeStyleSchema.partial(),
+    start: z.number().nonnegative(),
+    duration: z.number().positive(),
+    trackId: z.string().optional(),
+    transform: transformSchema.partial().optional(),
+    label: z.string().optional(),
+  }),
+  z.object({
+    op: z.literal('split_screen'),
+    layoutId: z.string(),
+    clipIds: z.array(z.string()).min(1).max(6),
+    start: z.number().nonnegative().optional(),
+    duration: z.number().positive().optional(),
+  }),
+  z.object({ op: z.literal('set_track_audio'), trackId: z.string(), audio: trackAudioSchema }),
+  z.object({
+    op: z.literal('apply_vibe'),
+    vibeId: z.string(),
+    options: z
+      .object({
+        intensity: z.number().min(0).max(1).optional(),
+        targetDurationSec: z.number().positive().optional(),
+        musicClipId: z.string().optional(),
+        applyTo: z.enum(['all', 'selection']).optional(),
+        keepTitles: z.boolean().optional(),
+      })
+      .optional(),
   }),
 ]);
 

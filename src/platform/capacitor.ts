@@ -15,7 +15,8 @@ import { App } from '@capacitor/app';
 import { Preferences } from '@capacitor/preferences';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import type { Filter, HttpResponse, HttpRequestSpec, PlatformInfo } from './types';
+import type { CliCapability, CliRunResult, Filter, HttpResponse, HttpRequestSpec, PlatformInfo } from './types';
+import { CLI_UNAVAILABLE_REASON } from './types';
 import type { AppPlatform } from './extras';
 import { detectWebCodecs } from './detect';
 import { filtersToMimeTypes, mimeForName } from './mime';
@@ -71,6 +72,18 @@ export class CapacitorPlatform implements AppPlatform {
   readonly info: PlatformInfo;
   /** Non-secret mobile runtime note: Preferences are sandboxed but not encrypted. */
   readonly devOnlySecrets = false;
+
+  /** An Android app sandbox cannot launch arbitrary local binaries. */
+  readonly cli: CliCapability = {
+    canRunCli: false,
+    cliReason: CLI_UNAVAILABLE_REASON,
+    runCli: async (): Promise<CliRunResult> => {
+      throw new Error(CLI_UNAVAILABLE_REASON);
+    },
+    pingCli: async (): Promise<CliRunResult> => {
+      throw new Error(CLI_UNAVAILABLE_REASON);
+    },
+  };
 
   constructor() {
     this.info = {

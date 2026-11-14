@@ -52,7 +52,8 @@ async function main() {
   console.log('delete key:', n0, '->', n1, 'removed:', n1 === n0 - 1);
 
   // 4. Agent panel readiness
-  await page.locator('button[aria-label="Agent"]').click();
+  await page.getByRole('tab', { name: 'AI' }).click();
+  await page.getByRole('tab', { name: 'Plan' }).click();
   await page.waitForTimeout(1500);
   const agent = await page.locator('#ed-panel').innerText();
   console.log('agent readiness shown:', /planner connected/i.test(agent));

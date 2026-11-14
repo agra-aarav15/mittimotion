@@ -56,6 +56,13 @@ export interface PlatformCapabilities {
 export interface PlatformExtras {
   /** Raw OS string behind info.os (e.g. 'darwin' on an unsupported dev machine). */
   readonly rawPlatform?: string;
+  /**
+   * Crash-safe autosave directory exposed by the desktop shell (Electron only).
+   * `null`/absent on web and mobile; src/core/persist.ts falls back to localStorage.
+   */
+  readonly autosaveDir?: string | null;
+  /** True when running from a packaged desktop build (Electron only). */
+  readonly isPackaged?: boolean;
   /** SSE streaming; when present, prefer it over buffered http() for chat */
   httpSse?(spec: HttpRequestSpec): Promise<SseResult>;
   /** multipart POST (OpenAI/Groq Whisper transcription) */

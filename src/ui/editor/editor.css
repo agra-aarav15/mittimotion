@@ -4,18 +4,43 @@
  *   body: rail | tool panel | program monitor | inspector
  * ------------------------------------------------------------------------- */
 
+:root {
+  /* Colour-accurate monitor: the surround behind the video canvas stays a
+     neutral grey-black so grading is never tinted by the warm studio chrome. */
+  --monitor-neutral: #0a0a0a;
+}
+
 .ed {
   display: grid;
+  /* One column that is allowed to shrink: without minmax(0,1fr) the timeline's
+     wide ruler content sets the column's min-content width and the whole app
+     scrolls sideways. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--topbar-h) minmax(0, 1fr) var(--timeline-h);
   height: 100%;
+  min-width: 0;
+  overflow: hidden;
   background: var(--ink);
 }
 
 .ed__body {
   display: grid;
-  grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr) var(--inspector-w);
+  /* rail | drawer | program monitor | inspector.
+     The dock column is opt-in via `--with-rail` so a workspace mounted without
+     the dock keeps its panels in the right columns; `--drawer-closed` drops the
+     drawer column. Order of children is always: rail, drawer, stage, inspector. */
+  grid-template-columns: var(--panel-w) minmax(0, 1fr) var(--inspector-w);
   min-height: 0;
   min-width: 0;
+}
+.ed__body--with-rail {
+  grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr) var(--inspector-w);
+}
+.ed__body--drawer-closed {
+  grid-template-columns: minmax(0, 1fr) var(--inspector-w);
+}
+.ed__body--with-rail.ed__body--drawer-closed {
+  grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--inspector-w);
 }
 
 /* -------------------------------- Top bar --------------------------------- */
@@ -78,6 +103,45 @@
   flex: 1;
   min-width: 0;
 }
+/* One AI control, not three competing buttons: a compact bordered group with a
+   quiet "AI" caption, the three actions as one-click icon+label buttons, and the
+   overflow menu holding the secondary actions. */
+.edtop__ai {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  padding: 2px;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.edtop__ai-label {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.01em;
+  color: var(--fg-faint);
+  border-right: var(--stroke) solid var(--line);
+  margin-right: 2px;
+}
+.edtop__ai .edtop__ai-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+}
+.edtop__ai .edtop__ai-btn:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.edtop__ai .mm-iconbtn {
+  width: 24px;
+  height: 24px;
+}
 .edtop__cmd {
   display: inline-flex;
   align-items: center;
@@ -102,71 +166,107 @@
   color: var(--fg-faint);
 }
 
-/* --------------------------------- Rail ----------------------------------- */
+/* ------------------------------- Workspace rail ---------------------------- */
+/* The dock: one 64px column, all ten workspaces visible at once. The items are
+   sized so the stack fits a 768px-tall laptop without a scrollbar, so the
+   container never needs `overflow: auto` and nothing is ever clipped. */
 .edrail {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) 0;
-  border-right: var(--stroke) solid var(--line);
-  background: var(--ink);
+  align-items: stretch;
+  gap: 1px;
+  width: var(--rail-w);
+  min-width: 0;
   min-height: 0;
+  padding: var(--space-2) 0;
+  overflow: visible;
+  border-right: var(--stroke) solid var(--line);
+  background: var(--surface-1);
 }
-.edrail__group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  align-items: center;
-}
-.edrail__btn {
+.edrail__item {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 40px;
+  gap: 3px;
+  /* Share the dock height: ten items always fit, so the rail needs no scroll
+     and nothing is ever clipped on a short laptop viewport. */
+  flex: 1 1 0;
+  min-height: 34px;
+  padding: 0 2px;
   color: var(--fg-muted);
-  border-radius: var(--radius-xs);
   transition:
     color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out);
 }
-.edrail__btn:hover {
+.edrail__item:hover {
   color: var(--fg);
   background: var(--hover);
 }
-.edrail__btn.is-active {
-  color: var(--fg);
-  background: var(--active);
+.edrail__item:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
 }
-.edrail__btn.is-active::before {
+.edrail__item.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+/* One indicator only: a 2px accent bar on the rail's inner edge. */
+.edrail__item.is-active::before {
   content: '';
   position: absolute;
-  left: -6px;
-  top: 50%;
-  transform: translateY(-50%);
+  left: 0;
+  top: 6px;
+  bottom: 6px;
   width: 2px;
-  height: 18px;
-  background: var(--fg);
+  background: var(--accent);
 }
-.edrail__floor {
+.edrail__icon {
+  display: inline-flex;
+  flex: none;
+}
+.edrail__label {
+  font-size: 11px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* --------------------------------- Drawer --------------------------------- */
+.edpanel__ai {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2px;
+  gap: var(--space-3);
+  padding: var(--space-4);
 }
-.edrail__build {
-  margin-top: var(--space-2);
-  font-size: 8px;
-  letter-spacing: 0.12em;
-  color: var(--fg-faint);
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  transform: rotate(180deg);
-  padding: 4px 0;
-  user-select: none;
+.edpanel__seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  box-shadow: var(--edge);
+  align-self: flex-start;
+}
+.edpanel__seg-btn {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  color: var(--fg-dim);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.edpanel__seg-btn:hover {
+  color: var(--fg);
+}
+.edpanel__seg-btn.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
 /* ------------------------------- Left panel -------------------------------- */
@@ -180,28 +280,46 @@
 }
 .edpanel__head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4) var(--space-3);
-  border-bottom: var(--stroke) solid var(--line-faint);
+  align-items: center;
+  gap: var(--space-2);
+  height: 40px;
   flex: none;
-}
-.edpanel__titles {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-bottom: var(--stroke) solid var(--line-faint);
 }
 .edpanel__title {
-  font-size: var(--text-lg);
-  line-height: 1.1;
+  flex: none;
+  font-size: var(--text-md);
+  line-height: 1.2;
   letter-spacing: var(--tracking-tight);
   font-weight: var(--weight-medium);
+  white-space: nowrap;
 }
 .edpanel__count {
   font-size: 10px;
   color: var(--fg-faint);
+}
+.edpanel__collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  flex: none;
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.edpanel__collapse:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.edpanel__collapse:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 .edpanel__body {
   flex: 1;
@@ -307,6 +425,8 @@
   padding: 7px 6px;
   border-bottom: var(--stroke) solid var(--line-faint);
   text-align: left;
+  cursor: pointer;
+  user-select: none;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 .mediaitem:hover {
@@ -332,6 +452,12 @@
   height: 100%;
   display: block;
 }
+.mediaitem__thumbimg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .mediaitem__kind {
   position: absolute;
   right: 2px;
@@ -339,7 +465,7 @@
   display: inline-flex;
   padding: 1px;
   color: var(--fg-dim);
-  background: rgba(8, 8, 8, 0.72);
+  background: rgba(15, 14, 13, 0.72);
 }
 .mediaitem__main {
   display: flex;
@@ -681,27 +807,25 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--ink-2);
+  background: var(--ink);
+  border-left: 1px solid var(--line-faint);
+  border-right: 1px solid var(--line-faint);
 }
 .edstage__meta {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 34px;
+  gap: 12px;
+  height: 38px;
   flex: none;
   padding: 0 var(--space-4);
-  border-bottom: var(--stroke) solid var(--line-faint);
+  border-bottom: 1px solid var(--line-faint);
+  background: var(--ink);
 }
 .edstage__metadim {
-  font-size: 9px;
-  color: var(--fg-faint);
-  letter-spacing: 0.04em;
-}
-.edstage__qualityreadout {
-  font-size: 9px;
-  color: var(--fg-faint);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-size: 9.5px;
+  color: var(--fg-muted);
+  letter-spacing: 0.06em;
+  font-family: var(--font-mono);
 }
 .edstage__canvas {
   flex: 1;
@@ -709,94 +833,97 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px 24px 12px;
+  padding: 24px;
   overflow: hidden;
+  background: var(--monitor-neutral);
 }
 .edstage .mm-aspect.edstage__frame {
   width: auto;
   height: 100%;
   max-width: 100%;
   max-height: 100%;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--line-strong);
+  border-radius: var(--radius-xs);
 }
 .edstage__frame .mm-previewstill {
   display: block;
 }
-.edstage__frame .grain {
-  position: absolute;
-  inset: 0;
-}
 .edtransport {
   flex: none;
-  height: 50px;
+  height: 54px;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: var(--space-3);
-  padding: 0 var(--space-4);
-  border-top: var(--stroke) solid var(--line);
+  gap: var(--space-4);
+  padding: 0 var(--space-5);
+  border-top: 1px solid var(--line-faint);
+  background: var(--ink);
 }
 .edtransport__time {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
 }
 .edtransport__slash {
   color: var(--fg-faint);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 .edtransport__controls {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 .edtransport__play {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-full);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-xs);
   background: var(--paper);
   color: var(--ink);
   flex: none;
+  border: none;
+  cursor: pointer;
   transition:
     transform var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out);
 }
 .edtransport__play:hover {
-  transform: scale(1.05);
   background: var(--paper-bright);
+}
+.edtransport__play:active {
+  transform: scale(0.96);
 }
 .edtransport__right {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 8px;
 }
 .edtransport__right .mm-select {
-  width: 86px;
+  width: 90px;
 }
 .edtransport__bar {
   flex: none;
-  height: 1px;
-  background: var(--line);
+  height: 2px;
+  background: var(--line-faint);
 }
 .edtransport__bar > span {
   display: block;
-  height: 1px;
-  background: var(--fg);
+  height: 2px;
+  background: var(--paper);
 }
 .edstage__note {
   flex: none;
   padding: 0 var(--space-4);
   height: 22px;
   line-height: 22px;
-  font-size: 8.5px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: 9.5px;
+  letter-spacing: -0.005em;
+  text-transform: none;
   color: var(--fg-faint);
   border-top: var(--stroke) solid var(--line-faint);
   overflow: hidden;
@@ -847,6 +974,72 @@
   min-height: 0;
   overflow-y: auto;
 }
+
+.edinspect__section {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line-faint);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.edinspect__row-title {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--fg-muted);
+}
+
+.edinspect__props-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.edinspect__prop-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-faint);
+  border-radius: var(--radius-xs);
+}
+
+.edinspect__prop-item .t-meta {
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: var(--fg-faint);
+}
+
+.edinspect__prop-item .t-mono {
+  font-size: 11px;
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+}
+
+.edinspect__tip-card {
+  margin: 20px;
+  padding: 14px 16px;
+  background: var(--accent-faint);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.edinspect__tip-card .t-eyebrow {
+  color: var(--accent);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
+
+.edinspect__tip-text {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+  margin: 0;
+}
 .isection {
   border-bottom: var(--stroke) solid var(--line-faint);
 }
@@ -876,10 +1069,10 @@
   transform: rotate(-90deg);
 }
 .isection__title {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.01em;
+  text-transform: none;
 }
 .isection__meta {
   font-size: 8.5px;
@@ -980,87 +1173,99 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-top: var(--stroke) solid var(--line);
-  background: var(--ink);
+  /* The lanes are intentionally wider than the viewport when zoomed; clip them
+     here so they cannot stretch the app shell. */
+  min-width: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--line-strong);
+  background: var(--surface-1);
 }
 .edtl__toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  height: var(--timeline-toolbar-h);
+  gap: var(--space-4);
+  height: 38px;
   flex: none;
-  padding: 0 var(--space-3);
-  border-bottom: var(--stroke) solid var(--line-faint);
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--line-faint);
+  background: var(--ink);
 }
 .edtl__tools {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 .edtl__toolsep {
   width: 1px;
-  height: 14px;
-  background: var(--line);
-  margin: 0 4px;
+  height: 16px;
+  background: var(--line-faint);
+  margin: 0 6px;
 }
 .edtl__info {
-  font-size: 9px;
-  color: var(--fg-faint);
-  letter-spacing: 0.04em;
+  font-size: 9.5px;
+  color: var(--fg-muted);
+  letter-spacing: 0.05em;
+  font-family: var(--font-mono);
   white-space: nowrap;
 }
 .edtl__right {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .edtl__zoom {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 .edtl__zoomslider {
-  width: 78px;
+  width: 84px;
 }
 .edtl__zoomreadout {
-  font-size: 8.5px;
-  color: var(--fg-faint);
-  min-width: 42px;
+  font-size: 9px;
+  color: var(--fg-muted);
+  min-width: 44px;
   text-align: right;
+  font-family: var(--font-mono);
 }
 .edtl__addtrack {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 8px;
-  border: var(--stroke) solid var(--line);
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-xs);
   font-family: var(--font-mono);
   font-size: 9px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--fg-dim);
+  background: var(--panel);
+  cursor: pointer;
   transition:
     border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
 }
 .edtl__addtrack:hover {
-  border-color: var(--line-strong);
+  border-color: var(--line-bright);
   color: var(--fg);
+  background: var(--raised);
 }
 .edtl__main {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: var(--track-head-w) minmax(0, 1fr);
+  background: var(--ink);
 }
 .edtl__heads {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: var(--stroke) solid var(--line);
+  border-right: 1px solid var(--line-strong);
   background: var(--ink);
   overflow: hidden;
 }
@@ -1070,30 +1275,37 @@
   justify-content: space-between;
   height: var(--ruler-h);
   flex: none;
-  padding: 0 var(--space-3);
-  border-bottom: var(--stroke) solid var(--line-faint);
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--line-faint);
+  background: var(--panel);
 }
 .thead {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 6px 0 var(--space-3);
-  border-bottom: var(--stroke) solid var(--line-faint);
+  gap: 8px;
+  padding: 0 8px 0 var(--space-4);
+  border-bottom: 1px solid var(--line-faint);
   flex: none;
   min-width: 0;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+.thead:hover {
+  background: var(--hover);
 }
 .thead__kind {
   display: inline-flex;
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   flex: none;
 }
 .thead__name {
   flex: 1;
   min-width: 0;
-  font-size: var(--text-xs);
+  font-size: 11px;
+  font-family: var(--font-mono);
   color: var(--fg-dim);
   overflow: hidden;
   text-overflow: ellipsis;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 .thead__controls {
@@ -1154,7 +1366,7 @@
   border-bottom: var(--stroke) solid var(--line-faint);
 }
 .tlane--video {
-  background: rgba(242, 240, 234, 0.016);
+  background: rgba(245, 236, 224, 0.016);
 }
 .tlane.is-hidden {
   opacity: 0.35;
@@ -1179,31 +1391,32 @@
   border-color: var(--line-strong);
 }
 .tlclip.is-selected {
-  border-color: var(--fg);
-  box-shadow: inset 0 0 0 1px var(--fg);
+  /* Selection is the accent and nothing else. The 2px outer selection ring
+     comes from surfaces.css, so this rule only recolours the clip border. */
+  border-color: var(--accent);
 }
 .tlclip--video,
 .tlclip--image {
-  background: #0e0e0e;
-  border-color: rgba(242, 240, 234, 0.2);
+  background: var(--clip-video);
+  border-color: var(--clip-video-line);
 }
 .tlclip--audio {
-  background: #0d0d0d;
-  border-color: var(--line);
+  background: var(--clip-audio);
+  border-color: var(--clip-audio-line);
 }
 .tlclip--motion {
-  background: var(--raised-2);
-  border-color: var(--line-strong);
+  background: var(--clip-motion);
+  border-color: var(--clip-motion-line);
 }
 .tlclip--caption {
-  background: #171717;
-  border-color: var(--line);
+  background: var(--clip-caption);
+  border-color: var(--clip-caption-line);
   top: 7px;
   bottom: 7px;
 }
 .tlclip--text {
-  background: var(--raised);
-  border-color: var(--line-strong);
+  background: var(--clip-title);
+  border-color: var(--clip-title-line);
   top: 7px;
   bottom: 7px;
 }
@@ -1224,10 +1437,10 @@
   display: block;
 }
 .edwave polygon {
-  fill: rgba(242, 240, 234, 0.19);
+  fill: rgba(245, 236, 224, 0.22);
 }
 .edwave line {
-  stroke: rgba(242, 240, 234, 0.14);
+  stroke: rgba(245, 236, 224, 0.16);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
@@ -1242,7 +1455,7 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--fg);
-  background: rgba(8, 8, 8, 0.62);
+  background: rgba(15, 14, 13, 0.62);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1289,10 +1502,15 @@
   top: 0;
   bottom: 0;
   width: 8px;
-  background: var(--paper);
+  /* Quiet grip: a hairline-bright bar, never a white slab over the footage. */
+  background: var(--line-strong);
   z-index: 3;
   cursor: ew-resize;
   touch-action: none;
+}
+.tlclip:hover .tlclip__handle,
+.tlclip.is-selected .tlclip__handle {
+  background: var(--fg-dim);
 }
 .tlclip__handle::after {
   content: '';
@@ -1314,7 +1532,7 @@
   top: var(--ruler-h);
   bottom: 0;
   width: 1px;
-  background: rgba(242, 240, 234, 0.16);
+  background: rgba(245, 236, 224, 0.18);
   z-index: 1;
   pointer-events: none;
 }
@@ -1349,15 +1567,41 @@
 }
 
 /* ------------------------------- Responsive -------------------------------- */
-@media (max-width: 1360px) {
+/* The inspector keeps the 320px its six tabs are sized for down to 1280px; only
+   then does the monitor start taking the space back, and at 1180px it drops.
+   `--with-rail` adds the dock column; `--drawer-closed` drops the drawer. */
+@media (max-width: 1280px) {
   .ed__body {
-    grid-template-columns: var(--rail-w) 288px minmax(0, 1fr) 284px;
+    grid-template-columns: var(--panel-w) minmax(0, 1fr) 292px;
+  }
+  .ed__body--with-rail {
+    grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr) 292px;
+  }
+  .ed__body--drawer-closed {
+    grid-template-columns: minmax(0, 1fr) 292px;
+  }
+  .ed__body--with-rail.ed__body--drawer-closed {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr) 292px;
   }
 }
 
 @media (max-width: 1180px) {
   .ed__body {
-    grid-template-columns: var(--rail-w) 280px minmax(0, 1fr);
+    grid-template-columns: var(--panel-w) minmax(0, 1fr);
+  }
+  .ed__body--with-rail {
+    grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr);
+  }
+  .ed__body--drawer-closed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ed__body--with-rail.ed__body--drawer-closed {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  }
+  /* The three AI actions keep their one-click targets and give up their labels. */
+  .edtop__ai .mm-btn__label,
+  .edtop__ai .edtop__ai-label {
+    display: none;
   }
   .edinspect {
     display: none;
@@ -1369,6 +1613,9 @@
 
 @media (max-width: 920px) {
   .ed__body {
+    grid-template-columns: var(--panel-w) minmax(0, 1fr);
+  }
+  .ed__body--with-rail {
     grid-template-columns: var(--rail-w) minmax(0, 1fr);
   }
   .edpanel {
@@ -1399,10 +1646,10 @@
   align-items: center;
   gap: 6px;
   padding: 2px 7px;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: var(--weight-medium);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: -0.005em;
+  text-transform: none;
   color: var(--fg);
   background: var(--raised);
   border: var(--stroke) solid var(--line-faint);
@@ -1418,8 +1665,8 @@
 }
 
 .edstage__audiostat {
-  font-size: 8px;
-  letter-spacing: 0.08em;
+  font-size: 9.5px;
+  letter-spacing: -0.005em;
   padding: 2px 6px;
   border-radius: var(--radius-xs);
   border: var(--stroke) solid var(--line-faint);
@@ -1477,9 +1724,8 @@
 }
 
 .vumeter__clip.is-active {
-  color: #fff;
+  color: var(--paper-bright);
   background: var(--danger);
-  box-shadow: 0 0 6px var(--danger);
 }
 
 .vumeter__body {
@@ -1517,8 +1763,8 @@
   position: relative;
   flex: 1;
   width: 100%;
-  background: #050505;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--ink);
+  border: 1px solid var(--line-faint);
   border-radius: 2px;
   overflow: hidden;
 }
@@ -1528,7 +1774,7 @@
   bottom: 0;
   left: 0;
   right: 0;
-  background: linear-gradient(to top, #2bd97c 0%, #7fe0a0 60%, #e8c07a 80%, #ff5a3c 96%);
+  background: linear-gradient(to top, var(--success) 0%, var(--success) 60%, var(--warning) 80%, var(--danger) 96%);
   transition: height 0.04s ease-out;
   border-radius: 1px;
 }
@@ -1538,8 +1784,7 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: #ffffff;
-  box-shadow: 0 0 4px #ffffff;
+  background: var(--paper);
   pointer-events: none;
 }
 
@@ -1642,7 +1887,6 @@
 
 .conncard__dot.is-live {
   background: var(--success);
-  box-shadow: 0 0 6px var(--success);
 }
 
 .agentrow {

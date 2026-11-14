@@ -99,11 +99,11 @@ export function PreviewStill({ timecode, caption, lowerThird, showGuides = true 
         <rect x="150" y="42" width="100" height="176" fill="#8f8c83" opacity="0.52" />
         <path d="M158 190h26v-16h14v10h18v-20h20v26" fill="#0b0b0b" opacity="0.5" />
         <path d="M158 150h12v-16h10v8h12" fill="#0b0b0b" opacity="0.32" />
-        <path d="M150 214h100" stroke="#080808" strokeWidth="2.4" />
-        <rect x="150" y="42" width="100" height="176" fill="none" stroke="#080808" strokeWidth="3" />
-        <path d="M150 104h100M150 162h100M200 42v176" stroke="#080808" strokeWidth="2.4" />
-        <path d="M236 42h14v176h-14z" fill="#080808" opacity="0.5" />
-        <path d="M150 140h86" stroke="#080808" strokeWidth="0.4" opacity="0.4" />
+        <path d="M150 214h100" stroke="#0f0e0d" strokeWidth="2.4" />
+        <rect x="150" y="42" width="100" height="176" fill="none" stroke="#0f0e0d" strokeWidth="3" />
+        <path d="M150 104h100M150 162h100M200 42v176" stroke="#0f0e0d" strokeWidth="2.4" />
+        <path d="M236 42h14v176h-14z" fill="#0f0e0d" opacity="0.5" />
+        <path d="M150 140h86" stroke="#0f0e0d" strokeWidth="0.4" opacity="0.4" />
       </g>
 
       {/* light spill on the floor */}
@@ -125,7 +125,7 @@ export function PreviewStill({ timecode, caption, lowerThird, showGuides = true 
       <rect y="372" width="270" height="108" fill="#0a0a0a" />
       <rect x="14" y="336" width="80" height="36" fill="#141414" />
       <path d="M14 336h80" stroke="#f2f0ea" strokeOpacity="0.14" strokeWidth="1" />
-      <rect x="180" y="352" width="36" height="20" fill="#101010" />
+      <rect x="180" y="352" width="36" height="20" fill="#141414" />
       <path d="M226 390c14-20 26-25 44-22" stroke="#f2f0ea" strokeOpacity="0.12" strokeWidth="1.2" fill="none" />
 
       {/* left edge falloff, drawn flat */}
@@ -155,7 +155,7 @@ export function PreviewStill({ timecode, caption, lowerThird, showGuides = true 
       {/* caption */}
       {caption ? (
         <g>
-          <rect x="39" y="404" width="192" height="26" fill="#080808" opacity="0.72" />
+          <rect x="39" y="404" width="192" height="26" fill="#0f0e0d" opacity="0.72" />
           <text
             x="135"
             y="421"
@@ -170,7 +170,7 @@ export function PreviewStill({ timecode, caption, lowerThird, showGuides = true 
 
       {/* monitor readouts */}
       <g>
-        <rect x="10" y="10" width="62" height="15" fill="#080808" opacity="0.6" />
+        <rect x="10" y="10" width="62" height="15" fill="#0f0e0d" opacity="0.6" />
         <text x="15" y="20.5" fill="#f2f0ea" fillOpacity="0.75" style={{ fontFamily: 'var(--font-mono)', fontSize: 7, letterSpacing: '0.08em' }}>
           {timecode}
         </text>

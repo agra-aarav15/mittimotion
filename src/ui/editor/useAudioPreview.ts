@@ -10,7 +10,7 @@
  * policy), the visual timeline keeps working and `audioReady` reports false so
  * the UI can say so honestly instead of pretending sound is playing.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Project } from '@/core/types';
 import { getPlaybackClock } from '@/core/store';
 import { createAudioEngine, type WebAudioEngine } from '@/media/audio/engine';
@@ -20,12 +20,18 @@ export interface AudioPreview {
   audioReady: boolean;
   /** false when the browser blocked the audio context (needs a user gesture) */
   audioBlocked: boolean;
+  /** live stereo peak & RMS meter levels during preview playback */
+  getMeterLevels?: () => { l: number; r: number; peakL: number; peakR: number; clipped: boolean };
 }
 
 export function useAudioPreview(project: Project): AudioPreview {
   const engineRef = useRef<WebAudioEngine | null>(null);
   const [audioReady, setAudioReady] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
+
+  const getMeterLevels = useCallback(() => {
+    return engineRef.current?.getMeterLevels() ?? { l: 0, r: 0, peakL: 0, peakR: 0, clipped: false };
+  }, []);
 
   // One engine for the life of the editor.
   useEffect(() => {
@@ -81,5 +87,5 @@ export function useAudioPreview(project: Project): AudioPreview {
     };
   }, [project]);
 
-  return { audioReady, audioBlocked };
+  return { audioReady, audioBlocked, getMeterLevels };
 }

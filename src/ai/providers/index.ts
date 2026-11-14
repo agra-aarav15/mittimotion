@@ -1,5 +1,5 @@
 /**
- * Adapter registry: the three provider adapter families implemented here.
+ * Adapter registry: the four provider adapter families implemented here.
  * The registry resolves the live ProviderConfig for a request id through the
  * injected resolver (the provider store), so adapters stay stateless.
  */
@@ -7,15 +7,17 @@ import type { ProviderAdapter, ProviderAdapterId } from '../types';
 import { createOpenAICompatibleAdapter } from './openaiCompatible';
 import { createAnthropicAdapter } from './anthropic';
 import { createGeminiAdapter } from './gemini';
+import { createCliAdapter } from './cli';
 import { setAdapterProviderResolver, type ProviderResolver } from './util';
 
 export { createOpenAICompatibleAdapter } from './openaiCompatible';
 export { createAnthropicAdapter } from './anthropic';
 export { createGeminiAdapter } from './gemini';
+export { createCliAdapter } from './cli';
 export { setAdapterProviderResolver } from './util';
 export type { ProviderResolver } from './util';
 
-export const ADAPTER_IDS: ProviderAdapterId[] = ['openai-compatible', 'gemini', 'anthropic'];
+export const ADAPTER_IDS: ProviderAdapterId[] = ['openai-compatible', 'gemini', 'anthropic', 'cli'];
 
 export type AdapterFactory = (resolve?: ProviderResolver) => ProviderAdapter;
 
@@ -23,6 +25,7 @@ export const ADAPTER_FACTORIES: Record<ProviderAdapterId, AdapterFactory> = {
   'openai-compatible': createOpenAICompatibleAdapter,
   gemini: createGeminiAdapter,
   anthropic: createAnthropicAdapter,
+  cli: createCliAdapter,
 };
 
 let activeResolver: ProviderResolver | null = null;
@@ -37,6 +40,7 @@ function ensureRegistry(): Record<ProviderAdapterId, ProviderAdapter> {
     'openai-compatible': createOpenAICompatibleAdapter(resolve),
     gemini: createGeminiAdapter(resolve),
     anthropic: createAnthropicAdapter(resolve),
+    cli: createCliAdapter(resolve),
   };
   return registry;
 }

@@ -137,6 +137,18 @@ const ALL_OP_NAMES: Record<EditOp['op'], true> = {
   apply_style: true,
   add_track: true,
   set_project_settings: true,
+  apply_grade: true,
+  add_effect: true,
+  remove_effect: true,
+  set_mask: true,
+  set_chroma: true,
+  set_blend: true,
+  set_speed_ramp: true,
+  add_title: true,
+  add_shape: true,
+  split_screen: true,
+  set_track_audio: true,
+  apply_vibe: true,
 };
 
 const kinds = <T extends Record<string, true>>(record: T): (keyof T)[] =>
@@ -392,6 +404,13 @@ describe('clip schema parity', () => {
         ...createClip({ trackId: 't', kind: 'video' }),
         transitionIn: { type: 'spin', duration: 0.2 },
       }).success,
+      'spin is a contract transition now',
+    ).toBe(true);
+    expect(
+      clipSchema.safeParse({
+        ...createClip({ trackId: 't', kind: 'video' }),
+        transitionIn: { type: 'not-a-transition', duration: 0.4 },
+      }).success,
     ).toBe(false);
   });
 
@@ -609,6 +628,61 @@ function validPlanWithEveryOp(): EditPlan {
     { op: 'apply_style', styleId: 'clean', options: { font: 'Bricolage' } },
     { op: 'add_track', kind: 'text', name: 'Titles' },
     { op: 'set_project_settings', settings: { width: 1080, height: 1920, fps: 30 } },
+    {
+      op: 'apply_grade',
+      clipId: 'clip_7',
+      grade: {
+        temperature: 0.25,
+        contrast: 1.15,
+        lift: { r: 1.05, g: 1, b: 0.95 },
+        vignette: 0.2,
+        look: 'teal-ember',
+      },
+      merge: true,
+    },
+    { op: 'add_effect', clipId: 'clip_7', effectId: 'grain', amount: 0.35, params: { size: 1.2 } },
+    { op: 'remove_effect', clipId: 'clip_7', effectId: 'glitch' },
+    {
+      op: 'set_mask',
+      clipId: 'clip_7',
+      mask: {
+        shape: 'ellipse',
+        x: 0.5,
+        y: 0.5,
+        w: 0.6,
+        h: 0.6,
+        feather: 0.2,
+        roundness: 0,
+        rotation: 0,
+        angle: 0,
+        invert: false,
+      },
+    },
+    {
+      op: 'set_chroma',
+      clipId: 'clip_7',
+      chroma: { enabled: true, color: 'green', custom: '#00ff00', tolerance: 0.4, softness: 0.2, spill: 0.3, choke: 0.1 },
+    },
+    { op: 'set_blend', clipId: 'clip_7', blend: 'screen' },
+    {
+      op: 'set_speed_ramp',
+      clipId: 'clip_7',
+      points: [
+        { t: 0, v: 0.5 },
+        { t: 2, v: 2, ease: 'easeInOut' },
+      ],
+    },
+    { op: 'add_title', titleId: 'bold-slam', start: 0, duration: 3, text: 'WE BUILD IN PUBLIC' },
+    {
+      op: 'add_shape',
+      shape: { kind: 'progress', fill: '#45c8de', progress: 0.6 },
+      start: 0,
+      duration: 3,
+      label: 'Progress bar',
+    },
+    { op: 'split_screen', layoutId: 'side-by-side', clipIds: ['clip_7', 'clip_8'] },
+    { op: 'set_track_audio', trackId: 'audio', audio: { volume: 0.8, duck: true, duckAmount: 0.7 } },
+    { op: 'apply_vibe', vibeId: 'dreamy-travel-film', options: { intensity: 0.8, targetDurationSec: 30 } },
   ];
   return {
     planVersion: 1,
@@ -627,7 +701,7 @@ describe('parseEditPlan: valid plans', () => {
     if (result.ok) {
       const typed: EditPlan = result.plan;
       expect(typed.planVersion).toBe(1);
-      expect(typed.ops).toHaveLength(13);
+      expect(typed.ops).toHaveLength(25);
       expect(new Set(typed.ops.map((op) => op.op))).toEqual(new Set(kinds(ALL_OP_NAMES)));
     }
   });

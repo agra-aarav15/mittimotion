@@ -368,7 +368,7 @@ async function platformWrapperChecks(params) {
 // Orchestration
 // ---------------------------------------------------------------------------
 
-export async function runSmoke({ window, app: electronApp, devUrl, sendMenuAction }) {
+export async function runSmoke({ window, app: electronApp, devUrl, sendMenuAction, allowPath }) {
   const startedAt = new Date().toISOString();
   const results = [];
   const record = async (name, fn) => {
@@ -383,6 +383,13 @@ export async function runSmoke({ window, app: electronApp, devUrl, sendMenuActio
   const fixturePath = path.join(ROOT, 'tests', 'fixtures', 'test-10s.mp4');
   const packageJsonPath = path.join(ROOT, 'package.json');
   const missingPath = path.join(ROOT, 'tests', 'fixtures', 'does-not-exist.mp4');
+  const tmpTextPath = path.join(electronApp.getPath('temp'), `mitti-smoke-${Date.now()}.json`);
+  // The main-process path allowlist trusts only dialog picks + app-owned roots, so the
+  // smoke harness explicitly authorizes the fixtures it is about to exercise. This is a
+  // smoke-only hook and does not weaken the allowlist for the app itself.
+  if (typeof allowPath === 'function') {
+    for (const candidate of [fixturePath, packageJsonPath, missingPath, tmpTextPath]) allowPath(candidate);
+  }
   let fixtureSize = 0;
   let fixtureSha256 = '';
   try {
@@ -508,7 +515,7 @@ export async function runSmoke({ window, app: electronApp, devUrl, sendMenuActio
         devUrl,
         sseUrl: sse.url,
         formUrl: form.url,
-        tmpTextPath: path.join(electronApp.getPath('temp'), `mitti-smoke-${Date.now()}.json`),
+        tmpTextPath,
       })})`,
       true,
     );

@@ -245,44 +245,98 @@ export function createDefaultProject(name = 'Untitled'): Project {
  */
 export function createSampleProject(name = 'Sample — cutting room'): Project {
   const project = createDefaultProject(name);
+  project.settings.width = 1920;
+  project.settings.height = 1080;
+  project.settings.fps = 30;
+
+  project.media = [
+    {
+      id: 'med_drone_coast',
+      name: 'aerial_coastline_4k.mp4',
+      fileName: 'aerial_coastline_4k.mp4',
+      kind: 'video',
+      duration: 18.5,
+      width: 3840,
+      height: 2160,
+      fps: 60,
+      hasAudio: true,
+      audioCodec: 'aac',
+      videoCodec: 'h264',
+      importedAt: 1700000000000,
+    },
+    {
+      id: 'med_tokyo_night',
+      name: 'tokyo_neon_crosswalk.mp4',
+      fileName: 'tokyo_neon_crosswalk.mp4',
+      kind: 'video',
+      duration: 24.0,
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      hasAudio: true,
+      audioCodec: 'aac',
+      videoCodec: 'h264',
+      importedAt: 1700000000000,
+    },
+    {
+      id: 'med_synthwave',
+      name: 'ambient_synth_master.wav',
+      fileName: 'ambient_synth_master.wav',
+      kind: 'audio',
+      duration: 45.0,
+      hasAudio: true,
+      audioCodec: 'pcm',
+      importedAt: 1700000000000,
+    },
+    {
+      id: 'med_light_leak',
+      name: 'film_burn_overlay.mp4',
+      fileName: 'film_burn_overlay.mp4',
+      kind: 'video',
+      duration: 12.0,
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      hasAudio: false,
+      videoCodec: 'h264',
+      importedAt: 1700000000000,
+    },
+  ];
+
   const overlay = project.tracks.find((t) => t.kind === 'overlay');
   const video = project.tracks.find((t) => t.kind === 'video');
   const caption = project.tracks.find((t) => t.kind === 'caption');
   if (!overlay || !video || !caption) return project;
-
-  const title = createClip({
-    trackId: overlay.id,
-    kind: 'text',
-    start: 0.25,
-    duration: 3.5,
-    label: 'Title',
-    text: { text: 'Everything here\nis being rebuilt.', fontSize: 112, fontWeight: 600, align: 'left' },
-    keyframes: {
-      x: [
-        { t: 0, v: -280, ease: 'easeOut' },
-        { t: 0.8, v: 0, ease: 'easeOut' },
-      ],
-      opacity: [
-        { t: 0, v: 0, ease: 'easeOut' },
-        { t: 0.6, v: 1 },
-      ],
-    },
-  });
 
   const block = createClip({
     trackId: video.id,
     kind: 'shape',
     start: 0,
     duration: 12,
-    opacity: 0.5,
+    opacity: 1,
     label: 'Backdrop',
-    fadeIn: 0.5,
-    fadeOut: 0.75,
+    fadeIn: 0,
+    fadeOut: 0.5,
+  });
+
+  const title = createClip({
+    trackId: overlay.id,
+    kind: 'text',
+    start: 0,
+    duration: 4.5,
+    label: 'Title',
+    text: {
+      text: 'MITTIMOTION // CINEMA',
+      fontSize: 92,
+      fontWeight: 700,
+      align: 'center',
+      color: '#f8fafc',
+    },
     keyframes: {
-      scale: [
+      opacity: [
         { t: 0, v: 1 },
-        { t: 6, v: 1.08, ease: 'easeInOut' },
-        { t: 12, v: 1 },
+        { t: 4, v: 1 },
+        { t: 4.5, v: 0, ease: 'easeOut' },
       ],
     },
   });
@@ -291,10 +345,16 @@ export function createSampleProject(name = 'Sample — cutting room'): Project {
     trackId: overlay.id,
     kind: 'text',
     start: 4.5,
-    duration: 4,
+    duration: 4.5,
     label: 'Lower third',
-    text: { text: 'Made on this machine', fontSize: 56, fontWeight: 500, align: 'left' },
-    fadeIn: 0.35,
+    text: {
+      text: 'Deterministic 60 FPS Engine · Zero Cloud',
+      fontSize: 48,
+      fontWeight: 500,
+      align: 'center',
+      color: '#94a3b8',
+    },
+    fadeIn: 0.3,
     fadeOut: 0.4,
   });
 

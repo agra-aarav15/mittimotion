@@ -1,15 +1,22 @@
 /**
  * WebAudio preview engine + offline mix renderer.
  *
- * Preview: one AudioBufferSourceNode + GainNode per clip, scheduled against the
- * timeline with fades/volume/speed baked into the gain envelope. Export: the same
- * schedule is rendered through an OfflineAudioContext so what you hear is what you
- * mux (the video pipeline never re-implements the mix).
+ * Preview and export run the SAME mix plan:
+ *
+ *   project + decoded audio --mixProjectAudio--> MixPlan --buildMixGraph--> nodes
+ *
+ * Preview schedules that graph on the live AudioContext (with a lookahead so the
+ * transport clock can line up), export renders it on an OfflineAudioContext and
+ * returns the PCM. Neither path recomputes a gain, pan, filter or duck ramp on
+ * its own, so what you hear is what you mux. See src/media/audio/plan.ts for the
+ * full contract.
  */
-import type { Clip, MediaAsset, Project } from '../../core/types';
+import type { MediaAsset, Project } from '../../core/types';
 import type { AudioEngine } from '../types';
 import { decodeAssetAudio } from './waveform';
-import { audibleMediaIds, scheduleClip } from './mix';
+import { buildMixGraph, type GraphBufferSource, type GraphNode, type MixGraphContext, type MixGraphVoiceSpec } from './graph';
+import { mixProjectAudio, type MixPlan } from './plan';
+import { audibleMediaIds } from './mix';
 
 export interface AudioEngineOptions {
   /** Decoded-buffer loader seam (tests / alternative decoders). */
@@ -20,11 +27,8 @@ export interface AudioEngineOptions {
   outputChannels?: number;
   /** Extra scheduling latency for preview (seconds, default 0.06). */
   lookahead?: number;
-}
-
-interface PreviewNode {
-  source: AudioBufferSourceNode;
-  gain: GainNode;
+  /** AudioContext factory seam; defaults to `new AudioContext(...)`. */
+  createContext?: (options: AudioContextOptions) => AudioContext;
 }
 
 function abortError(): Error {
@@ -33,18 +37,29 @@ function abortError(): Error {
   return error;
 }
 
+function contextFactory(options: AudioEngineOptions): (init: AudioContextOptions) => AudioContext {
+  if (options.createContext) return options.createContext;
+  return (init) => new AudioContext(init);
+}
+
 /** {@link AudioEngine} implementation on top of WebAudio. */
 export class WebAudioEngine implements AudioEngine {
   private readonly options: AudioEngineOptions;
   private readonly buffers = new Map<string, Promise<AudioBuffer | null>>();
   private project: Project | null = null;
   private context: AudioContext | null = null;
-  private nodes: PreviewNode[] = [];
+  private activeSources: GraphBufferSource[] = [];
   private playing = false;
   private anchorContextTime = 0;
   private anchorTimelineTime = 0;
   private pausedAt = 0;
   private scheduleToken = 0;
+  private masterGain: GraphNode | null = null;
+  private analyserL: AnalyserNode | null = null;
+  private analyserR: AnalyserNode | null = null;
+  private splitter: ChannelSplitterNode | null = null;
+  private readonly sampleDataL = new Float32Array(128);
+  private readonly sampleDataR = new Float32Array(128);
 
   constructor(options: AudioEngineOptions = {}) {
     this.options = options;
@@ -99,14 +114,52 @@ export class WebAudioEngine implements AudioEngine {
     this.buffers.clear();
     const context = this.context;
     this.context = null;
+    this.masterGain = null;
+    this.splitter = null;
+    this.analyserL = null;
+    this.analyserR = null;
     if (context && context.state !== 'closed') void context.close().catch(() => undefined);
     this.project = null;
   }
 
+  /** Live stereo peak & RMS meter levels during preview playback (zero Math.sin simulation). */
+  getMeterLevels(): { l: number; r: number; peakL: number; peakR: number; clipped: boolean } {
+    if (!this.playing || !this.context || this.context.state !== 'running' || !this.analyserL || !this.analyserR) {
+      return { l: 0, r: 0, peakL: 0, peakR: 0, clipped: false };
+    }
+    this.analyserL.getFloatTimeDomainData(this.sampleDataL);
+    this.analyserR.getFloatTimeDomainData(this.sampleDataR);
+    let peakL = 0;
+    let peakR = 0;
+    let sumL = 0;
+    let sumR = 0;
+    for (let i = 0; i < this.sampleDataL.length; i += 1) {
+      const absL = Math.abs(this.sampleDataL[i]!);
+      const absR = Math.abs(this.sampleDataR[i]!);
+      if (absL > peakL) peakL = absL;
+      if (absR > peakR) peakR = absR;
+      sumL += absL * absL;
+      sumR += absR * absR;
+    }
+    const rmsL = Math.sqrt(sumL / this.sampleDataL.length);
+    const rmsR = Math.sqrt(sumR / this.sampleDataR.length);
+    const levelL = Math.min(1, Math.max(0, rmsL * 1.8 + peakL * 0.2));
+    const levelR = Math.min(1, Math.max(0, rmsR * 1.8 + peakR * 0.2));
+    return {
+      l: levelL,
+      r: levelR,
+      peakL: Math.min(1, peakL),
+      peakR: Math.min(1, peakR),
+      clipped: peakL >= 0.99 || peakR >= 0.99,
+    };
+  }
+
   /**
-   * Render the whole timeline audio to interleaved-channel PCM for the exporter.
-   * Returns one Float32Array per output channel (2 by default), each exactly
-   * `duration * sampleRate` samples long.
+   * Render the whole timeline audio to one Float32Array per output channel (2 by
+   * default), each exactly `duration * sampleRate` samples long.
+   *
+   * Same plan as preview, rendered offline. Deterministic: no wall clock, no
+   * real-time context.
    */
   async renderMix(
     project: Project,
@@ -120,34 +173,21 @@ export class WebAudioEngine implements AudioEngine {
     const length = Math.max(1, Math.ceil(duration * sampleRate));
     const offline = new OfflineAudioContext(channels, length, sampleRate);
     this.project = project;
-    const tracks = new Map(project.tracks.map((track) => [track.id, track]));
-
-    const clipBuffers: Array<{ clip: Clip; buffer: AudioBuffer; segment: NonNullable<ReturnType<typeof scheduleClip>> }> = [];
-    for (const clip of project.clips) {
-      if (!clip.mediaId) continue;
-      if (clip.kind !== 'audio' && clip.kind !== 'video') continue;
-      const track = tracks.get(clip.trackId);
-      const segment = scheduleClip(clip, 0, track?.muted ?? false);
-      if (!segment) continue;
-      const buffer = await this.bufferForMedia(clip.mediaId, project);
-      if (!buffer) continue;
-      clipBuffers.push({ clip, buffer, segment });
-    }
+    const plan = await mixProjectAudio(project, {
+      sampleRate,
+      duration,
+      channels,
+      bufferFor: (asset) => this.bufferForMedia(asset.id, project),
+    });
     if (opts.signal?.aborted) throw abortError();
 
-    for (const { buffer, segment } of clipBuffers) {
-      const offset = Math.min(Math.max(0, segment.offset), Math.max(0, buffer.duration - 1e-6));
-      const bufferSeconds = Math.max(0, Math.min(segment.duration * segment.playbackRate, buffer.duration - offset));
-      if (bufferSeconds <= 0) continue;
-
-      const source = offline.createBufferSource();
-      source.buffer = buffer;
-      source.playbackRate.value = segment.playbackRate;
-      const gain = offline.createGain();
-      this.applyGainEnvelope(gain.gain, segment.gainPoints, segment.when);
-      source.connect(gain).connect(offline.destination);
-      source.start(segment.when, offset, bufferSeconds);
-    }
+    buildMixGraph({
+      context: offline as unknown as MixGraphContext,
+      plan,
+      voices: this.voicesForPlan(project, plan),
+      origin: 0,
+      fromTime: 0,
+    });
 
     const rendered = await offline.startRendering();
     if (opts.signal?.aborted) throw abortError();
@@ -171,64 +211,91 @@ export class WebAudioEngine implements AudioEngine {
     const context = this.ensureContext();
     await context.resume();
 
-    const tracks = new Map(project.tracks.map((track) => [track.id, track]));
-    type Pending = { segment: NonNullable<ReturnType<typeof scheduleClip>>; buffer: AudioBuffer };
-    const pending: Pending[] = [];
-    for (const clip of project.clips) {
-      if (!clip.mediaId) continue;
-      if (clip.kind !== 'audio' && clip.kind !== 'video') continue;
-      const track = tracks.get(clip.trackId);
-      const segment = scheduleClip(clip, fromTime, track?.muted ?? false);
-      if (!segment) continue;
-      const buffer = await this.bufferForMedia(clip.mediaId, project);
-      if (!buffer) continue;
-      pending.push({ segment, buffer });
-    }
-
-    // A newer seek/play superseded this schedule while buffers were loading.
+    // One plan for the whole project (ducking needs the full speech envelope,
+    // not just what is left after the playhead), then start the graph at the
+    // seek position.
+    const plan = await mixProjectAudio(project, {
+      sampleRate: context.sampleRate || this.options.sampleRate || 48_000,
+      duration: this.timelineDuration(project),
+      channels: 2,
+      bufferFor: (asset) => this.bufferForMedia(asset.id, project),
+    });
+    const voices = this.voicesForPlan(project, plan);
     if (token !== this.scheduleToken) return;
+
+    this.masterGain = context.createGain();
+    this.splitter = context.createChannelSplitter(2);
+    this.analyserL = context.createAnalyser();
+    this.analyserR = context.createAnalyser();
+    this.analyserL.fftSize = 256;
+    this.analyserR.fftSize = 256;
+    this.splitter.connect(this.analyserL, 0);
+    this.splitter.connect(this.analyserR, 1);
 
     const lookahead = this.options.lookahead ?? 0.06;
     const origin = context.currentTime + lookahead;
-    this.anchorContextTime = origin;
-    this.anchorTimelineTime = fromTime;
-    this.stopNodes();
-
-    for (const { segment, buffer } of pending) {
-      const offset = Math.min(Math.max(0, segment.offset), Math.max(0, buffer.duration - 1e-6));
-      const bufferSeconds = Math.max(0, Math.min(segment.duration * segment.playbackRate, buffer.duration - offset));
-      if (bufferSeconds <= 0) continue;
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      source.playbackRate.value = segment.playbackRate;
-      const gain = context.createGain();
-      this.applyGainEnvelope(gain.gain, segment.gainPoints, segment.when);
-      source.connect(gain).connect(context.destination);
-      const when = origin + Math.max(0, segment.when - fromTime);
-      source.start(when, offset, bufferSeconds);
-      this.nodes.push({ source, gain });
-    }
-  }
-
-  private applyGainEnvelope(
-    param: AudioParam,
-    points: Array<[number, number]>,
-    when: number,
-  ): void {
-    if (points.length === 0) {
-      param.value = 1;
+    const built = buildMixGraph({
+      context: context as unknown as MixGraphContext,
+      plan,
+      voices,
+      origin,
+      fromTime: 0,
+    });
+    if (token !== this.scheduleToken) {
+      this.stopSources(built.sources);
       return;
     }
-    const first = points[0]!;
-    param.setValueAtTime(first[1], when + first[0]);
-    for (let i = 1; i < points.length; i += 1) {
-      const [time, value] = points[i]!;
-      param.linearRampToValueAtTime(value, when + time);
+    if (token !== this.scheduleToken) {
+      this.stopSources(built.sources);
+      return;
     }
+
+    this.stopNodes();
+    built.master.connect(this.masterGain);
+    this.masterGain.connect(this.splitter);
+    this.masterGain.connect(context.destination);
+    this.activeSources = built.sources;
+    this.anchorContextTime = origin;
+    this.anchorTimelineTime = fromTime;
+  }
+
+  /** Pair every planned clip with its decoded buffer. */
+  private voicesForPlan(project: Project, plan: MixPlan): MixGraphVoiceSpec[] {
+    const voices: MixGraphVoiceSpec[] = [];
+    for (const track of plan.tracks) {
+      for (const clip of track.clips) {
+        const buffer = this.peekBuffer(clip.mediaId);
+        if (!buffer) continue;
+        // The plan is the source of truth; the project lookup only guards against
+        // a plan built from a stale project.
+        const known = project.clips.some((item) => item.id === clip.clipId);
+        if (!known) continue;
+        voices.push({ trackId: track.trackId, clip, buffer });
+      }
+    }
+    return voices;
+  }
+
+  /** Synchronously read a decoded buffer (the plan already awaited them). */
+  private peekBuffer(mediaId: string): AudioBuffer | null {
+    const cached = this.bufferCache.get(mediaId);
+    return cached ?? null;
+  }
+
+  private timelineDuration(project: Project): number {
+    let end = 0;
+    for (const clip of project.clips) end = Math.max(end, clip.start + clip.duration);
+    return end;
   }
 
   private stopNodes(): void {
-    for (const { source, gain } of this.nodes) {
+    const sources = this.activeSources;
+    this.activeSources = [];
+    this.stopSources(sources);
+  }
+
+  private stopSources(sources: readonly GraphBufferSource[]): void {
+    for (const source of sources) {
       try {
         source.stop();
       } catch {
@@ -236,19 +303,17 @@ export class WebAudioEngine implements AudioEngine {
       }
       try {
         source.disconnect();
-        gain.disconnect();
       } catch {
         // Disconnect is best effort.
       }
     }
-    this.nodes = [];
   }
 
   private ensureContext(): AudioContext {
     if (this.context && this.context.state !== 'closed') return this.context;
     const options: AudioContextOptions = {};
     if (this.options.sampleRate && this.options.sampleRate > 0) options.sampleRate = this.options.sampleRate;
-    this.context = new AudioContext(options);
+    this.context = contextFactory(this.options)(options);
     return this.context;
   }
 
@@ -263,13 +328,20 @@ export class WebAudioEngine implements AudioEngine {
         const decoded = await decodeAssetAudio(target);
         return decoded?.buffer ?? null;
       });
-    const promise = load(asset).catch(() => null);
+    const promise = load(asset)
+      .then((buffer) => {
+        if (buffer && buffer.duration > 0) this.bufferCache.set(mediaId, buffer);
+        return buffer;
+      })
+      .catch(() => null);
     this.buffers.set(mediaId, promise);
     return promise;
   }
+
+  private readonly bufferCache = new Map<string, AudioBuffer>();
 }
 
-/** Factory used by app wiring and the export pipeline. */
+  /** Factory used by app wiring and the export pipeline. */
 export function createAudioEngine(options: AudioEngineOptions = {}): WebAudioEngine {
   return new WebAudioEngine(options);
 }

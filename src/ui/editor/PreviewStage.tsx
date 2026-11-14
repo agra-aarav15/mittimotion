@@ -1,21 +1,38 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import type { DragEvent } from 'react';
 import { MonitorFrame, PreviewStill } from '@/ui/frames';
 import type { Ratio } from '@/ui/frames';
-import { IconButton, Select, Timecode, Tooltip } from '@/ui/primitives';
+import { Button, IconButton, Select, Timecode, Tooltip, useToast } from '@/ui/primitives';
 import {
   IconEqualizer,
+  IconFilm,
   IconFullscreen,
   IconGrid,
+  IconImport,
   IconLoop,
   IconPause,
   IconPlay,
   IconStepBack,
   IconStepForward,
+  IconWand,
 } from '@/ui/icons';
 import { VuMeter } from './VuMeter';
 import { PreviewCanvas } from './PreviewCanvas';
-import type { Project } from '@/core/types';
+import { importRawFiles, pickAndImportMedia } from '@/ui/media/pickAndImport';
+import { addMedia, seek, useEditorStore } from '@/core/store';
+import type { MediaAsset, Project } from '@/core/types';
 import './editor.css';
+/* Loaded after editor.css on purpose: the empty-monitor drop card rules here
+   win the cascade without touching the shared editor stylesheet. */
+import './previewStage.css';
+
+
+/**
+ * Monitor render quality. The canvas backing store is scaled down for Half and
+ * Quarter while the CSS display size stays identical, so a 4K sequence actually
+ * composites fewer pixels during the cut instead of only relabelling the chip.
+ */
+export type PreviewQuality = 'Full' | 'Half' | 'Quarter';
 
 export interface PreviewStageProps {
   ratio: Ratio;
@@ -26,7 +43,7 @@ export interface PreviewStageProps {
   playing: boolean;
   loop: boolean;
   showGuides: boolean;
-  quality: string;
+  quality: PreviewQuality;
   caption?: string;
   lowerThird?: { title: string; subtitle: string };
   /** when supplied the real compositor drives the monitor; otherwise a mock still is shown */
@@ -34,14 +51,26 @@ export interface PreviewStageProps {
   /** audio preview state from the WebAudio engine */
   audioReady?: boolean;
   audioBlocked?: boolean;
-  /** compositor pixel size for the real preview */
+  getMeterLevels?: () => { l: number; r: number; peakL: number; peakR: number; clipped: boolean };
+  /** full-resolution compositor base; scaled by `quality` inside the stage */
   renderWidth?: number;
   renderHeight?: number;
   onTogglePlay: () => void;
   onStepFrame: (direction: 1 | -1) => void;
   onToggleLoop: () => void;
   onToggleGuides: () => void;
-  onQualityChange: (quality: string) => void;
+  onQualityChange: (quality: PreviewQuality) => void;
+  /** open the AI Director workspace from the empty-monitor drop card */
+  onOpenAiDirector?: () => void;
+}
+
+/** Backing-store multiplier per quality step. */
+export function qualityScaleFor(quality: PreviewQuality): number {
+  return quality === 'Quarter' ? 0.25 : quality === 'Half' ? 0.5 : 1;
+}
+
+function asQuality(value: string): PreviewQuality {
+  return value === 'Quarter' ? 'Quarter' : value === 'Half' ? 'Half' : 'Full';
 }
 
 /**
@@ -65,6 +94,7 @@ export function PreviewStage({
   project,
   audioReady,
   audioBlocked,
+  getMeterLevels,
   renderWidth = 540,
   renderHeight = 960,
   onTogglePlay,
@@ -72,16 +102,106 @@ export function PreviewStage({
   onToggleLoop,
   onToggleGuides,
   onQualityChange,
+  onOpenAiDirector,
 }: PreviewStageProps) {
   const [showVu, setShowVu] = useState(true);
+  const [dragOver, setDragOver] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const { toast } = useToast();
   const progress = durationSec > 0 ? Math.min(1, Math.max(0, timeSec / durationSec)) : 0;
 
+  // PreviewStage owns the scale: renderWidth/Height arrive as the full base.
+  const qualityScale = qualityScaleFor(quality);
+  const backingWidth = Math.max(160, Math.round(renderWidth * qualityScale));
+  const backingHeight = Math.max(90, Math.round(renderHeight * qualityScale));
+  const audioLabel = audioBlocked ? 'Audio blocked' : audioReady ? 'Audio live' : 'Audio idle';
+  const isEmpty = !project || project.clips.length === 0;
+
+  /** Add the assets to the bin, then lay them end-to-end from the playhead. */
+  const insertImported = useCallback(
+    (assets: MediaAsset[]) => {
+      if (assets.length === 0) return;
+      const startAt = isEmpty ? 0 : timeSec;
+      addMedia(assets);
+      let cursor = startAt;
+      let firstStart: number | null = null;
+      for (const asset of assets) {
+        const clipId = useEditorStore.getState().addMediaClip(asset.id, cursor);
+        if (!clipId) continue;
+        const clip = useEditorStore.getState().project.clips.find((item) => item.id === clipId);
+        if (!clip) continue;
+        if (firstStart === null) firstStart = clip.start;
+        cursor = clip.start + clip.duration;
+      }
+      if (firstStart !== null) seek(firstStart);
+    },
+    [isEmpty, timeSec],
+  );
+
+  const importFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      setImporting(true);
+      try {
+        const result = await importRawFiles(files);
+        if (result.imported.length === 0) {
+          if (result.failed.length > 0) toast(`Could not import ${result.failed.length} file(s).`);
+          return;
+        }
+        insertImported(result.imported);
+        if (result.failed.length > 0) toast(`Imported ${result.imported.length} · ${result.failed.length} failed.`);
+      } finally {
+        setImporting(false);
+      }
+    },
+    [insertImported, toast],
+  );
+
+  const pickFiles = useCallback(async () => {
+    setImporting(true);
+    try {
+      const result = await pickAndImportMedia();
+      if (result.imported.length === 0) {
+        if (result.failed.length > 0) toast(`Could not import ${result.failed.length} file(s).`);
+        return;
+      }
+      insertImported(result.imported);
+      if (result.failed.length > 0) toast(`Imported ${result.imported.length} · ${result.failed.length} failed.`);
+    } finally {
+      setImporting(false);
+    }
+  }, [insertImported, toast]);
+
+  function acceptsFiles(event: DragEvent<HTMLElement>): boolean {
+    return event.dataTransfer.types.includes('Files');
+  }
+
   return (
-    <section className="edstage" aria-label="Program monitor">
+    <section
+      className={`edstage ${dragOver ? 'is-dragover' : ''}`.trim()}
+      aria-label="Program monitor"
+      onDragOver={(event) => {
+        if (!acceptsFiles(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        setDragOver(true);
+      }}
+      onDragLeave={(event) => {
+        // Ignore the leave events fired while crossing children.
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setDragOver(false);
+      }}
+      onDrop={(event) => {
+        if (!acceptsFiles(event)) return;
+        event.preventDefault();
+        setDragOver(false);
+        void importFiles(Array.from(event.dataTransfer.files));
+      }}
+    >
       <div className="edstage__meta">
-        <span className="edstage__broadcast-badge t-mono">
+        <span className="edstage__broadcast-badge">
           <span className={`edstage__recdot ${playing ? 'is-live' : ''}`} aria-hidden="true" />
-          {playing ? 'ON AIR' : 'MASTER MONITOR'}
+          {playing ? 'ON AIR' : 'Master monitor'}
         </span>
         <span className="edstage__metadim t-meta">
           {ratio.replace(':', '×')} · {resolution} · {fps} fps
@@ -97,7 +217,7 @@ export function PreviewStage({
                   : 'Audio idle'
             }
           >
-            {audioBlocked ? 'AUDIO BLOCKED' : audioReady ? 'AUDIO LIVE' : 'AUDIO IDLE'}
+            {audioLabel}
           </span>
         ) : null}
         <span className="u-spacer" />
@@ -110,7 +230,6 @@ export function PreviewStage({
             onClick={() => setShowVu((v) => !v)}
           />
         </Tooltip>
-        <span className="edstage__qualityreadout t-mono">{quality}</span>
         <Tooltip label="Toggle safe guides" side="bottom">
           <IconButton
             label="Toggle safe guides"
@@ -129,8 +248,8 @@ export function PreviewStage({
               <PreviewCanvas
                 project={project}
                 timeSec={timeSec}
-                width={renderWidth}
-                height={renderHeight}
+                width={backingWidth}
+                height={backingHeight}
                 showGuides={showGuides}
               />
             ) : (
@@ -141,10 +260,43 @@ export function PreviewStage({
                 showGuides={showGuides}
               />
             )}
-            <div className="grain" aria-hidden="true" />
           </MonitorFrame>
         </div>
-        {showVu ? <VuMeter playing={playing} timeSec={timeSec} /> : null}
+        {isEmpty ? (
+          <div className="edstage__dropcard">
+            <div className="edstage__dropcard-inner">
+              <span className="edstage__dropcard-icon" aria-hidden="true">
+                <IconFilm size={22} />
+              </span>
+              <p className="edstage__dropcard-title">Drop video, audio, or images here</p>
+              <p className="edstage__dropcard-hint t-meta">
+                Or drop files anywhere on this monitor — they land on the playhead.
+              </p>
+              <div className="edstage__dropcard-actions">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  iconLeft={<IconImport size={14} />}
+                  disabled={importing}
+                  onClick={() => void pickFiles()}
+                >
+                  {importing ? 'Importing…' : 'Import Media'}
+                </Button>
+                {onOpenAiDirector ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    iconLeft={<IconWand size={14} />}
+                    onClick={onOpenAiDirector}
+                  >
+                    Open AI Director
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
+        {showVu ? <VuMeter getMeterLevels={getMeterLevels} /> : null}
       </div>
 
       <div className="edtransport">
@@ -187,7 +339,7 @@ export function PreviewStage({
             ariaLabel="Preview quality"
             size="sm"
             value={quality}
-            onChange={onQualityChange}
+            onChange={(next) => onQualityChange(asQuality(next))}
             options={[
               { value: 'Full', label: 'Full' },
               { value: 'Half', label: 'Half' },
@@ -195,7 +347,19 @@ export function PreviewStage({
             ]}
           />
           <Tooltip label="Fullscreen preview" side="top">
-            <IconButton label="Fullscreen preview" size="sm" icon={<IconFullscreen size={15} />} />
+            <IconButton
+              label="Fullscreen preview"
+              size="sm"
+              icon={<IconFullscreen size={15} />}
+              onClick={() => {
+                const stage = document.querySelector('.edstage__canvas');
+                if (!document.fullscreenElement) {
+                  stage?.requestFullscreen().catch(() => {});
+                } else {
+                  document.exitFullscreen().catch(() => {});
+                }
+              }}
+            />
           </Tooltip>
         </div>
       </div>

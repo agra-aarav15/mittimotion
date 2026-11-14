@@ -12,9 +12,9 @@ import { clamp } from './anim';
 
 export type MotionParamValue = string | number | boolean;
 
-/** Default palette: paper type on ink rules. Monochrome by design. */
+/** Default palette: warm ivory type on a basalt ink rule. */
 export const DEFAULT_COLOR = '#F2F0EA';
-export const DEFAULT_ACCENT = '#080808';
+export const DEFAULT_ACCENT = '#1a1715';
 export const DEFAULT_TEXT_COLOR = DEFAULT_COLOR;
 
 /** Default easing when an editor or AI omits `in` / `out`. */

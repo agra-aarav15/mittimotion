@@ -20,6 +20,8 @@ import './motionScreen.css';
 export interface MotionScreenProps {
   onBackToEditor?: () => void;
   onOpenLibrary?: () => void;
+  onOpenSettings?: () => void;
+  onCommandPalette?: () => void;
   platformLabel?: string;
 }
 
@@ -32,6 +34,8 @@ function defaultParams(entry: MotionCatalogEntry): Record<string, string | numbe
 export default function MotionScreen({
   onBackToEditor,
   onOpenLibrary,
+  onOpenSettings,
+  onCommandPalette,
   platformLabel = 'local-first',
 }: MotionScreenProps) {
   const { toast } = useToast();
@@ -90,7 +94,13 @@ export default function MotionScreen({
   };
 
   return (
-    <ScreenChrome active="none" onOpenLibrary={onOpenLibrary} platformLabel={platformLabel}>
+    <ScreenChrome
+      active="none"
+      onOpenLibrary={onOpenLibrary}
+      onOpenSettings={onOpenSettings}
+      onCommandPalette={onCommandPalette}
+      platformLabel={platformLabel}
+    >
       <div className="mtscreen">
         <div className="mtscreen__head">
           <div>

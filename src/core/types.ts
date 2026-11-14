@@ -27,7 +27,16 @@ export type AnimatableProp =
   | 'brightness'
   | 'contrast'
   | 'saturation'
-  | 'fontSize';
+  | 'fontSize'
+  /* full grade props are animatable too, so a look can be keyframed */
+  | 'exposure'
+  | 'vibrance'
+  | 'temperature'
+  | 'tint'
+  | 'highlights'
+  | 'shadows'
+  /* time remap: a speed ramp is a keyframe list on this prop */
+  | 'speed';
 
 export interface Transform {
   /** pixels offset from centre, output-space units */
@@ -45,7 +54,165 @@ export interface ColorAdjust {
   saturation: number; // 1 = neutral
 }
 
-export type TransitionType = 'cut' | 'fade' | 'dip' | 'wipe-left' | 'wipe-right' | 'slide-up' | 'zoom-in';
+/** One channel triple: lift / gamma / gain. 1 = neutral, 0..2 usable. */
+export interface RgbTriple {
+  r: number;
+  g: number;
+  b: number;
+}
+
+/**
+ * Full colour grade (Filmora-class: basic + wheels + HSL + looks).
+ * Every field is neutral by default, so `DEFAULT_GRADE` changes nothing.
+ */
+export interface Grade {
+  exposure: number; // -1..1
+  contrast: number; // 1 = neutral
+  saturation: number; // 1 = neutral
+  vibrance: number; // 1 = neutral
+  temperature: number; // -1 (cool) .. 1 (warm)
+  tint: number; // -1 (green) .. 1 (magenta)
+  highlights: number; // -1..1
+  shadows: number; // -1..1
+  whites: number; // -1..1
+  blacks: number; // -1..1
+  /** 3-way colour wheels */
+  lift: RgbTriple;
+  gamma: RgbTriple;
+  gain: RgbTriple;
+  /** -180..180 degrees, global hue rotation */
+  hue: number;
+  /** 0..1 film effects */
+  vignette: number;
+  grain: number;
+  fade: number;
+  sharpen: number;
+  /** look id from the look catalog, applied under the manual values */
+  look?: string;
+}
+
+/** Filter / effect instances stacked on a clip, rendered in order. */
+export type EffectId =
+  | 'blur'
+  | 'sharpen'
+  | 'glow'
+  | 'bloom'
+  | 'grain'
+  | 'vhs'
+  | 'chroma-split'
+  | 'light-leak'
+  | 'glitch'
+  | 'mirror'
+  | 'pixelate'
+  | 'halftone'
+  | 'scanlines'
+  | 'duotone'
+  | 'vignette'
+  | 'zoom-blur'
+  | 'film-burn'
+  | 'flicker';
+
+export interface EffectInstance {
+  /** instance id, unique inside a clip */
+  id: string;
+  effectId: EffectId;
+  enabled: boolean;
+  /** 0..1 strength for every effect; params refine it */
+  amount: number;
+  params?: Record<string, number | string | boolean>;
+}
+
+export type BlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'lighten'
+  | 'darken'
+  | 'color-dodge'
+  | 'soft-light'
+  | 'hard-light'
+  | 'difference'
+  | 'exclusion'
+  | 'add';
+
+export type MaskShape = 'rect' | 'ellipse' | 'triangle' | 'linear' | 'star';
+
+/** Geometry mask. Values are normalised to the output frame (0..1). */
+export interface Mask {
+  shape: MaskShape;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 0..1 soft edge */
+  feather: number;
+  /** 0..1 corner rounding, rect only */
+  roundness: number;
+  /** degrees, rotates the mask around its centre */
+  rotation: number;
+  /** degrees, linear masks only: 0 = left to right */
+  angle: number;
+  invert: boolean;
+}
+
+export type ChromaKeyColor = 'green' | 'blue' | 'custom';
+
+/** Green/blue screen removal. Thresholds are 0..1. */
+export interface ChromaKey {
+  enabled: boolean;
+  color: ChromaKeyColor;
+  /** custom key colour when color === 'custom' */
+  custom: string;
+  tolerance: number;
+  softness: number;
+  spill: number;
+  /** how much of the keyed edge to choke, 0..1 */
+  choke: number;
+}
+
+/** One point of a speed ramp. `t` is relative to the clip start, `v` is rate. */
+export interface SpeedPoint {
+  t: number;
+  v: number;
+  ease?: EaseName;
+}
+
+export interface SpeedRamp {
+  points: SpeedPoint[];
+}
+
+export type TransitionType =
+  | 'cut'
+  | 'fade'
+  | 'dip'
+  | 'dip-white'
+  | 'dissolve'
+  | 'blur-dissolve'
+  | 'wipe-left'
+  | 'wipe-right'
+  | 'wipe-up'
+  | 'wipe-down'
+  | 'slide-up'
+  | 'slide-down'
+  | 'slide-left'
+  | 'slide-right'
+  | 'push-left'
+  | 'push-right'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'zoom-punch'
+  | 'spin'
+  | 'circle-open'
+  | 'circle-close'
+  | 'split-open'
+  | 'page-turn'
+  | 'whip-pan-left'
+  | 'whip-pan-right'
+  | 'flash'
+  | 'glitch'
+  | 'light-leak'
+  | 'film-burn';
 
 export interface Transition {
   type: TransitionType;
@@ -104,6 +271,38 @@ export interface MotionInstance {
 
 export type ClipKind = 'video' | 'image' | 'audio' | 'text' | 'shape' | 'caption' | 'motion';
 
+/** Vector elements: shapes, stickers, bars, frames, callouts. */
+export type ShapeKind =
+  | 'rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'star'
+  | 'ring'
+  | 'line'
+  | 'arrow'
+  | 'frame'
+  | 'highlight'
+  | 'progress'
+  | 'speech-bubble'
+  | 'grid'
+  | 'backdrop'
+  | 'icon';
+
+export interface ShapeStyle {
+  kind: ShapeKind;
+  fill: string;
+  stroke: string | null;
+  strokeWidth: number;
+  /** 0..1 corner rounding for rect/frame */
+  radius: number;
+  /** 0..1 for progress bars */
+  progress: number;
+  /** seconds of wipe-draw on entrance */
+  drawOn: number;
+  /** icon registry name when kind === 'icon' */
+  icon?: string;
+}
+
 export interface Clip {
   id: string;
   trackId: string;
@@ -126,6 +325,20 @@ export interface Clip {
   fadeIn: number;
   fadeOut: number;
   color?: ColorAdjust;
+  /** full grade; missing fields fall back to DEFAULT_GRADE */
+  grade?: Partial<Grade>;
+  /** filter/effect stack, applied in order */
+  effects?: EffectInstance[];
+  /** 0..1 geometry mask, cropped to the shape */
+  mask?: Mask | null;
+  /** green/blue screen key */
+  chroma?: ChromaKey | null;
+  /** how this clip composites onto the layers under it */
+  blend?: BlendMode;
+  /** time remap curve; when set it wins over `speed` */
+  speedRamp?: SpeedRamp | null;
+  /** shape/sticker styling for kind === 'shape' */
+  shape?: ShapeStyle;
   transitionIn?: Transition | null;
   transitionOut?: Transition | null;
   /** text clips */
@@ -139,6 +352,20 @@ export interface Clip {
   label?: string;
 }
 
+/** Per-track mixer settings (audio tracks and any track carrying audio). */
+export interface TrackAudio {
+  volume: number; // 0..2
+  pan: number; // -1..1
+  /** automatically duck under speech/voiceover */
+  duck: boolean;
+  duckAmount: number; // 0..1
+  duckRelease: number; // seconds
+  eqLow: number; // -1..1
+  eqMid: number; // -1..1
+  eqHigh: number; // -1..1
+  denoise: number; // 0..1
+}
+
 export interface Track {
   id: string;
   kind: TrackKind;
@@ -148,6 +375,8 @@ export interface Track {
   locked: boolean;
   /** row height in px at zoom 1 */
   height: number;
+  /** missing fields fall back to DEFAULT_TRACK_AUDIO */
+  audio?: Partial<TrackAudio>;
 }
 
 export type MediaKind = 'video' | 'audio' | 'image';
@@ -248,6 +477,67 @@ export const DEFAULT_TRACKS: Track[] = [
   { id: 'video', kind: 'video', name: 'Video', muted: false, hidden: false, locked: false, height: 72 },
   { id: 'audio', kind: 'audio', name: 'Audio', muted: false, hidden: false, locked: false, height: 56 },
 ];
+
+export const DEFAULT_GRADE: Grade = {
+  exposure: 0,
+  contrast: 1,
+  saturation: 1,
+  vibrance: 1,
+  temperature: 0,
+  tint: 0,
+  highlights: 0,
+  shadows: 0,
+  whites: 0,
+  blacks: 0,
+  lift: { r: 1, g: 1, b: 1 },
+  gamma: { r: 1, g: 1, b: 1 },
+  gain: { r: 1, g: 1, b: 1 },
+  hue: 0,
+  vignette: 0,
+  grain: 0,
+  fade: 0,
+  sharpen: 0,
+};
+
+export const DEFAULT_TRACK_AUDIO: TrackAudio = {
+  volume: 1,
+  pan: 0,
+  duck: false,
+  duckAmount: 0.7,
+  duckRelease: 0.4,
+  eqLow: 0,
+  eqMid: 0,
+  eqHigh: 0,
+  denoise: 0,
+};
+
+/** Merge a partial clip grade onto the neutral grade. */
+export function resolveGrade(partial?: Partial<Grade> | null): Grade {
+  if (!partial) return DEFAULT_GRADE;
+  return {
+    ...DEFAULT_GRADE,
+    ...partial,
+    lift: { ...DEFAULT_GRADE.lift, ...(partial.lift ?? {}) },
+    gamma: { ...DEFAULT_GRADE.gamma, ...(partial.gamma ?? {}) },
+    gain: { ...DEFAULT_GRADE.gain, ...(partial.gain ?? {}) },
+  };
+}
+
+/** Merge a partial track mixer onto the neutral mixer. */
+export function resolveTrackAudio(partial?: Partial<TrackAudio> | null): TrackAudio {
+  if (!partial) return DEFAULT_TRACK_AUDIO;
+  return { ...DEFAULT_TRACK_AUDIO, ...partial };
+}
+
+export const DEFAULT_SHAPE: ShapeStyle = {
+  kind: 'rect',
+  fill: '#e07a4f',
+  stroke: null,
+  strokeWidth: 0,
+  radius: 0.12,
+  progress: 1,
+  drawOn: 0.3,
+};
 
 export const DEFAULT_CLIP: Omit<Clip, 'id' | 'trackId' | 'kind'> = {
   start: 0,
@@ -369,6 +659,100 @@ export interface SetProjectSettingsOp {
   settings: Partial<ProjectSettings>;
 }
 
+export interface ApplyGradeOp {
+  op: 'apply_grade';
+  clipId: string;
+  grade: Partial<Grade>;
+  /** merge onto the existing grade instead of replacing it */
+  merge?: boolean;
+}
+
+export interface AddEffectOp {
+  op: 'add_effect';
+  clipId: string;
+  effectId: EffectId;
+  amount?: number;
+  params?: Record<string, number | string | boolean>;
+}
+
+export interface RemoveEffectOp {
+  op: 'remove_effect';
+  clipId: string;
+  effectId: EffectId;
+}
+
+export interface SetMaskOp {
+  op: 'set_mask';
+  clipId: string;
+  mask: Mask | null;
+}
+
+export interface SetChromaOp {
+  op: 'set_chroma';
+  clipId: string;
+  chroma: ChromaKey | null;
+}
+
+export interface SetBlendOp {
+  op: 'set_blend';
+  clipId: string;
+  blend: BlendMode;
+}
+
+export interface SetSpeedRampOp {
+  op: 'set_speed_ramp';
+  clipId: string;
+  points: SpeedPoint[] | null;
+}
+
+export interface AddTitleOp {
+  op: 'add_title';
+  titleId: string;
+  start: number;
+  duration: number;
+  text?: string;
+  trackId?: string;
+}
+
+export interface AddShapeOp {
+  op: 'add_shape';
+  shape: Partial<ShapeStyle>;
+  start: number;
+  duration: number;
+  trackId?: string;
+  transform?: Partial<Transform>;
+  label?: string;
+}
+
+export interface SplitScreenOp {
+  op: 'split_screen';
+  layoutId: string;
+  clipIds: string[];
+  /** span the layout over this window; defaults to the selection's own span */
+  start?: number;
+  duration?: number;
+}
+
+export interface SetTrackAudioOp {
+  op: 'set_track_audio';
+  trackId: string;
+  audio: Partial<TrackAudio>;
+}
+
+export interface ApplyVibeOp {
+  op: 'apply_vibe';
+  vibeId: string;
+  options?: {
+    intensity?: number;
+    targetDurationSec?: number;
+    /** audio clip to pace and duck against */
+    musicClipId?: string;
+    /** default: 'all' */
+    applyTo?: 'all' | 'selection';
+    keepTitles?: boolean;
+  };
+}
+
 export type EditOp =
   | AddClipOp
   | UpdateClipOp
@@ -381,7 +765,19 @@ export type EditOp =
   | SetAudioOp
   | ApplyStyleOp
   | AddTrackOp
-  | SetProjectSettingsOp;
+  | SetProjectSettingsOp
+  | ApplyGradeOp
+  | AddEffectOp
+  | RemoveEffectOp
+  | SetMaskOp
+  | SetChromaOp
+  | SetBlendOp
+  | SetSpeedRampOp
+  | AddTitleOp
+  | AddShapeOp
+  | SplitScreenOp
+  | SetTrackAudioOp
+  | ApplyVibeOp;
 
 export interface EditPlan {
   planVersion: 1;

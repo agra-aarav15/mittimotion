@@ -1,0 +1,211 @@
+/* ---------------------------------------------------------------------------
+ * Editor top bar.
+ *
+ * One AI entry point, four next actions. This file lives beside — not inside —
+ * the design-owned `editor.css`: it is imported after it, so these rules are the
+ * authority for the bar's own chrome while `.edtop` keeps supplying whatever
+ * frame the design system wants. Every colour here is a token, so the palette
+ * can move (cyan → warm clay) without touching this file.
+ * ------------------------------------------------------------------------- */
+
+.etb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 100%;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border-bottom: var(--stroke) solid var(--line);
+  background: var(--bg, var(--ink));
+}
+
+.etb__left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 0;
+  min-width: 0;
+}
+.etb__center {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.etb__right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex: 1 1 0;
+  min-width: 0;
+}
+.etb__divider {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  background: var(--line);
+}
+
+/* ---------------------------------- title ---------------------------------- */
+/* Reads as text until you touch it: hairline on hover, a real field on focus. */
+.etb__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: var(--stroke) solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg, var(--paper));
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-tight);
+  text-overflow: ellipsis;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.etb__title::placeholder {
+  color: var(--fg-faint, var(--fg-muted));
+}
+.etb__title:hover {
+  border-color: var(--line);
+}
+.etb__title:focus-visible {
+  outline: none;
+  border-color: var(--accent-line);
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+/* ------------------------------- aspect pill -------------------------------- */
+.etb__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 7px;
+  flex: none;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--fg-dim, var(--fg-muted));
+  font-size: 11px;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.etb__pill:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+  background: var(--surface-3);
+}
+.etb__pill:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: 1px;
+}
+.etb__pill-label {
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+
+/* ------------------------------- saved state -------------------------------- */
+.etb__save-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 11px;
+  letter-spacing: -0.005em;
+  color: var(--fg-faint, var(--fg-muted));
+  white-space: nowrap;
+}
+.etb__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: var(--success);
+}
+.etb__save-dot.is-dirty {
+  color: var(--fg-muted);
+}
+.etb__save-dot.is-dirty .etb__dot {
+  background: var(--warning);
+}
+
+/* ------------------------------ command search ------------------------------ */
+.etb__search {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  margin-left: var(--space-2);
+  padding: 0 6px 0 9px;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--fg-faint, var(--fg-muted));
+  font-size: 12px;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.etb__search:hover {
+  border-color: var(--line-strong);
+  color: var(--fg-dim, var(--fg-muted));
+  background: var(--surface-3);
+}
+.etb__search:focus-visible {
+  outline: 1px solid var(--accent-line);
+  outline-offset: 1px;
+}
+.etb__search-label {
+  letter-spacing: -0.005em;
+}
+
+/* ------------------------------- right actions ------------------------------ */
+.etb .etb__import {
+  color: var(--fg-dim, var(--fg-muted));
+}
+.etb .etb__import:hover {
+  color: var(--fg);
+}
+
+/* The single AI entry point carries the one accent in the bar, quietly: tinted
+   text and hairline, never a fill that competes with the Export CTA. */
+.etb .etb__ai {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.etb .etb__ai:hover {
+  color: var(--accent-hover, var(--accent-bright, var(--accent)));
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* --------------------------------- narrow ---------------------------------- */
+@media (max-width: 1180px) {
+  .etb__save-text,
+  .etb__search-label {
+    display: none;
+  }
+  .etb__title {
+    max-width: 180px;
+  }
+}
+
+@media (max-width: 920px) {
+  .etb__title {
+    max-width: 130px;
+  }
+  .etb__search {
+    padding: 0 8px;
+  }
+}

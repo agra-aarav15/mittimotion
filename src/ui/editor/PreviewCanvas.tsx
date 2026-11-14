@@ -17,7 +17,7 @@
  * slate swaps to live pixels as soon as they exist, without the user scrubbing.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { renderFrame } from '@/core/render';
+import { drawSafeZones, renderFrame } from '@/core/render';
 import type { FrameSize, FrameSource } from '@/core/renderer';
 import { createFrameSource } from '@/media/decode';
 import { motionDrawer } from '@/motion/drawer';
@@ -142,11 +142,43 @@ export function PreviewCanvas({
     };
 
     ctx.clearRect(0, 0, width, height);
+    if (project.clips.length === 0) {
+      ctx.fillStyle = '#0a0a0a';
+      ctx.fillRect(0, 0, width, height);
+
+      const cx = width / 2;
+      const cy = height / 2;
+      ctx.strokeStyle = 'rgba(242, 240, 234, 0.12)';
+      ctx.lineWidth = 1;
+
+      ctx.beginPath();
+      ctx.moveTo(cx - 16, cy);
+      ctx.lineTo(cx + 16, cy);
+      ctx.moveTo(cx, cy - 16);
+      ctx.lineTo(cx, cy + 16);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(242, 240, 234, 0.45)';
+      ctx.font = `500 ${Math.max(11, Math.round(width / 36))}px 'JetBrains Mono', ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Standby · no timeline clips', cx, cy - 36);
+
+      ctx.fillStyle = 'rgba(242, 240, 234, 0.25)';
+      ctx.font = `400 ${Math.max(9, Math.round(width / 44))}px 'Bricolage Grotesque', system-ui, sans-serif`;
+      ctx.fillText('Drag footage from the media bin or drop files here', cx, cy + 32);
+
+      if (showGuides) {
+        drawSafeZones(ctx, size);
+      }
+      return;
+    }
+
     try {
       renderFrame(ctx, { project, time: timeSec, size, source, motion: motionDrawer, showGuides });
     } catch {
       // One bad frame must not kill the monitor: paint the slate and move on.
-      ctx.fillStyle = '#080808';
+      ctx.fillStyle = '#0a0a0a';
       ctx.fillRect(0, 0, width, height);
     }
 

@@ -5,3 +5,5 @@
 export * from './mp4';
 export * from './verify';
 export * from './audioCodecs';
+export * from './errors';
+export * from './presetConfig';

@@ -164,7 +164,7 @@ export function AutoEditModal({ open, onClose, onBeats }: AutoEditModalProps) {
         <div className="aemodal__head">
           <div className="aemodal__titles">
             <div className="aemodal__badge-row">
-              <span className="aemodal__kicker t-mono">SEQUENCE GENERATOR</span>
+              <span className="aemodal__kicker t-mono">Sequence generator</span>
               <Tag tone="outline">Grammar Engine</Tag>
             </div>
             <h2 className="aemodal__title">Auto-Edit Sequence</h2>

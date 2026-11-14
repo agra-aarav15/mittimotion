@@ -4,7 +4,12 @@
  */
 import type { EditPlan, Project } from '../core/types';
 
-export type ProviderAdapterId = 'openai-compatible' | 'gemini' | 'anthropic';
+export type ProviderAdapterId =
+  | 'openai-compatible'
+  | 'gemini'
+  | 'anthropic'
+  /** Any locally installed AI CLI, run through the desktop shell's spawn bridge. */
+  | 'cli';
 
 export interface ModelCapabilities {
   /** can accept image inputs */
@@ -46,6 +51,23 @@ export interface TaskRouting {
   videoGen?: string;
 }
 
+/**
+ * Settings for a provider whose "API" is a locally installed CLI command.
+ * Stored on ProviderConfig.cli; the desktop bridge runs the actual process.
+ */
+export interface CliProviderOptions {
+  /** executable only, e.g. "claude". Never shell syntax. */
+  command: string;
+  /** argument vector; may contain the literal token "{prompt}" */
+  args: string[];
+  /** how the prompt reaches the process */
+  promptMode: 'stdin' | 'arg';
+  /** dig the outermost JSON object out of stdout (CLIs often print banners) */
+  extractJson: boolean;
+  /** seconds; the desktop bridge clamps this to 600 */
+  timeoutSec: number;
+}
+
 export interface ProviderConfig {
   id: string;
   label: string;
@@ -60,6 +82,8 @@ export interface ProviderConfig {
   order: number;
   enabled: boolean;
   extraHeaders?: Record<string, string>;
+  /** present only when adapter === 'cli' */
+  cli?: CliProviderOptions;
 }
 
 export interface ImagePart {

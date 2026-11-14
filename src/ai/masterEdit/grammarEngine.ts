@@ -45,6 +45,42 @@ const PACING_BOUNDS: Record<MasterPacing, [number, number]> = {
   hyper: [0.6, 1.6],
 };
 
+/**
+ * Nominal source length for a still image, in seconds. A still has no intrinsic
+ * duration, but every cut loop needs a usable source window; 4.5s gives a
+ * readable beat and keeps the target-duration maths sensible.
+ */
+const STILL_SOURCE_SECONDS = 4.5;
+
+/** One usable visual source for the grammar: a real video or a still image. */
+interface VisualSource {
+  asset: MediaAsset;
+  /** clip kind emitted for this source */
+  kind: 'video' | 'image';
+  /** usable source length in seconds (nominal for stills) */
+  duration: number;
+}
+
+/**
+ * Videos first (in media order) then stills, so a video-only project keeps the
+ * exact source order it had before. `options.videoMediaIds` filters the combined
+ * list; stills get the nominal {@link STILL_SOURCE_SECONDS} length.
+ */
+function collectVisualSources(project: Project, options: MasterEditOptions): VisualSource[] {
+  const videos = project.media.filter((asset) => asset.kind === 'video' && asset.duration > 0.5);
+  const images = project.media.filter((asset) => asset.kind === 'image');
+  const candidates = [...videos, ...images];
+  const selected =
+    options.videoMediaIds && options.videoMediaIds.length > 0
+      ? candidates.filter((asset) => options.videoMediaIds!.includes(asset.id))
+      : candidates;
+  return selected.map((asset) =>
+    asset.kind === 'image'
+      ? { asset, kind: 'image' as const, duration: STILL_SOURCE_SECONDS }
+      : { asset, kind: 'video' as const, duration: asset.duration },
+  );
+}
+
 export function buildMasterFilmGrammarPlan(
   project: Project,
   options: MasterEditOptions,
@@ -55,30 +91,25 @@ export function buildMasterFilmGrammarPlan(
   const pacing: MasterPacing = options.pacing ?? descriptor.defaultPacing;
   const [minCut, maxCut] = PACING_BOUNDS[pacing];
 
-  // 1. Gather usable video assets
-  let videoAssets = project.media.filter((m) => m.kind === 'video' && m.duration > 0.5);
-  if (options.videoMediaIds && options.videoMediaIds.length > 0) {
-    videoAssets = videoAssets.filter((m) => options.videoMediaIds!.includes(m.id));
-  }
-  if (videoAssets.length === 0) {
-    // Check for images if no video
-    const imageAssets = project.media.filter((m) => m.kind === 'image');
-    if (imageAssets.length === 0) {
-      return {
-        plan: {
-          planVersion: 1,
-          summary: 'No video or image media available in the project to edit.',
-          questions: ['Please import video or photo footage first to run the Auto-Editor.'],
-          warnings: ['Media bin is empty.'],
-          ops: [],
-        },
-        styleId,
-        summary: 'Cannot cut: no footage found.',
-        techniques: [],
-        engineUsed: 'local-grammar',
-        stats: { totalCuts: 0, durationSec: 0, motionCount: 0, captionsCount: 0 },
-      };
-    }
+  // 1. Gather usable visual sources: real video plus still images. Stills are
+  // first-class sources here, so an image-only bin still cuts instead of
+  // crashing the loops below.
+  const sources = collectVisualSources(project, options);
+  if (sources.length === 0) {
+    return {
+      plan: {
+        planVersion: 1,
+        summary: 'No video or image media available in the project to edit.',
+        questions: ['Please import video or photo footage first to run the Auto-Editor.'],
+        warnings: ['Media bin is empty.'],
+        ops: [],
+      },
+      styleId,
+      summary: 'Cannot cut: no footage found.',
+      techniques: [],
+      engineUsed: 'local-grammar',
+      stats: { totalCuts: 0, durationSec: 0, motionCount: 0, captionsCount: 0 },
+    };
   }
 
   // 2. Gather audio/music
@@ -121,7 +152,7 @@ export function buildMasterFilmGrammarPlan(
   const shots = analysis?.shots?.shots ?? [];
 
   // Determine total desired edit duration
-  const totalRawDuration = videoAssets.reduce((acc, a) => acc + a.duration, 0);
+  const totalRawDuration = sources.reduce((acc, source) => acc + source.duration, 0);
   const targetDuration = Math.min(
     options.targetDurationSec ?? (styleId === 'viral-beat-sync' ? 30 : styleId === 'hype-trailer' ? 22 : totalRawDuration),
     Math.max(12, totalRawDuration),
@@ -143,7 +174,7 @@ export function buildMasterFilmGrammarPlan(
     let lastSourceOffset = 0;
 
     while (currentTimelineTime < targetDuration - 0.5) {
-      const asset = videoAssets[videoAssetIndex % videoAssets.length];
+      const source = sources[videoAssetIndex % sources.length];
       const nominalCut = minCut + Math.random() * (maxCut - minCut);
 
       // Find nearest beat ahead of currentTimelineTime + nominalCut
@@ -154,8 +185,8 @@ export function buildMasterFilmGrammarPlan(
 
       if (actualDuration < 0.3) break;
 
-      // Source in-point
-      const inPoint = lastSourceOffset % Math.max(1, asset.duration - actualDuration);
+      // Source in-point (a still has none)
+      const inPoint = source.kind === 'image' ? 0 : lastSourceOffset % Math.max(1, source.duration - actualDuration);
       lastSourceOffset += actualDuration * 1.5;
 
       // Alternating camera punch-in
@@ -176,14 +207,14 @@ export function buildMasterFilmGrammarPlan(
         op: 'add_clip',
         id: `clip_${cutIndex}`,
         trackId: videoTrackId,
-        kind: 'video',
-        mediaId: asset.id,
+        kind: source.kind,
+        mediaId: source.asset.id,
         start: round3(currentTimelineTime),
         duration: round3(actualDuration),
         in: round3(inPoint),
         speed: 1.0,
         transitionIn,
-        label: `Beat Cut ${cutIndex + 1} (${asset.name})`,
+        label: `Beat Cut ${cutIndex + 1} (${source.asset.name})`,
       };
 
       ops.push(clipOp);
@@ -279,14 +310,14 @@ export function buildMasterFilmGrammarPlan(
     let lastSourceOffset = 0;
 
     while (currentTimelineTime < targetDuration - 1.0) {
-      const asset = videoAssets[videoAssetIndex % videoAssets.length];
+      const source = sources[videoAssetIndex % sources.length];
       // Longer takes for documentary breath
       const cutDuration = minCut + Math.random() * (maxCut - minCut);
       const actualDuration = Math.min(cutDuration, targetDuration - currentTimelineTime);
 
       if (actualDuration < 1.0) break;
 
-      const inPoint = lastSourceOffset % Math.max(1, asset.duration - actualDuration);
+      const inPoint = source.kind === 'image' ? 0 : lastSourceOffset % Math.max(1, source.duration - actualDuration);
       lastSourceOffset += actualDuration;
 
       // J-Cut / L-Cut handling
@@ -300,14 +331,14 @@ export function buildMasterFilmGrammarPlan(
         op: 'add_clip',
         id: `clip_${cutIndex}`,
         trackId: videoTrackId,
-        kind: 'video',
-        mediaId: asset.id,
+        kind: source.kind,
+        mediaId: source.asset.id,
         start: round3(currentTimelineTime),
         duration: round3(actualDuration),
         in: round3(inPoint),
         speed: 1.0,
         transitionIn,
-        label: `Doc Shot ${cutIndex + 1} (${asset.name})`,
+        label: `Doc Shot ${cutIndex + 1} (${source.asset.name})`,
       });
 
       // Subtle slow push-in or pull-out keyframes (imitation of prime cine lens push)
@@ -400,8 +431,8 @@ export function buildMasterFilmGrammarPlan(
     techniques.push('Anti-pop audio edge smoothing (0.04s)');
 
     let sourceTime = 0;
-    const asset = videoAssets[0];
-    const sourceDuration = asset.duration;
+    const source = sources[0];
+    const sourceDuration = source.duration;
 
     // Use detected silence or generate tight 2.2s - 3.4s speech chunks
     const speechChunks: Array<{ start: number; duration: number }> = [];
@@ -441,11 +472,11 @@ export function buildMasterFilmGrammarPlan(
         op: 'add_clip',
         id: `speech_${cutIndex}`,
         trackId: videoTrackId,
-        kind: 'video',
-        mediaId: asset.id,
+        kind: source.kind,
+        mediaId: source.asset.id,
         start: round3(currentTimelineTime),
         duration: round3(actualDuration),
-        in: round3(chunk.start),
+        in: source.kind === 'image' ? 0 : round3(chunk.start),
         speed: 1.0,
         label: `Speech Beat ${cutIndex + 1} (${isTight ? 'Tight Angle' : 'Wide Angle'})`,
       });
@@ -491,13 +522,13 @@ export function buildMasterFilmGrammarPlan(
 
     // Phase 1: Intro (2 cuts of ~3.2s)
     for (let i = 0; i < 2 && currentTimelineTime < targetDuration; i += 1) {
-      const asset = videoAssets[videoAssetIndex % videoAssets.length];
+      const source = sources[videoAssetIndex % sources.length];
       const dur = 3.0;
       ops.push({
         op: 'add_clip',
         trackId: videoTrackId,
-        kind: 'video',
-        mediaId: asset.id,
+        kind: source.kind,
+        mediaId: source.asset.id,
         start: round3(currentTimelineTime),
         duration: dur,
         in: 0,
@@ -514,15 +545,15 @@ export function buildMasterFilmGrammarPlan(
     const riserDurs = [2.0, 1.4, 1.0];
     for (const rDur of riserDurs) {
       if (currentTimelineTime >= targetDuration - 2) break;
-      const asset = videoAssets[videoAssetIndex % videoAssets.length];
+      const source = sources[videoAssetIndex % sources.length];
       ops.push({
         op: 'add_clip',
         trackId: videoTrackId,
-        kind: 'video',
-        mediaId: asset.id,
+        kind: source.kind,
+        mediaId: source.asset.id,
         start: round3(currentTimelineTime),
         duration: rDur,
-        in: 1.0,
+        in: source.kind === 'image' ? 0 : 1.0,
         speed: 1.0,
         transitionIn: { type: 'slide-up', duration: 0.25 },
         label: `Riser Beat ${cutIndex + 1}`,
@@ -536,16 +567,16 @@ export function buildMasterFilmGrammarPlan(
     const climaxDurs = [0.55, 0.42, 0.48, 0.38, 0.45];
     for (const cDur of climaxDurs) {
       if (currentTimelineTime >= targetDuration - 1.5) break;
-      const asset = videoAssets[videoAssetIndex % videoAssets.length];
+      const source = sources[videoAssetIndex % sources.length];
       ops.push({
         op: 'add_clip',
         id: `climax_${cutIndex}`,
         trackId: videoTrackId,
-        kind: 'video',
-        mediaId: asset.id,
+        kind: source.kind,
+        mediaId: source.asset.id,
         start: round3(currentTimelineTime),
         duration: cDur,
-        in: 2.0,
+        in: source.kind === 'image' ? 0 : 2.0,
         speed: 1.2,
         transitionIn: { type: 'zoom-in', duration: 0.18 },
         label: `Climax Hit ${cutIndex + 1}`,

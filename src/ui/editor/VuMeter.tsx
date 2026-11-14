@@ -11,15 +11,13 @@ import { useEffect, useRef, useState } from 'react';
 import './editor.css';
 
 export interface VuMeterProps {
-  playing: boolean;
-  timeSec: number;
+  getMeterLevels?: () => { l: number; r: number; peakL: number; peakR: number; clipped: boolean };
   className?: string;
-  hasAudio?: boolean;
 }
 
 const DB_MARKS = ['+3', '0', '-6', '-12', '-18', '-24', '-36', '-∞'];
 
-export function VuMeter({ playing, timeSec, className = '', hasAudio = true }: VuMeterProps) {
+export function VuMeter({ getMeterLevels, className = '' }: VuMeterProps) {
   const [levels, setLevels] = useState<{ l: number; r: number; peakL: number; peakR: number; clipped: boolean }>({
     l: 0,
     r: 0,
@@ -28,79 +26,29 @@ export function VuMeter({ playing, timeSec, className = '', hasAudio = true }: V
     clipped: false,
   });
 
-  const animRef = useRef<number>(0);
-  const peakHoldL = useRef(0);
-  const peakHoldR = useRef(0);
-  const peakTimeL = useRef(0);
-  const peakTimeR = useRef(0);
-
   useEffect(() => {
     let active = true;
+    let animId: number;
 
     const updateMeter = () => {
       if (!active) return;
-
-      const now = performance.now();
-      let targetL = 0;
-      let targetR = 0;
-
-      if (playing && hasAudio) {
-        // Realistic dynamic audio level synthesis with rhythm pulses
-        const beatPulse = Math.sin(timeSec * Math.PI * 3.8);
-        const voiceVar = Math.sin(timeSec * 7.1) * 0.25;
-        const transient = Math.max(0, Math.sin(timeSec * 15.3)) * 0.35;
-        const baseLevel = 0.52 + beatPulse * 0.18 + voiceVar + transient;
-        targetL = Math.min(0.96, Math.max(0.04, baseLevel + Math.sin(now * 0.012) * 0.08));
-        targetR = Math.min(0.94, Math.max(0.03, baseLevel - Math.cos(now * 0.014) * 0.07));
-      } else if (hasAudio) {
-        // Subtle background room floor or decay when scrubbing
-        targetL = Math.max(0, peakHoldL.current * 0.88);
-        targetR = Math.max(0, peakHoldR.current * 0.88);
+      if (getMeterLevels) {
+        setLevels(getMeterLevels());
       }
-
-      // Peak hold logic (1.2s ballistic decay)
-      if (targetL > peakHoldL.current) {
-        peakHoldL.current = targetL;
-        peakTimeL.current = now;
-      } else if (now - peakTimeL.current > 1200) {
-        peakHoldL.current = Math.max(targetL, peakHoldL.current - 0.03);
-      }
-
-      if (targetR > peakHoldR.current) {
-        peakHoldR.current = targetR;
-        peakTimeR.current = now;
-      } else if (now - peakTimeR.current > 1200) {
-        peakHoldR.current = Math.max(targetR, peakHoldR.current - 0.03);
-      }
-
-      const clipped = targetL >= 0.94 || targetR >= 0.94;
-
-      setLevels({
-        l: targetL,
-        r: targetR,
-        peakL: peakHoldL.current,
-        peakR: peakHoldR.current,
-        clipped,
-      });
-
-      if (playing) {
-        animRef.current = requestAnimationFrame(updateMeter);
-      }
+      animId = requestAnimationFrame(updateMeter);
     };
-
-    updateMeter();
-
+    animId = requestAnimationFrame(updateMeter);
     return () => {
       active = false;
-      if (animRef.current) cancelAnimationFrame(animRef.current);
+      cancelAnimationFrame(animId);
     };
-  }, [playing, timeSec, hasAudio]);
+  }, [getMeterLevels]);
 
   return (
     <div className={`vumeter ${className}`.trim()} aria-label="Stereo Audio VU Peak Meter">
       <div className="vumeter__header">
-        <span className="vumeter__title t-mono">AUDIO VU</span>
-        <span className={`vumeter__clip ${levels.clipped ? 'is-active' : ''}`}>CLIP</span>
+        <span className="vumeter__title t-mono">Audio VU</span>
+        <span className={`vumeter__clip ${levels.clipped ? 'is-active' : ''}`}>Clip</span>
       </div>
 
       <div className="vumeter__body">

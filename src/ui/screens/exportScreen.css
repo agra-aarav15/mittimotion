@@ -1,11 +1,12 @@
 /* ---------------------------------------------------------------------------
- * Export screen (Obsidian Pro Broadcast)
+ * Export surface — shared by the standalone Export screen and the in-editor
+ * ExportModal. Rounded cinematic pro-tool; every colour comes from a token so
+ * the warm Mitti palette applies everywhere at once.
  * ------------------------------------------------------------------------- */
 
 .expscreen {
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-5);
+  width: 100%;
+  padding: var(--space-6) 40px var(--space-8);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -25,11 +26,24 @@
   letter-spacing: var(--tracking-tight);
 }
 
-.expscreen__grid {
+/* The panel is layout-neutral; `--dialog` stacks it inside the modal sheet. */
+.exppanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.exppanel__grid {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
   gap: var(--space-5);
   align-items: start;
+}
+
+.exppanel--dialog .exppanel__grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
 }
 
 .expcard {
@@ -40,12 +54,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  min-width: 0;
 }
 
 .expcard__title {
   font-size: 13px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: -0.005em;
+  text-transform: none;
   color: var(--fg-muted);
 }
 
@@ -74,9 +89,14 @@
   background: var(--raised);
 }
 
+.exppreset:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .exppreset.is-selected {
-  border-color: var(--paper);
-  background: var(--raised-2);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
 }
 
 .exppreset__label {
@@ -166,7 +186,7 @@
 }
 
 @media (max-width: 900px) {
-  .expscreen__grid {
+  .exppanel__grid {
     grid-template-columns: 1fr;
   }
   .exppreset-grid {

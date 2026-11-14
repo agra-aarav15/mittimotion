@@ -19,6 +19,8 @@ import './importScreen.css';
 export interface ImportScreenProps {
   onOpenEditor?: () => void;
   onOpenLibrary?: () => void;
+  onOpenSettings?: () => void;
+  onCommandPalette?: () => void;
   platformLabel?: string;
 }
 
@@ -31,6 +33,8 @@ function kindIcon(kind: MediaAsset['kind']) {
 export default function ImportScreen({
   onOpenEditor,
   onOpenLibrary,
+  onOpenSettings,
+  onCommandPalette,
   platformLabel = 'local-first',
 }: ImportScreenProps) {
   const { toast } = useToast();
@@ -55,7 +59,13 @@ export default function ImportScreen({
   };
 
   return (
-    <ScreenChrome active="library" onOpenLibrary={onOpenLibrary} platformLabel={platformLabel}>
+    <ScreenChrome
+      active="library"
+      onOpenLibrary={onOpenLibrary}
+      onOpenSettings={onOpenSettings}
+      onCommandPalette={onCommandPalette}
+      platformLabel={platformLabel}
+    >
       <div className="impscreen">
         <div className="impscreen__head">
           <div>

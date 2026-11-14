@@ -206,6 +206,24 @@ export class RecordingFrameSource implements FrameSource {
   }
 }
 
+/**
+ * FrameSource that hands out a different frame per clip id, so pixel tests can
+ * give A a red frame and B a blue one.
+ */
+export class FramesByClip implements FrameSource {
+  calls: Array<{ clipId: string; sourceTime: number }> = [];
+  readonly frames: Record<string, CanvasImageSource>;
+
+  constructor(frames: Record<string, CanvasImageSource>, private readonly fallback: CanvasImageSource | null = null) {
+    this.frames = frames;
+  }
+
+  getFrame(clip: Clip, sourceTime: number): CanvasImageSource | null {
+    this.calls.push({ clipId: clip.id, sourceTime });
+    return this.frames[clip.id] ?? this.fallback;
+  }
+}
+
 export class RecordingMotionDrawer implements MotionDrawer {
   calls: Array<{ templateId: string; localTime: number }> = [];
 

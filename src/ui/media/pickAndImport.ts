@@ -68,3 +68,29 @@ export async function pickAndImportMedia(): Promise<PickImportResult> {
     cancelled: false,
   };
 }
+
+/** Import files dropped from the OS (drag-and-drop from Windows Explorer / Finder / Web). */
+export async function importRawFiles(rawFiles: File[]): Promise<PickImportResult> {
+  if (rawFiles.length === 0) return { imported: [], failed: [], cancelled: true };
+  const files: ImportedFile[] = rawFiles.map((file) => ({
+    name: file.name,
+    size: file.size,
+    mime: file.type || 'application/octet-stream',
+    file,
+    path: (file as File & { path?: string }).path,
+  }));
+  const outcomes = await Promise.all(
+    files.map(async (file) => {
+      try {
+        return { file, asset: await importOneFile(file), message: undefined as string | undefined };
+      } catch (error) {
+        return { file, asset: undefined, message: error instanceof Error ? error.message : String(error) };
+      }
+    }),
+  );
+  return {
+    imported: outcomes.filter((o) => o.asset).map((o) => o.asset!),
+    failed: outcomes.filter((o) => o.message).map((o) => ({ name: o.file.name, message: o.message! })),
+    cancelled: false,
+  };
+}

@@ -1,0 +1,38 @@
+/* ---------------------------------------------------------------------------
+ * In-editor export sheet (editor/ExportModal.tsx).
+ *
+ * The panel itself lives in src/ui/screens/exportScreen.css and is shared with
+ * the standalone Export screen, so this file only tunes the dialog frame. All
+ * colours come from the warm Mitti token set — no hard-coded hues.
+ * ------------------------------------------------------------------------- */
+
+.export-modal {
+  max-width: 760px;
+}
+
+/* The shared panel owns its own rhythm; let it use the full sheet width. */
+.export-modal .mm-dialog__body {
+  padding: 0;
+}
+
+.export-modal .exppanel {
+  padding: var(--space-5);
+}
+
+.export-modal .exppanel__grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.export-modal .expcard {
+  padding: var(--space-4);
+}
+
+@media (max-width: 620px) {
+  .export-modal .exppanel {
+    padding: var(--space-4);
+  }
+  .export-modal .exppreset-grid {
+    grid-template-columns: 1fr;
+  }
+}
