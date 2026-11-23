@@ -35,7 +35,7 @@ import {
   IconWand,
 } from '@/ui/icons';
 import { setMarkers as writeMarkers, useEditorStore } from '@/core/store';
-import { newId } from '@/core/project';
+import { newId, projectDuration } from '@/core/project';
 import { parseEditPlan } from '@/core/schema';
 import { applyGrade } from '@/core/render/grade';
 import { VIBES } from '@/core/catalog/vibes';
@@ -51,7 +51,74 @@ import { createTranscriber } from '@/ai/analysis/transcript';
 import { readSourceBytes, sourceForAsset } from '@/media/source';
 import { DEFAULT_CAPTION_STYLE, type CaptionCue, type EditPlan } from '@/core/types';
 import { OFFLINE_DIRECTOR_NOTE, planOfflineDirector } from './aiDirectorOffline';
+import { runMotionCompiler } from '@/ai/motionCompiler';
+import type { MotionCompilerProgress, MotionCompilerResult, MotionReelAspect } from '@/ai/motionCompiler';
+import { isAiError } from '@/ai/errors';
 import './AiDirectorPanel.css';
+
+/** The compiler's target aspect, derived from the real sequence settings. */
+function aspectForProject(width: number, height: number): MotionReelAspect {
+  if (height > width) return '9:16';
+  if (Math.abs(width - height) <= Math.max(width, height) * 0.05) return '1:1';
+  return '16:9';
+}
+
+/**
+ * Turn a real provider failure into something a user can act on.
+ *
+ * The v3 contract is that the panel never hides behind "no usable key": every
+ * kind names the next step, and CLI diagnostics (missing binary, timeout) are
+ * surfaced verbatim instead of being flattened into one vague sentence.
+ */
+export function describeAiFailure(error: unknown): string {
+  if (!isAiError(error)) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const haystack = `${error.message} ${error.detail ?? ''}`;
+  const cliMissing = /not found|enoent|no such file|is not recognized|cannot find/i.test(haystack);
+  const timedOut = /timed out|timeout|etimedout/i.test(haystack);
+  const detail = error.detail ? ` — ${error.detail}` : '';
+
+  switch (error.kind) {
+    case 'config':
+      return cliMissing
+        ? `CLI binary not found on PATH — check Settings → AI Providers and the Binary field.${detail}`
+        : `No AI provider is configured yet — connect a free model or a local CLI in Settings → AI Providers.${detail}`;
+    case 'network':
+      return timedOut
+        ? `The provider timed out. A local CLI model may need a longer timeout, or the connection is unreachable.${detail}`
+        : `Could not reach the provider — check the connection, base URL or firewall. A local CLI works offline.${detail}`;
+    case 'auth':
+      return `The provider rejected the key (missing, revoked or wrong project). Update it in Settings → AI Providers.${detail}`;
+    case 'invalid':
+      return `The model returned output the planner could not use (unparseable plan, unknown model or bad request). Retry or pick another model.${detail}`;
+    case 'rate-limit':
+      return `The provider is rate limiting requests — wait a moment or switch provider.${detail}`;
+    case 'server':
+      return `The provider had a server error — retry, or switch to a local CLI model.${detail}`;
+    case 'aborted':
+      return 'Cancelled.';
+    case 'unsupported':
+      return `This provider cannot run that request through its current transport.${detail}`;
+    default:
+      return `${error.message}${detail}`;
+  }
+}
+
+/** Stage labels for the 4-stage motion compiler progress readout. */
+const REEL_STAGES: ReadonlyArray<{ id: MotionCompilerProgress['stage']; label: string }> = [
+  { id: 'beat-sheet', label: 'Beat sheet' },
+  { id: 'theme', label: 'Design tokens' },
+  { id: 'scenes', label: 'Scene scripts' },
+  { id: 'validate', label: 'Frame verification & self-repair' },
+];
+
+function reelStageIndex(stage: MotionCompilerProgress['stage']): number {
+  if (stage === 'repair') return 3;
+  if (stage === 'done') return REEL_STAGES.length;
+  const found = REEL_STAGES.findIndex((entry) => entry.id === stage);
+  return found < 0 ? 0 : found;
+}
 
 export interface AiDirectorPanelProps {
   playhead: number;
@@ -243,6 +310,12 @@ export function AiDirectorPanel({
   const [lastApplied, setLastApplied] = useState<AppliedSummary | null>(null);
   const [clipTargetSec, setClipTargetSec] = useState('30');
   const [tightness, setTightness] = useState('tight');
+  // Blank-project mode: an empty timeline (or an explicit choice) compiles a
+  // motion reel instead of trying to plan an edit over footage that isn't there.
+  const [reelMode, setReelMode] = useState(false);
+  const [reelDuration, setReelDuration] = useState(15);
+  const [reelProgress, setReelProgress] = useState<MotionCompilerProgress | null>(null);
+  const [reelResult, setReelResult] = useState<MotionCompilerResult | null>(null);
   const [vibeId, setVibeId] = useState<string>(VIBES[0]?.id ?? '');
   const [intensity, setIntensity] = useState('0.75');
 
@@ -293,6 +366,52 @@ export function AiDirectorPanel({
     if (offline.beats.length > 0) onBeats?.(offline.beats);
   };
 
+  /**
+   * Blank-project path: compile a complete motion reel through the 4-stage
+   * compiler. Zero media, zero clips and zero API key are all fine — the
+   * compiler degrades to its deterministic Scene-DSL fallback instead of
+   * failing, so this can never dead-end.
+   */
+  const runReel = async (text: string) => {
+    setReelResult(null);
+    setReelProgress({ stage: 'beat-sheet', progress: 0, detail: 'Stage 1: Beat sheet' });
+    try {
+      const compiled = await runMotionCompiler(
+        {
+          prompt: text,
+          durationSec: reelDuration,
+          aspect: aspectForProject(project.settings.width, project.settings.height),
+          engine: 'auto',
+          context: {
+            hasFootage: hasVisualMedia,
+            existingDurationSec: project.clips.length > 0 ? projectDuration(project) : undefined,
+            mediaLabels: project.media.slice(0, 8).map((asset) => asset.name),
+            notes: `Project "${project.name || 'Untitled'}" · ${fps}fps timeline`,
+          },
+        },
+        { onProgress: (next) => setReelProgress(next) },
+      );
+
+      const applied = applyOps('Generate motion reel', compiled.ops);
+      setReelResult(compiled);
+      setReelProgress({ stage: 'done', progress: 1, detail: 'Reel ready' });
+      if (compiled.beatSheet.scenes.length > 0) {
+        onBeats?.(compiled.beatSheet.scenes.map((scene) => scene.start));
+      }
+      if (!applied.changed) {
+        setNotice('The reel compiled but the timeline rejected its clips — see the warnings below.');
+        return;
+      }
+      toast({
+        message: `Added ${compiled.ops.length} scene${compiled.ops.length === 1 ? '' : 's'} — undo once to remove the reel.`,
+        tone: 'success',
+      });
+    } catch (error) {
+      setReelProgress(null);
+      setNotice(describeAiFailure(error));
+    }
+  };
+
   const generate = async (raw: string) => {
     const text = raw.trim();
     if (!text) {
@@ -303,8 +422,13 @@ export function AiDirectorPanel({
     setPreview(null);
     setBusy('generate');
     try {
-      // The provider is only used when it is genuinely usable and there is real
-      // footage to plan; otherwise the local Film Grammar answers immediately.
+      // A blank project (or an explicit "motion reel" choice) has no footage to
+      // plan an edit over, so the 4-stage compiler answers instead. Projects
+      // that do have visual media keep the edit-planning flow unchanged.
+      if (reelMode || needsFootage) {
+        await runReel(text);
+        return;
+      }
       if (aiReady && hasVisualMedia) {
         const result = await runner.run({ project, prompt: text, mode: 'auto-edit' });
         if (result) {
@@ -358,8 +482,15 @@ export function AiDirectorPanel({
     }
     appliedPrompt.current = initialPrompt;
     setPrompt(initialPrompt);
-    if (promptNonce !== undefined && promptNonce > 0) runPromptRef.current(initialPrompt);
-  }, [initialPrompt, promptNonce]);
+    if (promptNonce !== undefined && promptNonce > 0 && hasVisualMedia) {
+      // A brief carried from Home only auto-runs when there IS footage to plan
+      // over. On a blank project the reel waits for an explicit press of
+      // "Generate motion reel" — the user reviews it before anything changes,
+      // and the monitor keeps its import affordance instead of being covered by
+      // generated clips the user never asked for.
+      runPromptRef.current(initialPrompt);
+    }
+  }, [initialPrompt, promptNonce, hasVisualMedia]);
 
   const promptRef = useRef('');
   useEffect(() => {
@@ -368,12 +499,12 @@ export function AiDirectorPanel({
 
   // Defence in depth: when the provider turns out to be unusable at call time
   // (stale readiness, a key removed in another tab) the user must not dead-end
-  // on an auth/config alert — swap it for the local Film Grammar plan.
+  // on an auth/config alert — name the real problem, then offer the local plan.
   useEffect(() => {
     const error = runner.error;
     if (!error) return;
     if (error.kind !== 'auth' && error.kind !== 'config') return;
-    setNotice('No usable AI key — built a local Film Grammar plan instead.');
+    setNotice(`${describeAiFailure(error)} Meanwhile, here is the offline Film Grammar plan.`);
     void showOfflinePlan(promptRef.current.trim() || 'Cut this into a concise sequence.');
   }, [runner.error]);
 
@@ -687,6 +818,14 @@ export function AiDirectorPanel({
   ];
 
   const busyGenerating = busy === 'generate' || runner.status === 'planning';
+  // A blank project has nothing to plan an edit over, so the motion-reel
+  // compiler is the honest default there; the toggle lets a project with
+  // footage ask for a reel anyway.
+  const reelPreferred = reelMode || needsFootage;
+  const reelPercent = Math.round((reelProgress?.progress ?? 0) * 100);
+  const reelActiveStage = reelProgress
+    ? Math.min(reelStageIndex(reelProgress.stage), REEL_STAGES.length - 1)
+    : -1;
 
   return (
     <div className="panelstack aidirector">
@@ -756,8 +895,8 @@ export function AiDirectorPanel({
         <div className="aidirector__notice" role="status">
           <IconInfo size={14} />
           <p>
-            No clips yet — drop video or photos onto the monitor or timeline, or use Import. Your prompt is kept, and
-            the 1-click actions light up as soon as there is footage.
+            No footage yet — describe a reel and the motion compiler writes it from scratch (code or Scene DSL, no
+            media needed). The footage actions light up once there is something on the timeline.
           </p>
         </div>
       ) : null}
@@ -765,10 +904,12 @@ export function AiDirectorPanel({
       {tab === 'direct' ? (
         <>
           <Field
-            label="Describe your edit"
+            label={reelPreferred ? 'Describe the reel' : 'Describe your edit'}
             htmlFor="aidirector-prompt"
             hint={
-              aiReady
+              reelPreferred
+                ? 'No footage needed. The compiler writes the scenes, verifies every frame, then adds one undoable reel.'
+                : aiReady
                 ? 'The model plans first — nothing is applied without your review.'
                 : OFFLINE_DIRECTOR_NOTE
             }
@@ -782,6 +923,45 @@ export function AiDirectorPanel({
             />
           </Field>
 
+          <div className="chips" role="radiogroup" aria-label="What should the AI make">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!reelPreferred}
+              disabled={needsFootage}
+              className={`chip ${!reelPreferred ? 'is-checked' : ''}`.trim()}
+              onClick={() => setReelMode(false)}
+            >
+              Edit footage
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={reelPreferred}
+              className={`chip ${reelPreferred ? 'is-checked' : ''}`.trim()}
+              onClick={() => setReelMode(true)}
+            >
+              Motion reel (code / scene)
+            </button>
+          </div>
+
+          {reelPreferred ? (
+            <div className="chips" role="radiogroup" aria-label="Reel duration">
+              {[10, 15, 30, 45, 60].map((seconds) => (
+                <button
+                  key={seconds}
+                  type="button"
+                  role="radio"
+                  aria-checked={reelDuration === seconds}
+                  className={`chip ${reelDuration === seconds ? 'is-checked' : ''}`.trim()}
+                  onClick={() => setReelDuration(seconds)}
+                >
+                  {seconds}s
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           <div className="aidirector__row">
             <Button
               variant="primary"
@@ -790,7 +970,7 @@ export function AiDirectorPanel({
               disabled={busyGenerating}
               onClick={() => void generate(prompt)}
             >
-              {busyGenerating ? 'Generating…' : 'Generate Edit'}
+              {busyGenerating ? 'Generating…' : reelPreferred ? 'Generate motion reel' : 'Generate Edit'}
             </Button>
             {runner.status === 'planning' ? (
               <Button variant="ghost" size="sm" onClick={runner.cancel}>
@@ -804,10 +984,48 @@ export function AiDirectorPanel({
             ) : null}
           </div>
 
+          {reelProgress ? (
+            <div className="aidirector__notice" role="status">
+              <IconInfo size={14} />
+              <p>
+                {reelProgress.detail ?? 'Compiling'}
+                {reelProgress.stage !== 'done' ? ` · ${reelPercent}%` : ''}
+                {reelProgress.stage !== 'done' && reelActiveStage >= 0
+                  ? ` · Stage ${reelActiveStage + 1}/${REEL_STAGES.length}: ${REEL_STAGES[reelActiveStage].label}`
+                  : ''}
+              </p>
+            </div>
+          ) : null}
+
+          {reelResult ? (
+            <div className="aidirector__plan">
+              <div className="aidirector__plan-head">
+                <span className="t-eyebrow">Compiled reel</span>
+                <span className="t-mono">{reelResult.engine}</span>
+              </div>
+              <p className="aidirector__plan-summary">{reelResult.title}</p>
+              <p className="aidirector__hint">
+                {reelResult.scenes.length} scenes · {reelResult.providerSummary}
+                {reelResult.fallbackScenes > 0
+                  ? ` · ${reelResult.fallbackScenes} from the deterministic DSL fallback`
+                  : ' · every scene verified'}
+              </p>
+              {reelResult.warnings.length > 0 ? (
+                <ul className="aidirector__notes">
+                  {reelResult.warnings.slice(0, 4).map((warning) => (
+                    <li key={warning} className="t-mono">
+                      {warning}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
           {runner.error ? (
             <div className="aidirector__issue" role="alert">
               <p className="aidirector__issue-title">{runner.error.kind}</p>
-              <p className="aidirector__issue-body">{runner.error.message}</p>
+              <p className="aidirector__issue-body">{describeAiFailure(runner.error)}</p>
               <Button variant="secondary" size="sm" onClick={() => void generateOffline()}>
                 Build this edit offline
               </Button>

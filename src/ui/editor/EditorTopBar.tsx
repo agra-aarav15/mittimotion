@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Button, IconButton, Menu, Tooltip, useToast } from '@/ui/primitives';
 import { useEditorStore } from '@/core/store';
+import { BrandMark } from '@/ui/brand/BrandMark';
 import { shortcutHint } from '@/ui/shell/ScreenChrome';
 import {
   IconCheck,
@@ -127,6 +128,7 @@ export function EditorTopBar({
   return (
     <header className="edtop etb">
       <div className="etb__left">
+        <BrandMark size={26} />
         <Tooltip label="Projects" side="bottom">
           <IconButton
             label="Back to projects"

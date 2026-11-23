@@ -11,6 +11,11 @@ dist/
 release/
 *.local
 
+# android signing material — never commit keys or their passwords
+android/keystore.properties
+*.jks
+*.keystore
+
 # capacitor / android
 android/.gradle/
 android/build/

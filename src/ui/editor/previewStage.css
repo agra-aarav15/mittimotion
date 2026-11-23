@@ -85,3 +85,27 @@
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
+
+@media (max-height: 460px) {
+  .edstage__dropcard {
+    padding: 4px 12px;
+  }
+  .edstage__dropcard-inner {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 560px;
+    padding: 8px 14px;
+    gap: 8px 12px;
+  }
+  .edstage__dropcard-icon,
+  .edstage__dropcard-hint {
+    display: none;
+  }
+  .edstage__dropcard-title {
+    font-size: 13px;
+  }
+  .edstage__dropcard-actions {
+    margin-top: 0;
+  }
+}

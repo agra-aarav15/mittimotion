@@ -260,6 +260,179 @@ export interface CaptionStyle {
   uppercase: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// Programmatic motion studio: Mode 1 declarative Scene Graph DSL and
+// Mode 2 multi-file Code-Script SDK. Both render through the same
+// MotionDrawer -> Compositor path so preview and export are pixel-identical.
+// ---------------------------------------------------------------------------
+
+/** Template id of the declarative JSON scene graph engine (Mode 1). */
+export const CUSTOM_SCENE_TEMPLATE_ID = 'custom-scene-dsl';
+/** Template id of the multi-file JavaScript code-script engine (Mode 2). */
+export const CUSTOM_SCRIPT_TEMPLATE_ID = 'custom-code-script';
+
+export type MotionParamType = 'text' | 'number' | 'color' | 'boolean' | 'select';
+
+/** One editor-exposed parameter of a generated scene or script module. */
+export interface MotionParamSchema {
+  key: string;
+  label: string;
+  type: MotionParamType;
+  default: string | number | boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: string[];
+}
+
+/** A keyframed camera / animatable channel sample. */
+export interface MotionCameraKey {
+  t: number;
+  v: number;
+  ease?: EaseName;
+}
+
+/**
+ * Camera rig of a scene. Every channel is optional; a missing channel keeps the
+ * neutral value (zoom 1, x 0, y 0, rotation 0).
+ */
+export interface MotionCameraTrack {
+  zoom?: MotionCameraKey[];
+  x?: MotionCameraKey[];
+  y?: MotionCameraKey[];
+  rotation?: MotionCameraKey[];
+  /** Damped additive shake, active between `start` and `end` seconds. */
+  shake?: { intensity: number; frequency?: number; start?: number; end?: number };
+}
+
+/** Every layer kind the Mode 1 renderer understands. */
+export type MotionSceneLayerKind =
+  | 'background'
+  | 'gridBackground'
+  | 'particleField'
+  | 'kineticText'
+  | 'bentoCard'
+  | 'codeBlock'
+  | 'terminalWindow'
+  | 'barChart'
+  | 'lineChart'
+  | 'counter'
+  | 'badge'
+  | 'vectorShape'
+  | 'arrowCallout'
+  | 'deviceMockup'
+  | 'cursorClick';
+
+export type MotionSceneEnterType =
+  | 'springPop'
+  | 'slideUp'
+  | 'slideDown'
+  | 'slideLeft'
+  | 'slideRight'
+  | 'wipe'
+  | 'typewriter'
+  | 'blurIn'
+  | 'fade';
+
+export type MotionSceneExitType = 'fade' | 'slideDown' | 'slideUp' | 'scaleOut';
+
+export interface MotionSceneEnter {
+  type: MotionSceneEnterType;
+  duration?: number;
+  delay?: number;
+  stagger?: number;
+  stiffness?: number;
+  damping?: number;
+  mass?: number;
+}
+
+export interface MotionSceneExit {
+  type: MotionSceneExitType;
+  duration?: number;
+}
+
+/**
+ * One animated layer. Geometry is in the scene's design space: `x`/`y` are
+ * normalized offsets from the centre of the frame and `width`/`height` are
+ * normalized fractions of the frame, so a spec is resolution independent.
+ */
+export interface MotionSceneLayer {
+  id: string;
+  kind: MotionSceneLayerKind;
+  /** Seconds relative to the start of the scene. */
+  start: number;
+  /** Seconds. */
+  duration: number;
+  x?: number;
+  y?: number;
+  /** normalized 0..1 of frame width */
+  width?: number;
+  /** normalized 0..1 of frame height */
+  height?: number;
+  scale?: number;
+  /** degrees */
+  rotation?: number;
+  opacity?: number;
+  enter?: MotionSceneEnter;
+  exit?: MotionSceneExit;
+  /** Kind-specific props, validated per kind with safe fallbacks. */
+  props: Record<string, unknown>;
+}
+
+/** Art direction shared by every scene of a reel. */
+export interface MotionSceneTheme {
+  bgPrimary: string;
+  bgSecondary: string;
+  surface: string;
+  border: string;
+  textPrimary: string;
+  textMuted: string;
+  accent: string;
+  accentBright: string;
+  fontDisplay?: string;
+  fontBody?: string;
+  fontMono?: string;
+}
+
+/** Mode 1 payload: a complete, declarative, validated scene graph. */
+export interface MotionSceneSpec {
+  version: 1;
+  title: string;
+  theme: MotionSceneTheme;
+  camera?: MotionCameraTrack;
+  layers: MotionSceneLayer[];
+  paramSchema?: MotionParamSchema[];
+}
+
+export type MotionScriptFileRole = 'theme' | 'helpers' | 'scene' | 'entry';
+
+/** One source file of a Mode 2 module. */
+export interface MotionScriptFile {
+  /** e.g. 'theme.js', 'helpers.js', 'scenes/scene1.js', 'masterComposition.js' */
+  path: string;
+  role: MotionScriptFileRole;
+  code: string;
+}
+
+/** Beat metadata used for timeline markers / scene splitting. */
+export interface MotionScriptScene {
+  id: string;
+  title: string;
+  start: number;
+  duration: number;
+}
+
+/** Mode 2 payload: a coordinated multi-file JavaScript module. */
+export interface MotionScriptModule {
+  version: 1;
+  title: string;
+  /** Path of the entry file, e.g. 'masterComposition.js'. */
+  entry: string;
+  files: MotionScriptFile[];
+  paramSchema?: MotionParamSchema[];
+  scenes?: MotionScriptScene[];
+}
+
 export interface MotionInstance {
   templateId: string;
   params: Record<string, string | number | boolean>;
@@ -267,6 +440,10 @@ export interface MotionInstance {
   out: EaseName;
   /** template-specific style overrides */
   style?: Record<string, string | number | boolean>;
+  /** Mode 1 payload (templateId 'custom-scene-dsl'). */
+  sceneSpec?: MotionSceneSpec;
+  /** Mode 2 payload (templateId 'custom-code-script'). */
+  scriptModule?: MotionScriptModule;
 }
 
 export type ClipKind = 'video' | 'image' | 'audio' | 'text' | 'shape' | 'caption' | 'motion';
@@ -627,6 +804,12 @@ export interface AddMotionOp {
   duration: number;
   params?: Record<string, string | number | boolean>;
   trackId?: string;
+  /** Mode 1 declarative scene graph (templateId 'custom-scene-dsl'). */
+  sceneSpec?: MotionSceneSpec;
+  /** Mode 2 multi-file code module (templateId 'custom-code-script'). */
+  scriptModule?: MotionScriptModule;
+  /** Optional clip label; falls back to the spec/module title, then templateId. */
+  label?: string;
 }
 
 export interface AddCaptionsOp {

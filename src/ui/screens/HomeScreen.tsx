@@ -16,6 +16,7 @@ import { deleteProjectFromLibrary, LIBRARY_UPDATED_EVENT, listProjects } from '@
 import { AUTOSAVE_KEY } from '@/core/persist';
 import { persistLiveProject } from '@/core/persistLive';
 import type { MediaAsset, Project } from '@/core/types';
+import { BrandMark } from '@/ui/brand/BrandMark';
 import { ProjectCard } from './homeProjectCard';
 import './screens.css';
 import './HomeScreen.css';
@@ -174,7 +175,7 @@ export default function HomeScreen({
     <div className="launch">
       <header className="launch__bar">
         <span className="launch__brand">
-          <MittiMark />
+          <BrandMark size="lg" animated />
           <span className="launch__word">MittiMotion</span>
           <span className="launch__ver">v3</span>
         </span>
@@ -303,14 +304,5 @@ export default function HomeScreen({
         </footer>
       </main>
     </div>
-  );
-}
-
-function MittiMark() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 17.6V6.4l5.4 5.2L14.8 6.4v11.2" />
-      <path d="M17 4.4h2.6v2.6M17 19.6h2.6v-2.6" strokeWidth="1.2" opacity="0.55" />
-    </svg>
   );
 }

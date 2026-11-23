@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
+import { BrandMark } from '@/ui/brand/BrandMark';
 import './shell.css';
 
 /**
@@ -33,7 +34,7 @@ export function ScreenChrome({
     <div className="mm-screen">
       <header className="mm-screen__bar">
         <button className="mm-brand" type="button" onClick={onOpenLibrary} aria-label="MittiMotion — library">
-          <MittiMarkSmall />
+          <BrandMark size="sm" />
           <span className="mm-brand__word">MittiMotion</span>
           <span className="mm-brand__ver t-mono">v2</span>
         </button>
@@ -72,15 +73,6 @@ export function ScreenChrome({
       </header>
       <main className="mm-screen__main">{children}</main>
     </div>
-  );
-}
-
-function MittiMarkSmall() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 17.6V6.4l5.4 5.2L14.8 6.4v11.2" />
-      <path d="M17 4.4h2.6v2.6M17 19.6h2.6v-2.6" strokeWidth="1.2" opacity="0.55" />
-    </svg>
   );
 }
 

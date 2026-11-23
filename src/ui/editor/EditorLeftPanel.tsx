@@ -28,6 +28,8 @@ import {
   LayoutsBrowser,
 } from './panels';
 import { AiDirectorPanel } from './panels/AiDirectorPanel';
+import { MotionReelStudioPanel } from './panels/MotionReelStudioPanel';
+import { CodeStudioPanel } from './panels/CodeStudioPanel';
 import { REAL_TRANSITIONS } from './panels/TransitionsPanel';
 import { setMarkers, useEditorStore } from '@/core/store';
 import './editor.css';
@@ -41,7 +43,7 @@ import './dock.css';
 export type EditorPanelId = 'media' | 'ai' | 'audio' | 'text' | 'effects' | 'motion';
 
 /** Workspace ids the v2 rail used. Accepted, mapped, never rendered. */
-export type LegacyEditorPanelId = 'titles' | 'captions' | 'transitions' | 'elements' | 'split';
+export type LegacyEditorPanelId = 'titles' | 'captions' | 'transitions' | 'elements' | 'split' | 'code';
 
 export type AnyEditorPanelId = EditorPanelId | LegacyEditorPanelId;
 
@@ -51,6 +53,10 @@ const LEGACY_PANEL_IDS: readonly LegacyEditorPanelId[] = [
   'transitions',
   'elements',
   'split',
+  // Not a v2 id: a stable alias for the Motion workspace's Code Studio sub-pill,
+  // so an external caller (e.g. the Inspector's "Edit in Code Studio" button)
+  // can address that tab without depending on the sub-pill state.
+  'code',
 ];
 
 function isLegacyPanelId(id: AnyEditorPanelId): id is LegacyEditorPanelId {
@@ -78,6 +84,8 @@ const SUB_TABS: Record<EditorPanelId, DockSubTab[]> = {
     { id: 'looks', label: 'Color Looks' },
   ],
   motion: [
+    { id: 'reel-studio', label: 'AI Reel Studio' },
+    { id: 'code-studio', label: 'Code Studio' },
     { id: 'motion', label: 'Motion Templates' },
     { id: 'elements', label: 'Shapes & Elements' },
     { id: 'layouts', label: 'Split Layouts' },
@@ -91,7 +99,7 @@ const DEFAULT_SUB: Record<EditorPanelId, string> = {
   audio: '',
   text: 'titles',
   effects: 'effects',
-  motion: 'motion',
+  motion: 'reel-studio',
 };
 
 /** Full workspace names, for the drawer header. */
@@ -110,6 +118,7 @@ const LEGACY_TARGETS: Record<LegacyEditorPanelId, { primary: EditorPanelId; sub:
   transitions: { primary: 'effects', sub: 'transitions' },
   elements: { primary: 'motion', sub: 'elements' },
   split: { primary: 'motion', sub: 'layouts' },
+  code: { primary: 'motion', sub: 'code-studio' },
 };
 
 /**
@@ -280,7 +289,9 @@ export function EditorLeftPanel({
                 ? ELEMENTS.length
                 : activeSub === 'layouts'
                   ? LAYOUTS.length
-                  : motionCount
+                  : activeSub === 'motion'
+                    ? motionCount
+                    : undefined
               : undefined;
 
   return (
@@ -428,6 +439,20 @@ export function EditorLeftPanel({
               });
             }}
           />
+        ) : null}
+
+        {primary === 'motion' && activeSub === 'reel-studio' ? (
+          <MotionReelStudioPanel
+            playhead={playhead}
+            fps={fps}
+            initialPrompt={aiPrompt?.text}
+            promptNonce={aiPrompt?.nonce}
+            onOpenCodeStudio={() => selectSub('code-studio')}
+          />
+        ) : null}
+
+        {primary === 'motion' && activeSub === 'code-studio' ? (
+          <CodeStudioPanel playhead={playhead} fps={fps} onOpenReelStudio={() => selectSub('reel-studio')} />
         ) : null}
 
         {primary === 'motion' && activeSub === 'motion' ? <MotionPanel onOpenMotionStudio={onOpenMotionStudio} /> : null}

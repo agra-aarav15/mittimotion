@@ -218,12 +218,154 @@ const captionStyleSchema = z.object({
   uppercase: z.boolean(),
 });
 
+const motionParamSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  type: z.enum(['text', 'number', 'color', 'boolean', 'select']),
+  default: z.union([z.string(), z.number(), z.boolean()]),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  step: z.number().optional(),
+  options: z.array(z.string()).optional(),
+});
+
+const cameraKeySchema = z.object({ t: z.number(), v: z.number(), ease: easeSchema.optional() });
+
+const cameraTrackSchema = z.object({
+  zoom: z.array(cameraKeySchema).optional(),
+  x: z.array(cameraKeySchema).optional(),
+  y: z.array(cameraKeySchema).optional(),
+  rotation: z.array(cameraKeySchema).optional(),
+  shake: z
+    .object({
+      intensity: z.number(),
+      frequency: z.number().optional(),
+      start: z.number().optional(),
+      end: z.number().optional(),
+    })
+    .optional(),
+});
+
+const sceneEnterSchema = z.object({
+  type: z.enum([
+    'springPop',
+    'slideUp',
+    'slideDown',
+    'slideLeft',
+    'slideRight',
+    'wipe',
+    'typewriter',
+    'blurIn',
+    'fade',
+  ]),
+  duration: z.number().optional(),
+  delay: z.number().optional(),
+  stagger: z.number().optional(),
+  stiffness: z.number().optional(),
+  damping: z.number().optional(),
+  mass: z.number().optional(),
+});
+
+const sceneExitSchema = z.object({
+  type: z.enum(['fade', 'slideDown', 'slideUp', 'scaleOut']),
+  duration: z.number().optional(),
+});
+
+const sceneLayerSchema = z.object({
+  id: z.string(),
+  kind: z.enum([
+    'background',
+    'gridBackground',
+    'particleField',
+    'kineticText',
+    'bentoCard',
+    'codeBlock',
+    'terminalWindow',
+    'barChart',
+    'lineChart',
+    'counter',
+    'badge',
+    'vectorShape',
+    'arrowCallout',
+    'deviceMockup',
+    'cursorClick',
+  ]),
+  start: z.number(),
+  duration: z.number(),
+  x: z.number().optional(),
+  y: z.number().optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  scale: z.number().optional(),
+  rotation: z.number().optional(),
+  opacity: z.number().optional(),
+  enter: sceneEnterSchema.optional(),
+  exit: sceneExitSchema.optional(),
+  props: z.record(z.unknown()),
+});
+
+const sceneThemeSchema = z.object({
+  bgPrimary: z.string(),
+  bgSecondary: z.string(),
+  surface: z.string(),
+  border: z.string(),
+  textPrimary: z.string(),
+  textMuted: z.string(),
+  accent: z.string(),
+  accentBright: z.string(),
+  fontDisplay: z.string().optional(),
+  fontBody: z.string().optional(),
+  fontMono: z.string().optional(),
+});
+
+/**
+ * Mode 1 payload. Bounds mirror src/core/programmatic.ts: a project file may
+ * carry a scene graph, but never an unbounded one. `version` is lenient on
+ * purpose — the command layer repairs it to the literal 1 it stores.
+ */
+const sceneSpecSchema = z.object({
+  version: z.number().optional(),
+  title: z.string(),
+  theme: sceneThemeSchema,
+  camera: cameraTrackSchema.optional(),
+  layers: z.array(sceneLayerSchema).max(400),
+  paramSchema: z.array(motionParamSchema).max(128).optional(),
+});
+
+const scriptFileSchema = z.object({
+  path: z.string(),
+  role: z.enum(['theme', 'helpers', 'scene', 'entry']),
+  code: z.string().max(400_000),
+});
+
+/** Mode 2 payload: a coordinated multi-file JavaScript module. */
+const scriptModuleSchema = z.object({
+  version: z.number().optional(),
+  title: z.string(),
+  entry: z.string(),
+  files: z.array(scriptFileSchema).max(128),
+  paramSchema: z.array(motionParamSchema).max(128).optional(),
+  scenes: z
+    .array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        start: z.number(),
+        duration: z.number(),
+      }),
+    )
+    .max(400)
+    .optional(),
+});
+
 const motionSchema = z.object({
   templateId: z.string(),
   params: z.record(z.union([z.string(), z.number(), z.boolean()])),
   in: easeSchema,
   out: easeSchema,
   style: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+  sceneSpec: sceneSpecSchema.nullable().optional(),
+  scriptModule: scriptModuleSchema.nullable().optional(),
 });
 
 export const clipSchema = z.object({
@@ -379,6 +521,9 @@ const editOpSchema = z.discriminatedUnion('op', [
     duration: z.number().positive(),
     params: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
     trackId: z.string().optional(),
+    sceneSpec: sceneSpecSchema.nullable().optional(),
+    scriptModule: scriptModuleSchema.nullable().optional(),
+    label: z.string().optional(),
   }),
   z.object({
     op: z.literal('add_captions'),

@@ -19,6 +19,8 @@ import { progressBar } from './progress-bar';
 import { logoBug } from './logo-bug';
 import { beatFlash } from './beat-flash';
 import { freezeZoomCallout } from './freeze-zoom-callout';
+import { customSceneDsl } from './custom-scene-dsl';
+import { customCodeScript } from './custom-code-script';
 
 export {
   kineticTitle,
@@ -36,9 +38,19 @@ export {
   logoBug,
   beatFlash,
   freezeZoomCallout,
+  customSceneDsl,
+  customCodeScript,
 };
 
-/** All 15 templates, in designed order. */
+/**
+ * All templates, in designed order.
+ *
+ * The last two are the programmatic engines (Mode 1 Scene DSL, Mode 2 Code SDK).
+ * They are registered like any other template so preview, thumbnails and export
+ * resolve them through the same drawer; they only render when the clip carries
+ * its own generated `sceneSpec` / `scriptModule`, which is why the studio's
+ * template picker hides them (see `isBrowsableTemplate` in ../catalog).
+ */
 export const motionTemplates: MotionTemplate[] = [
   kineticTitle,
   lowerThird,
@@ -55,4 +67,6 @@ export const motionTemplates: MotionTemplate[] = [
   logoBug,
   beatFlash,
   freezeZoomCallout,
+  customSceneDsl,
+  customCodeScript,
 ];

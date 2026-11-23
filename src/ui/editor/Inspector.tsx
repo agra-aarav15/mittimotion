@@ -24,6 +24,7 @@ import type {
   Keyframe,
   Mask,
   MaskShape,
+  MotionParamSchema,
   RgbTriple,
   SpeedPoint,
   TrackAudio,
@@ -31,6 +32,7 @@ import type {
 import { resolveGrade, resolveTrackAudio } from '@/core/types';
 import { sampleKeyframes } from '@/core/keyframes';
 import { useEditorStore } from '@/core/store';
+import { getMotionCatalog } from '@/motion/catalog';
 import { buildSpeedRampTable, integrateRate } from '@/core/render/speed';
 import { LOOKS } from '@/core/catalog/looks';
 import {
@@ -41,6 +43,7 @@ import {
   IconRefresh,
   IconScissors,
   IconTrash,
+  IconWand,
 } from '@/ui/icons';
 import {
   ANIMATABLE_PROPS,
@@ -146,6 +149,8 @@ export interface InspectorProps {
   clip?: Clip;
   playhead: number;
   fps: number;
+  /** opens the Motion workspace's Code Studio for a programmatic scene */
+  onOpenCodeStudio?: () => void;
 }
 
 type TabId = 'video' | 'color' | 'speed' | 'animation' | 'audio' | 'mask';
@@ -197,7 +202,7 @@ const WHEELS: Array<{ key: 'lift' | 'gamma' | 'gain'; label: string; note: strin
  * related controls together; each tab remembers its own collapse state and the
  * strip reopens on the last tab you used.
  */
-export function Inspector({ clip, playhead, fps }: InspectorProps) {
+export function Inspector({ clip, playhead, fps, onOpenCodeStudio }: InspectorProps) {
   const { toast } = useToast();
   const project = useEditorStore((s) => s.project);
   const setClipProps = useEditorStore((s) => s.setClipProps);
@@ -415,6 +420,13 @@ export function Inspector({ clip, playhead, fps }: InspectorProps) {
         {tab === 'mask' ? (
           <MaskPanel clip={clip} setClipMask={setClipMask} setClipChroma={setClipChroma} />
         ) : null}
+
+        {/* Motion clips carry their own parameter schema (template params,
+            Scene-DSL paramSchema or a Code-SDK module paramSchema). It stays
+            visible on every tab so a motion clip is never a dead end. */}
+        {clip.motion ? (
+          <MotionParamsSection clip={clip} commit={commit} onOpenCodeStudio={onOpenCodeStudio} />
+        ) : null}
       </div>
 
       <footer className="edinspect__foot">
@@ -593,6 +605,237 @@ function NumberField({
         }}
       />
     </Field>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Motion graphics & parameters
+// ---------------------------------------------------------------------------
+
+/** Every parameter a motion clip exposes, from the most specific source first. */
+function motionParamSchema(clip: Clip): MotionParamSchema[] {
+  const motion = clip.motion;
+  if (!motion) return [];
+  const own = motion.scriptModule?.paramSchema ?? motion.sceneSpec?.paramSchema;
+  if (own && own.length > 0) return own;
+  const entry = getMotionCatalog().find((item) => item.id === motion.templateId);
+  return entry?.params ?? [];
+}
+
+/** `<input type="color">` only accepts `#rrggbb`; otherwise keep the swatch usable. */
+function safeHex(value: string): string {
+  return /^#[0-9a-f]{6}$/i.test(value) ? value : '#e07a4f';
+}
+
+function ParamTextField({
+  entry,
+  value,
+  onCommit,
+}: {
+  entry: MotionParamSchema;
+  value: string;
+  onCommit: (next: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  return (
+    <Field label={entry.label}>
+      <TextInput
+        value={draft}
+        aria-label={entry.label}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          if (draft !== value) onCommit(draft);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+      />
+    </Field>
+  );
+}
+
+/**
+ * Dynamic controls for whatever a motion clip declares: its template's params,
+ * a Scene-DSL `paramSchema`, or a Code-SDK module `paramSchema`. Every write is
+ * one `commit` — so one undo step, exactly like the rest of the Inspector.
+ */
+function MotionParamsSection({
+  clip,
+  commit,
+  onOpenCodeStudio,
+}: {
+  clip: Clip;
+  commit: (props: Partial<Clip>) => boolean;
+  onOpenCodeStudio?: () => void;
+}) {
+  const motion = clip.motion;
+  const schema = useMemo(() => motionParamSchema(clip), [clip]);
+  const [drafts, setDrafts] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    setDrafts({});
+  }, [clip.id]);
+
+  if (!motion) return null;
+
+  const programmatic = Boolean(motion.sceneSpec || motion.scriptModule);
+  const engineLabel = motion.scriptModule ? 'Code SDK' : motion.sceneSpec ? 'Scene DSL' : motion.templateId;
+
+  const setParam = (key: string, value: string | number | boolean) => {
+    commit({ motion: { ...motion, params: { ...motion.params, [key]: value } } });
+  };
+  const setEase = (edge: 'in' | 'out', value: EaseName) => {
+    commit({ motion: { ...motion, [edge]: value } });
+  };
+
+  return (
+    <InspectSection
+      id="motion.params"
+      title="Motion graphics & parameters"
+      meta={`${engineLabel} · ${schema.length} params`}
+    >
+      {schema.length === 0 ? (
+        <p className="isection__note">
+          This motion graphic declares no adjustable parameters. Its entrance, exit and timing are still editable below.
+        </p>
+      ) : null}
+
+      {schema.map((entry) => {
+        const raw = motion.params[entry.key];
+        const value = raw === undefined ? entry.default : raw;
+
+        if (entry.type === 'boolean') {
+          return (
+            <Toggle
+              key={entry.key}
+              checked={Boolean(value)}
+              label={entry.label}
+              onChange={(next) => setParam(entry.key, next)}
+            />
+          );
+        }
+
+        if (entry.type === 'select') {
+          return (
+            <Field key={entry.key} label={entry.label}>
+              <SelectInput
+                value={String(value)}
+                aria-label={entry.label}
+                onChange={(event) => setParam(entry.key, event.target.value)}
+              >
+                {(entry.options ?? []).map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </SelectInput>
+            </Field>
+          );
+        }
+
+        if (entry.type === 'color') {
+          return (
+            <Field key={entry.key} label={entry.label}>
+              <input
+                className="edinsp__color"
+                type="color"
+                value={safeHex(String(value))}
+                aria-label={entry.label}
+                onChange={(event) => setParam(entry.key, event.target.value)}
+              />
+            </Field>
+          );
+        }
+
+        if (entry.type === 'number') {
+          const min = entry.min ?? 0;
+          const max = entry.max ?? 1;
+          const step = entry.step ?? 0.01;
+          const numeric = typeof value === 'number' ? value : Number(value);
+          const current = Number.isFinite(numeric) ? numeric : min;
+          const shown = drafts[entry.key] ?? current;
+          return (
+            <ControlRow key={entry.key} label={entry.label} value={String(roundTo(shown, 3))}>
+              <Slider
+                ariaLabel={entry.label}
+                value={shown}
+                min={min}
+                max={max}
+                step={step}
+                onChange={(next) => setDrafts((all) => ({ ...all, [entry.key]: next }))}
+                onCommit={(next) => setParam(entry.key, next)}
+                hideValue
+              />
+            </ControlRow>
+          );
+        }
+
+        return (
+          <ParamTextField
+            key={entry.key}
+            entry={entry}
+            value={String(value)}
+            onCommit={(next) => setParam(entry.key, next)}
+          />
+        );
+      })}
+
+      <div className="ifields">
+        <Field label="In ease">
+          <SelectInput
+            value={motion.in}
+            aria-label="Entrance easing"
+            onChange={(event) => setEase('in', event.target.value as EaseName)}
+          >
+            {EASE_OPTIONS.map((ease) => (
+              <option key={ease.id} value={ease.id}>
+                {ease.label}
+              </option>
+            ))}
+          </SelectInput>
+        </Field>
+        <Field label="Out ease">
+          <SelectInput
+            value={motion.out}
+            aria-label="Exit easing"
+            onChange={(event) => setEase('out', event.target.value as EaseName)}
+          >
+            {EASE_OPTIONS.map((ease) => (
+              <option key={ease.id} value={ease.id}>
+                {ease.label}
+              </option>
+            ))}
+          </SelectInput>
+        </Field>
+      </div>
+
+      <p className="isection__note t-mono">
+        {formatUnits(clip.duration, 2, 's')} long · starts {formatDuration(clip.start)} · ends{' '}
+        {formatDuration(clip.start + clip.duration)}
+      </p>
+
+      {programmatic ? (
+        onOpenCodeStudio ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            block
+            iconLeft={<IconWand size={13} />}
+            onClick={onOpenCodeStudio}
+          >
+            Edit in Code Studio
+          </Button>
+        ) : (
+          <p className="isection__note">
+            This scene is programmatic — open Motion → Code Studio to edit its source, or edit its parameters here.
+          </p>
+        )
+      ) : null}
+    </InspectSection>
   );
 }
 

@@ -11,9 +11,14 @@
 .home {
   width: 100%;
   min-height: 100%;
-  padding: 0 40px;
+  /* Real visual viewport on Android; the safe-area rails keep content off the
+     curved edges of a full-bleed phone screen. */
+  min-height: 100dvh;
+  padding: 0 max(40px, env(safe-area-inset-left, 0px)) max(0px, env(safe-area-inset-bottom, 0px))
+    max(40px, env(safe-area-inset-right, 0px));
   background: var(--surface-1);
   box-sizing: border-box;
+  overflow-x: hidden;
 }
 
 .home__inner {
@@ -1142,7 +1147,7 @@
 /* ------------------------- responsive breakpoints ------------------------ */
 @media (max-width: 1280px) {
   .home {
-    padding: 0 24px;
+    padding: 0 max(24px, env(safe-area-inset-left, 0px));
   }
 
   .home__startgrid {
@@ -1193,7 +1198,17 @@
 
 @media (max-width: 720px) {
   .home {
-    padding: 0 16px;
+    padding: 0 16px env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Every multi-column studio grid collapses to one column: a 390px screen has
+     no room for a 360px rail beside anything. */
+  .home__startgrid,
+  .home__templategrid,
+  .home__aspects,
+  .projgrid,
+  .home__projrow.projrow {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .home__toolbar-right {
@@ -1202,10 +1217,6 @@
 
   .home__searchbox {
     width: 100%;
-  }
-
-  .home__projrow.projrow {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .home__projrow .home__projactions {

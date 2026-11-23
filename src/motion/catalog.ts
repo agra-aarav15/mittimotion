@@ -13,6 +13,27 @@ import type {
   MotionTemplateSummary,
 } from './types';
 import { motionRegistry, type MotionTemplateRegistry } from './registry';
+import { CUSTOM_SCENE_TEMPLATE_ID, CUSTOM_SCRIPT_TEMPLATE_ID } from '../core/types';
+
+/**
+ * Template ids that are *engines*, not browsable presets.
+ *
+ * `custom-scene-dsl` and `custom-code-script` only render when the clip carries
+ * its own generated payload (`sceneSpec` / `scriptModule`), so adding one from
+ * the Motion template picker would insert an empty graphic. They stay in the
+ * registry — the compositor, the exporter and the AI prompt must be able to
+ * address them — but the studio picker (and the AI-facing browse catalog) hides
+ * them: the AI Reel Studio and Code Studio are their entry points.
+ */
+export const PROGRAMMATIC_TEMPLATE_IDS: readonly string[] = [
+  CUSTOM_SCENE_TEMPLATE_ID,
+  CUSTOM_SCRIPT_TEMPLATE_ID,
+];
+
+/** True when a template can be inserted from the studio picker by itself. */
+export function isBrowsableTemplate(template: MotionTemplate): boolean {
+  return !PROGRAMMATIC_TEMPLATE_IDS.includes(template.id);
+}
 
 export interface MotionCatalogParam {
   key: string;
@@ -67,7 +88,7 @@ function toEntry(template: MotionTemplate): MotionCatalogEntry {
 
 /** Full catalog, in registry (design) order. Safe to JSON.stringify. */
 export function getMotionCatalog(registry: RegistryLike = motionRegistry): MotionCatalogEntry[] {
-  return registry.list().map(toEntry);
+  return registry.list().filter(isBrowsableTemplate).map(toEntry);
 }
 
 export function getMotionCatalogEntry(
@@ -98,6 +119,7 @@ export function getMotionCatalogByCategory(
 ): Partial<Record<MotionCategory, MotionCatalogEntry[]>> {
   const grouped: Partial<Record<MotionCategory, MotionCatalogEntry[]>> = {};
   for (const template of registry.list()) {
+    if (!isBrowsableTemplate(template)) continue;
     const list = grouped[template.category] ?? (grouped[template.category] = []);
     list.push(toEntry(template));
   }

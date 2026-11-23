@@ -17,6 +17,8 @@ import type {
 } from '../core/types';
 import type { PromptMotionTemplate } from './prompt';
 import { DEFAULT_SETTINGS } from '../core/types';
+import { CUSTOM_SCENE_TEMPLATE_ID, CUSTOM_SCRIPT_TEMPLATE_ID } from '../core/types';
+import { isProgrammaticTemplateId, sanitiseSceneSpec, sanitiseScriptModule } from '../core/programmatic';
 
 export interface PlanValidationContext {
   project: Project;
@@ -196,11 +198,60 @@ export function validatePlanAgainstProject(plan: EditPlan, context: PlanValidati
     }
     let duration = op.duration;
     const template = motionById.get(op.templateId);
-    if (context.motionTemplates && context.motionTemplates.length > 0 && !template) {
+    const programmatic = isProgrammaticTemplateId(op.templateId);
+    if (!programmatic && context.motionTemplates && context.motionTemplates.length > 0 && !template) {
       warnings.push(`Dropped add_motion: template "${op.templateId}" is not in the template library.`);
       return null;
     }
-    if (template) {
+    if (programmatic) {
+      // The two programmatic engines carry their own payload; the template
+      // library does not need to know about them. A payload-less op is not
+      // drawable, so it is dropped with the reason the model needs to fix.
+      const sceneSpec = op.templateId === CUSTOM_SCENE_TEMPLATE_ID ? sanitiseSceneSpec(op.sceneSpec) : undefined;
+      const scriptModule = op.templateId === CUSTOM_SCRIPT_TEMPLATE_ID ? sanitiseScriptModule(op.scriptModule) : undefined;
+      if (!sceneSpec && !scriptModule) {
+        warnings.push(
+          `Dropped add_motion "${op.templateId}": it needs a valid ${
+            op.templateId === CUSTOM_SCENE_TEMPLATE_ID ? 'sceneSpec' : 'scriptModule'
+          }.`,
+        );
+        return null;
+      }
+      op = { ...op, ...(sceneSpec ? { sceneSpec } : {}), ...(scriptModule ? { scriptModule } : {}) };
+      if (!Number.isFinite(duration) || duration <= 0) {
+        warnings.push('add_motion duration must be positive; used 8s.');
+        duration = 8;
+      } else if (duration < 0.5) {
+        warnings.push(`add_motion duration ${round3(duration)}s raised to 0.5s.`);
+        duration = 0.5;
+      } else if (duration > 600) {
+        warnings.push(`add_motion duration ${round3(duration)}s clamped to 600s.`);
+        duration = 600;
+      }
+      const declared = new Set(
+        (sceneSpec?.paramSchema ?? scriptModule?.paramSchema ?? []).map((param) => param.key),
+      );
+      if (op.params) {
+        const filtered: Record<string, string | number | boolean> = {};
+        let extras = 0;
+        for (const [key, value] of Object.entries(op.params)) {
+          const primitive =
+            typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+          if (!primitive) continue;
+          if (!declared.has(key)) {
+            // Undeclared params are allowed (a generated scene reads its own
+            // keys) but bounded, so a runaway model cannot bloat the project.
+            if (extras >= 64) {
+              warnings.push(`add_motion param "${key}" dropped: at most 64 undeclared params are kept.`);
+              continue;
+            }
+            extras += 1;
+          }
+          filtered[key] = value;
+        }
+        op = { ...op, params: filtered };
+      }
+    } else if (template) {
       const min = template.minDuration ?? 0.4;
       const max = template.maxDuration ?? 30;
       if (duration < min) {

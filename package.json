@@ -22,9 +22,12 @@
     "package:linux": "pnpm run build && electron-builder --linux --x64",
     "cap:sync": "pnpm run build && cap sync android",
     "cap:open": "cap open android",
+    "cap:apk": "pnpm run cap:sync && node scripts/android-apk.mjs debug",
+    "cap:apk:release": "pnpm run cap:sync && node scripts/android-apk.mjs release",
     "test": "vitest run",
     "test:watch": "vitest",
-    "fixtures": "node scripts/fixtures.mjs"
+    "fixtures": "node scripts/fixtures.mjs",
+    "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.0",

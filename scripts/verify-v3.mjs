@@ -252,18 +252,27 @@ await step('start blank', async () => {
   check('editor: vertical aspect carried from Home', /9:16/.test(pill), pill);
 });
 
-// ---- 0-key Generate Edit must fall back to the local Film Grammar, not an error ----
+// ---- 0-key generation must degrade to a real local result, never an error ----
+// On a BLANK project the Director's primary action is the Motion Reel compiler
+// ("Generate reel"), which degrades to the deterministic local director + Scene
+// DSL when no provider is configured; projects with footage keep the edit-plan
+// path and its local Film Grammar plan. Both are honest local results, so the
+// check accepts either — and still requires zero error alerts.
 await step('ai generate offline', async () => {
-  await page.locator('.aidirector').getByRole('button', { name: /Generate Edit/i }).click();
-  await page.waitForTimeout(2500);
+  const primary = page.locator('.aidirector').getByRole('button', { name: /Generate (Edit|reel|motion)/i }).first();
+  await primary.click();
+  await page.waitForTimeout(3500);
   const panelText = await page.locator('.aidirector').innerText();
+  const filmGrammar = /Local Film Grammar/i.test(panelText);
+  const reelReady = /Reel ready|Compiled reel|scene/i.test(panelText);
+  const motionClips = await page.locator('.tlclip').count();
   check(
-    'ai director: 0-key "Generate Edit" shows a Local Film Grammar plan',
-    /Local Film Grammar/i.test(panelText),
-    panelText.replace(/\n/g, ' | ').slice(0, 220),
+    'ai director: 0-key generation degrades to a real local result (plan or reel)',
+    filmGrammar || (reelReady && motionClips > 0),
+    `filmGrammar=${filmGrammar} reelReady=${reelReady} clips=${motionClips} :: ${panelText.replace(/\n/g, ' | ').slice(0, 200)}`,
   );
   check(
-    'ai director: 0-key "Generate Edit" shows zero issue alerts',
+    'ai director: 0-key generation shows zero issue alerts',
     (await count('.aidirector__issue')) === 0,
     String(await count('.aidirector__issue')),
   );

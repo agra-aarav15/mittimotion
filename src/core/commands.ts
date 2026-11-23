@@ -38,6 +38,7 @@ import {
 } from './project';
 import { normaliseKeyframes, splitKeyframes } from './keyframes';
 import { clampTransition } from './transitions';
+import { sanitiseSceneSpec, sanitiseScriptModule } from './programmatic';
 import { findLayout } from './catalog/layouts';
 import { VIBES } from './catalog/vibes';
 import { findTitle } from './catalog/titles';
@@ -477,6 +478,21 @@ function normaliseMotion(
     in: motion?.in ?? base?.in ?? 'easeOut',
     out: motion?.out ?? base?.out ?? 'easeIn',
     style: motion?.style !== undefined ? { ...(base?.style ?? {}), ...motion.style } : base?.style,
+    // Programmatic payloads travel with the instance. `null` explicitly clears
+    // one (useful when switching an existing clip to a different engine);
+    // `undefined` keeps the base value.
+    sceneSpec:
+      motion?.sceneSpec === null
+        ? undefined
+        : motion?.sceneSpec !== undefined
+          ? sanitiseSceneSpec(motion.sceneSpec)
+          : base?.sceneSpec,
+    scriptModule:
+      motion?.scriptModule === null
+        ? undefined
+        : motion?.scriptModule !== undefined
+          ? sanitiseScriptModule(motion.scriptModule)
+          : base?.scriptModule,
   };
   if (!merged.templateId) return undefined;
   const cleanParams: MotionInstance['params'] = {};
@@ -491,6 +507,8 @@ function normaliseMotion(
     in: EASE_NAMES.includes(merged.in) ? merged.in : 'easeOut',
     out: EASE_NAMES.includes(merged.out) ? merged.out : 'easeIn',
     ...(merged.style ? { style: { ...merged.style } } : {}),
+    ...(merged.sceneSpec ? { sceneSpec: merged.sceneSpec } : {}),
+    ...(merged.scriptModule ? { scriptModule: merged.scriptModule } : {}),
   };
 }
 
@@ -1402,6 +1420,8 @@ function applyAddMotion(project: Project, op: Extract<EditOp, { op: 'add_motion'
     params: op.params ?? {},
     in: 'easeOut',
     out: 'easeIn',
+    ...(op.sceneSpec !== undefined ? { sceneSpec: op.sceneSpec } : {}),
+    ...(op.scriptModule !== undefined ? { scriptModule: op.scriptModule } : {}),
   });
   if (!motionInstance) return noChange(project, [...warnings, 'add_motion rejected: invalid template']);
   if (!resolution.trackId) return noChange(project, warnings);
@@ -1416,7 +1436,11 @@ function applyAddMotion(project: Project, op: Extract<EditOp, { op: 'add_motion'
       start,
       duration,
       motion: motionInstance,
-      label: op.templateId,
+      label:
+        op.label ??
+        motionInstance.sceneSpec?.title ??
+        motionInstance.scriptModule?.title ??
+        op.templateId,
     }),
   );
   const nextProject = appendClip(project, clip);

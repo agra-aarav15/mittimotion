@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
@@ -156,13 +158,31 @@ class MediaImportPlugin : Plugin() {
                     call.reject("Export file not found: ${source.absolutePath}")
                     return@Thread
                 }
+                val resolver = context.contentResolver
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    // API 26-28 have no MediaStore.Downloads. Write into the app's own external
+                    // Downloads directory instead: no storage permission is needed, and the file
+                    // is still reachable through `reveal`.
+                    val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        ?: File(context.filesDir, "Downloads")
+                    dir.mkdirs()
+                    val target = File(dir, uniqueName(dir, displayName))
+                    source.inputStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output, 128 * 1024) }
+                    }
+                    val result = JSObject()
+                    result.put("uri", Uri.fromFile(target).toString())
+                    result.put("name", target.name)
+                    result.put("location", "App files/Downloads")
+                    call.resolve(result)
+                    return@Thread
+                }
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, displayName)
                     put(MediaStore.Downloads.MIME_TYPE, mime)
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                val resolver = context.contentResolver
                 val itemUri = resolver.insert(collection, values)
                 if (itemUri == null) {
                     call.reject("Could not create a Downloads entry")

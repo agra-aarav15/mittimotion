@@ -208,4 +208,78 @@
   .etb__search {
     padding: 0 8px;
   }
+  .etb__divider {
+    display: none;
+  }
+  .etb .etb__import .mm-btn__label,
+  .etb .etb__ai .mm-btn__label {
+    display: none;
+  }
+  .etb .etb__import,
+  .etb .etb__ai {
+    padding: 0 8px;
+  }
+}
+
+/* ------------------------------ phones (<=680px) ----------------------------
+ * Verbose labels collapse into their icons. What must survive at 390px: the back
+ * button, the project title (shrinking, never pushing the bar wide), the aspect
+ * pill, undo/redo, Settings and the Export CTA. Import, AI Director and the
+ * overflow menu move to the bottom dock / panels, which is where thumbs are.
+ * ------------------------------------------------------------------------- */
+@media (max-width: 680px) {
+  .etb {
+    gap: 4px;
+    padding: 0 8px;
+  }
+  .etb__left,
+  .etb__right {
+    gap: 4px;
+  }
+  .etb__center {
+    gap: 0;
+  }
+  .etb__divider,
+  .etb__save-text,
+  .etb__search-label,
+  .etb__search .mm-kbd {
+    display: none;
+  }
+  .etb__title {
+    width: 100%;
+    min-width: 0;
+    max-width: 104px;
+    padding: 0 4px;
+    font-size: 13px;
+  }
+  .etb__pill {
+    padding: 0 6px;
+  }
+  .etb__search {
+    margin-left: 0;
+    padding: 0 7px;
+  }
+  .etb .etb__import,
+  .etb__right .mm-menu {
+    display: none;
+  }
+  .etb .etb__ai {
+    padding: 0 7px;
+  }
+  .etb .etb__ai .mm-btn__label {
+    display: none;
+  }
+  .etb__right > .mm-btn--primary {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 430px) {
+  .etb__title {
+    max-width: 64px;
+    font-size: 12px;
+  }
+  .etb .etb__ai {
+    display: none;
+  }
 }

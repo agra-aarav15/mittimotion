@@ -176,8 +176,11 @@ export function PreviewCanvas({
 
     try {
       renderFrame(ctx, { project, time: timeSec, size, source, motion: motionDrawer, showGuides });
-    } catch {
+    } catch (error) {
       // One bad frame must not kill the monitor: paint the slate and move on.
+      // The reason is still reported — a silently dark monitor is undebuggable,
+      // and a failing frame is a real defect, not a cosmetic one.
+      console.error('[preview] frame render failed:', error);
       ctx.fillStyle = '#0a0a0a';
       ctx.fillRect(0, 0, width, height);
     }

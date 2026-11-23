@@ -27,8 +27,10 @@ import {
 import { IconArrowLeft, IconPlus, IconRefresh, IconTerminal, IconTrash } from '@/ui/icons';
 import { providerService, loadProviderViews, type ProviderView } from '@/ai/react';
 import { listFreeModels, PROVIDER_PRESETS, type FreeModelEntry, type RoutingTask } from '@/ai/catalog';
-import { readPreference, writePreference } from '@/ai/platform';
+import { getCliCapability, readPreference, writePreference } from '@/ai/platform';
+import { cliFailureMessage, runCliPrompt } from '@/ai/providers/cli';
 import type { KeyTestResult } from '@/ai/keys';
+import type { CliProviderOptions, ProviderConfig } from '@/ai/types';
 import { EXPORT_PRESETS } from '@/media/types';
 import CliProviderForm from './CliProviderForm';
 import './screens.css';
@@ -42,6 +44,18 @@ const TASKS: Array<{ key: keyof import('@/ai/types').TaskRouting; label: string 
   { key: 'image', label: 'Image generation' },
   { key: 'videoGen', label: 'Video generation' },
 ];
+
+/** Shown wherever CLI creation is unavailable (Web / Android). */
+const CLI_DESKTOP_ONLY =
+  'Local CLI bridges run on MittiMotion Desktop (Windows / Linux). Use API-key or HTTP providers on Android/Web.';
+
+/** Editable fields of one CLI provider row, before they are persisted. */
+interface CliDraft {
+  command: string;
+  argsText: string;
+  model: string;
+  timeoutMs: string;
+}
 
 // ---------------------------------------------------------------------------
 // Real editor preferences (persisted through the platform preference bridge).
@@ -111,7 +125,11 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
   const [draftKey, setDraftKey] = useState<Record<string, string>>({});
   const [testing, setTesting] = useState<Record<string, KeyTestResult | 'busy'>>({});
   const [preferences, setPreferences] = useState<EditorPreferences>(DEFAULT_EDITOR_PREFERENCES);
+  const [cliDrafts, setCliDrafts] = useState<Record<string, CliDraft>>({});
+  const [cliTesting, setCliTesting] = useState<Record<string, 'busy' | KeyTestResult>>({});
   const freeModels = useMemo(() => listFreeModels(), []);
+  // Real capability probe: null in a browser tab / Android, a bridge on desktop.
+  const canRunCli = getCliCapability() !== null;
 
   const refresh = useCallback(async () => {
     await providerService.ready();
@@ -184,6 +202,102 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
     }
   };
 
+  /** Draft (unsaved) CLI fields for one provider row. */
+  const cliDraftFor = (config: ProviderConfig): CliDraft => {
+    const draft = cliDrafts[config.id];
+    if (draft) return draft;
+    return {
+      command: config.cli?.command ?? '',
+      argsText: (config.cli?.args ?? []).join('\n'),
+      model: config.taskRouting.planner ?? config.models[0]?.id ?? 'cli-default',
+      timeoutMs: String((config.cli?.timeoutSec ?? 120) * 1000),
+    };
+  };
+
+  const setCliDraft = (id: string, patch: Partial<CliDraft>) => {
+    const config = views.find((view) => view.config.id === id)?.config;
+    if (!config) return;
+    setCliDrafts((drafts) => ({ ...drafts, [id]: { ...cliDraftFor(config), ...patch } }));
+  };
+
+  /** Persist the CLI draft (binary, args, model + routing, timeout). */
+  const saveCliDraft = async (
+    config: ProviderConfig,
+    options: { silent?: boolean } = {},
+  ): Promise<ProviderConfig | null> => {
+    if (!config.cli) return null;
+    const draft = cliDraftFor(config);
+    const timeoutMs = Number.parseInt(draft.timeoutMs, 10);
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 5_000 || timeoutMs > 600_000) {
+      toast({ message: 'Timeout must be between 5000 and 600000 ms.', tone: 'danger' });
+      return null;
+    }
+    const modelId = draft.model.trim() || 'cli-default';
+    const existingModel = config.models.find((model) => model.id === modelId);
+    const cli: CliProviderOptions = {
+      command: draft.command.trim(),
+      args: draft.argsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean),
+      promptMode: config.cli.promptMode === 'arg' ? 'arg' : 'stdin',
+      extractJson: config.cli.extractJson !== false,
+      timeoutSec: Math.min(600, Math.max(5, Math.round(timeoutMs / 1000))),
+    };
+    const next: ProviderConfig = {
+      ...config,
+      cli,
+      models: existingModel
+        ? config.models
+        : [
+            { id: modelId, label: modelId, capabilities: { json: true, vision: false, context: 128_000 } },
+            ...config.models,
+          ],
+      // The edited CLI model is immediately routable as planner + fast helper.
+      taskRouting: { ...config.taskRouting, planner: modelId, fast: modelId },
+    };
+    await providerService.saveProvider(next);
+    setCliDrafts((drafts) => {
+      const copy = { ...drafts };
+      delete copy[config.id];
+      return copy;
+    });
+    await refresh();
+    updated();
+    if (!options.silent) toast({ message: `${config.label} CLI settings saved.`, tone: 'success' });
+    return next;
+  };
+
+  /** Real round-trip: run the saved command with a tiny ping prompt and time it. */
+  const testCli = async (config: ProviderConfig) => {
+    setCliTesting((state) => ({ ...state, [config.id]: 'busy' }));
+    try {
+      const saved = await saveCliDraft(config, { silent: true });
+      const target = saved ?? config;
+      if (!target.cli?.command) {
+        const detail = `${target.label} has no command configured yet.`;
+        setCliTesting((state) => ({ ...state, [config.id]: { ok: false, detail } }));
+        toast({ message: detail, tone: 'danger' });
+        return;
+      }
+      const started = Date.now();
+      const { text, result } = await runCliPrompt(
+        target,
+        'Reply with {"ok":true}',
+        undefined,
+        target.taskRouting.planner ?? target.models[0]?.id,
+      );
+      const latency = result.durationMs || Date.now() - started;
+      const detail = `${latency} ms · ${text.slice(0, 60)}`;
+      setCliTesting((state) => ({ ...state, [config.id]: { ok: true, detail } }));
+      toast({ message: `${target.label} answered in ${latency} ms.`, tone: 'success' });
+    } catch (error) {
+      const detail = cliFailureMessage(config, error);
+      setCliTesting((state) => ({ ...state, [config.id]: { ok: false, detail } }));
+      toast({ message: detail, tone: 'danger' });
+    }
+  };
+
   const setDefaultPreset = (presetId: string) => {
     const next: EditorPreferences = { ...preferences, exportPresetId: presetId || null };
     setPreferences(next);
@@ -224,6 +338,8 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
           variant="secondary"
           size="sm"
           iconLeft={<IconTerminal size={14} />}
+          disabled={!canRunCli}
+          title={canRunCli ? undefined : CLI_DESKTOP_ONLY}
           onClick={() => {
             setShowCli((v) => !v);
             setShowAdd(false);
@@ -243,6 +359,13 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
           Add provider
         </Button>
       </div>
+
+      {!canRunCli ? (
+        <div className="settnote">
+          <Tag tone="warning">desktop only</Tag>
+          <span>{CLI_DESKTOP_ONLY}</span>
+        </div>
+      ) : null}
 
       {storage && !storage.secure ? (
         <div className="settnote">
@@ -317,84 +440,149 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
               </div>
             </div>
 
-            <div className="settcard__grid">
-              <Field label="Base URL" hint="OpenAI-compatible endpoints work with a custom URL.">
-                <TextInput
-                  value={view.config.baseUrl}
-                  aria-label={`${view.config.label} base URL`}
-                  onChange={(e) => {
-                    void providerService
-                      .saveProvider({ ...view.config, baseUrl: e.target.value.trim() })
-                      .then(refresh)
-                      .then(updated);
-                  }}
-                />
-              </Field>
-
-              <div className="settcard__key">
-                {view.needsKey ? (
-                  <Field label="API key" hint="Stored in the OS keychain.">
-                    <div className="settkey__row">
-                      <TextInput
-                        type="password"
-                        value={draftKey[view.config.id] ?? ''}
-                        placeholder={view.hasKey ? 'replace stored key' : 'paste key'}
-                        aria-label={`${view.config.label} API key`}
-                        onChange={(e) => setDraftKey((d) => ({ ...d, [view.config.id]: e.target.value }))}
-                      />
-                      <Button size="sm" variant="secondary" onClick={() => void saveKey(view.config.id)} disabled={!view.config.apiKeyRef}>
-                        Save
-                      </Button>
-                      <Tooltip label="Test connection" side="bottom">
-                        <IconButton
-                          label="Test connection"
-                          size="sm"
-                          icon={<IconRefresh size={14} />}
-                          disabled={testing[view.config.id] === 'busy'}
-                          onClick={() => void test(view.config.id)}
-                        />
-                      </Tooltip>
-                      {view.hasKey ? (
-                        <Button size="sm" variant="ghost" className="is-danger" onClick={() => void clearKey(view.config.id)}>
-                          Clear
-                        </Button>
-                      ) : null}
-                    </div>
-                  </Field>
-                ) : (
-                  <Field
-                    label="Connection"
-                    hint={
-                      view.config.adapter === 'cli'
-                        ? 'No key needed — the CLI uses the account it is already signed in to.'
-                        : view.isLocal
-                          ? 'No key needed — this runtime runs on your machine.'
-                          : 'No key needed — this endpoint runs without one.'
-                    }
+            {view.config.adapter === 'cli' ? (
+              <div className="settcard__grid">
+                <Field label="Binary" hint="Executable name only, e.g. claude. It must be on your PATH.">
+                  <TextInput
+                    className="t-mono"
+                    value={cliDraftFor(view.config).command}
+                    aria-label={`${view.config.label} binary`}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => setCliDraft(view.config.id, { command: e.target.value })}
+                  />
+                </Field>
+                <Field label="Timeout (ms)" hint="5000–600000. Long jobs are stopped at this limit.">
+                  <TextInput
+                    type="number"
+                    min={5000}
+                    max={600000}
+                    step={1000}
+                    value={cliDraftFor(view.config).timeoutMs}
+                    aria-label={`${view.config.label} timeout in milliseconds`}
+                    onChange={(e) => setCliDraft(view.config.id, { timeoutMs: e.target.value })}
+                  />
+                </Field>
+                <Field label="Model" hint="Routed as planner + fast helpers. Blank uses cli-default.">
+                  <TextInput
+                    className="t-mono"
+                    value={cliDraftFor(view.config).model}
+                    aria-label={`${view.config.label} model`}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => setCliDraft(view.config.id, { model: e.target.value })}
+                  />
+                </Field>
+                <Field label="Args" hint="One argument per line. Use {prompt}, and {model} to pass the model.">
+                  <textarea
+                    className="mm-textarea t-mono"
+                    rows={3}
+                    value={cliDraftFor(view.config).argsText}
+                    aria-label={`${view.config.label} arguments`}
+                    spellCheck={false}
+                    onChange={(e) => setCliDraft(view.config.id, { argsText: e.target.value })}
+                  />
+                </Field>
+                <div className="settkey__row">
+                  <Button size="sm" variant="secondary" onClick={() => void saveCliDraft(view.config)}>
+                    Save CLI settings
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={!canRunCli || cliTesting[view.config.id] === 'busy'}
+                    title={canRunCli ? undefined : CLI_DESKTOP_ONLY}
+                    onClick={() => void testCli(view.config)}
                   >
-                    <div className="settkey__row">
-                      <Tooltip label="Test connection" side="bottom">
-                        <IconButton
-                          label="Test connection"
-                          size="sm"
-                          icon={<IconRefresh size={14} />}
-                          disabled={testing[view.config.id] === 'busy'}
-                          onClick={() => void test(view.config.id)}
-                        />
-                      </Tooltip>
-                    </div>
-                  </Field>
-                )}
-                {testing[view.config.id] === 'busy' ? (
-                  <p className="setttest">Testing...</p>
-                ) : testing[view.config.id] ? (
-                  <p className={`setttest ${(testing[view.config.id] as KeyTestResult).ok ? 'is-ok' : 'is-bad'}`}>
-                    {(testing[view.config.id] as KeyTestResult).ok ? 'OK' : 'Failed'}:{' '}
-                    {(testing[view.config.id] as KeyTestResult).detail}
+                    {cliTesting[view.config.id] === 'busy' ? 'Testing…' : 'Test CLI'}
+                  </Button>
+                </div>
+                {cliTesting[view.config.id] && cliTesting[view.config.id] !== 'busy' ? (
+                  <p className={`setttest ${(cliTesting[view.config.id] as KeyTestResult).ok ? 'is-ok' : 'is-bad'}`}>
+                    {(cliTesting[view.config.id] as KeyTestResult).ok ? 'OK' : 'Failed'}:{' '}
+                    {(cliTesting[view.config.id] as KeyTestResult).detail}
                   </p>
                 ) : null}
+                {!canRunCli ? <p className="t-meta">{CLI_DESKTOP_ONLY}</p> : null}
               </div>
-            </div>
+            ) : (
+              <div className="settcard__grid">
+                <Field label="Base URL" hint="OpenAI-compatible endpoints work with a custom URL.">
+                  <TextInput
+                    value={view.config.baseUrl}
+                    aria-label={`${view.config.label} base URL`}
+                    onChange={(e) => {
+                      void providerService
+                        .saveProvider({ ...view.config, baseUrl: e.target.value.trim() })
+                        .then(refresh)
+                        .then(updated);
+                    }}
+                  />
+                </Field>
+
+                <div className="settcard__key">
+                  {view.needsKey ? (
+                    <Field label="API key" hint="Stored in the OS keychain.">
+                      <div className="settkey__row">
+                        <TextInput
+                          type="password"
+                          value={draftKey[view.config.id] ?? ''}
+                          placeholder={view.hasKey ? 'replace stored key' : 'paste key'}
+                          aria-label={`${view.config.label} API key`}
+                          onChange={(e) => setDraftKey((d) => ({ ...d, [view.config.id]: e.target.value }))}
+                        />
+                        <Button size="sm" variant="secondary" onClick={() => void saveKey(view.config.id)} disabled={!view.config.apiKeyRef}>
+                          Save
+                        </Button>
+                        <Tooltip label="Test connection" side="bottom">
+                          <IconButton
+                            label="Test connection"
+                            size="sm"
+                            icon={<IconRefresh size={14} />}
+                            disabled={testing[view.config.id] === 'busy'}
+                            onClick={() => void test(view.config.id)}
+                          />
+                        </Tooltip>
+                        {view.hasKey ? (
+                          <Button size="sm" variant="ghost" className="is-danger" onClick={() => void clearKey(view.config.id)}>
+                            Clear
+                          </Button>
+                        ) : null}
+                      </div>
+                    </Field>
+                  ) : (
+                    <Field
+                      label="Connection"
+                      hint={
+                        view.isLocal
+                          ? 'No key needed — this runtime runs on your machine.'
+                          : 'No key needed — this endpoint runs without one.'
+                      }
+                    >
+                      <div className="settkey__row">
+                        <Tooltip label="Test connection" side="bottom">
+                          <IconButton
+                            label="Test connection"
+                            size="sm"
+                            icon={<IconRefresh size={14} />}
+                            disabled={testing[view.config.id] === 'busy'}
+                            onClick={() => void test(view.config.id)}
+                          />
+                        </Tooltip>
+                      </div>
+                    </Field>
+                  )}
+                  {testing[view.config.id] === 'busy' ? (
+                    <p className="setttest">Testing...</p>
+                  ) : testing[view.config.id] ? (
+                    <p className={`setttest ${(testing[view.config.id] as KeyTestResult).ok ? 'is-ok' : 'is-bad'}`}>
+                      {(testing[view.config.id] as KeyTestResult).ok ? 'OK' : 'Failed'}:{' '}
+                      {(testing[view.config.id] as KeyTestResult).detail}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            )}
 
             <div className="settrouting">
               <p className="t-eyebrow">Task routing</p>

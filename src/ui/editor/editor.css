@@ -18,9 +18,28 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--topbar-h) minmax(0, 1fr) var(--timeline-h);
   height: 100%;
+  /* Android/edge-to-edge: the real visual viewport, not the legacy 100%. The
+     safe-area padding keeps the bar and the bottom dock clear of the status and
+     navigation bars (all four insets are 0 on desktop, so layout is unchanged). */
+  height: 100dvh;
   min-width: 0;
   overflow: hidden;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
   background: var(--ink);
+}
+
+/* The monitor + transport column. A wrapper (not the stage itself) so the zone
+   keeps one stable selector to measure on every breakpoint, including the phone
+   layout where the dock and the sheets take the other zones out of the grid. */
+.edcenter {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
 }
 
 .ed__body {
@@ -1571,17 +1590,35 @@
    then does the monitor start taking the space back, and at 1180px it drops.
    `--with-rail` adds the dock column; `--drawer-closed` drops the drawer. */
 @media (max-width: 1280px) {
+  /* The inspector keeps the 320px its six tabs are sized for down to 1280px;
+     below that the track is driven by the token so the 1240px step can tighten
+     it without restating the track. */
+  :root {
+    --inspector-w: 292px;
+  }
   .ed__body {
-    grid-template-columns: var(--panel-w) minmax(0, 1fr) 292px;
+    grid-template-columns: var(--panel-w) minmax(0, 1fr) var(--inspector-w);
   }
   .ed__body--with-rail {
-    grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr) 292px;
+    grid-template-columns: var(--rail-w) var(--panel-w) minmax(0, 1fr) var(--inspector-w);
   }
   .ed__body--drawer-closed {
-    grid-template-columns: minmax(0, 1fr) 292px;
+    grid-template-columns: minmax(0, 1fr) var(--inspector-w);
   }
   .ed__body--with-rail.ed__body--drawer-closed {
-    grid-template-columns: var(--rail-w) minmax(0, 1fr) 292px;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--inspector-w);
+  }
+}
+
+/* Windows 11 side-by-side snap and small laptops: tighten the fixed chrome
+   before it starts eating the monitor. */
+@media (max-width: 1240px) {
+  :root {
+    --panel-w: 268px;
+    --inspector-w: 276px;
+  }
+  .etb__title {
+    max-width: 200px;
   }
 }
 
@@ -1611,20 +1648,215 @@
   }
 }
 
-@media (max-width: 920px) {
-  .ed__body {
-    grid-template-columns: var(--panel-w) minmax(0, 1fr);
+/* ------------------- Phone / tablet: dock + sheets (<=960px) ----------------
+ * Root cause of the Android left-shift: the panel and the inspector leave the
+ * grid (they become overlay sheets), but the grid tracks still reserved
+ * `--panel-w` first, so `.edcenter` was auto-placed into that 312px column with
+ * dead space to its right. Every body variant is forced to ONE full-width track
+ * here, and the rail is hidden because the bottom dock replaces it.
+ * ------------------------------------------------------------------------- */
+@media (max-width: 960px) {
+  .ed__body,
+  .ed__body--no-inspector,
+  .ed__body--docked,
+  .ed__body--docked.ed__body--no-inspector,
+  .ed__body--panel-collapsed,
+  .ed__body--with-rail,
+  .ed__body--drawer-closed,
+  .ed__body--with-rail.ed__body--drawer-closed {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr);
+    width: 100%;
+    max-width: 100%;
   }
-  .ed__body--with-rail {
-    grid-template-columns: var(--rail-w) minmax(0, 1fr);
-  }
-  .edpanel {
+
+  /* The four desktop zones stop being grid tracks: the rail is replaced by the
+     dock, the panel and inspector become sheets fixed to the viewport. */
+  .edrail {
     display: none;
+  }
+
+  .edpanel,
+  .edinspect {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    z-index: var(--z-overlay);
+    width: auto;
+    max-height: 62dvh;
+    border: 0;
+    border-top: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    background: var(--surface-1);
+    box-shadow: var(--shadow-3);
+    overflow: hidden;
+    transform: translateY(102%);
+    transition: transform var(--dur) var(--ease-out);
+    will-change: transform;
+  }
+  .edinspect {
+    display: flex;
+    flex-direction: column;
+  }
+  /* Sheet padding lives on the sheet itself so the panel body keeps its scroll. */
+  .edpanel > *,
+  .edinspect > * {
+    min-height: 0;
+  }
+  .edpanel::after,
+  .edinspect::after {
+    content: '';
+    display: block;
+    flex: none;
+    height: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Open state, driven by EditorScreen's sheet state. */
+  .ed__body.is-panel-sheet .edpanel,
+  .ed__body.is-inspector-sheet .edinspect {
+    transform: translateY(0);
+  }
+
+  /* Scrim behind the sheet: taps dismiss, the workspace stays visible. */
+  .edsheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-overlay) - 1);
+    display: block;
+    border: 0;
+    padding: 0;
+    background: var(--scrim);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease-out);
+  }
+  .edsheet-backdrop.is-open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* PreviewStage keeps the top of the body, the timeline the middle, and the
+     dock takes its own row at the bottom of `.ed`. */
+  .ed {
+    grid-template-rows: var(--topbar-h) minmax(0, 1fr) clamp(140px, 38dvh, var(--timeline-h)) auto;
+  }
+
+  /* Touch ergonomics: 40px+ targets and no accidental horizontal scroll. */
+  .edtl__toolbar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: 4px var(--space-3);
+  }
+  .edtl__zoom {
+    flex-wrap: wrap;
+  }
+  /* A 172px track-head column is 44% of a 390px phone: shrink it so the lanes
+     keep the room, and reclaim padding the ellipsis does not need. */
+  .edtl__main {
+    grid-template-columns: clamp(112px, 24vw, var(--track-head-w)) minmax(0, 1fr);
+  }
+  .thead {
+    padding: 0 4px 0 var(--space-3);
+    gap: 6px;
+  }
+  .edstage__canvas {
+    padding: 12px;
   }
   .edtop__meta {
     display: none;
   }
   .edtl__info {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  /* The kind glyph is decorative (aria-hidden); the name and the two real
+     controls are what a thumb needs. */
+  .thead__kind {
+    display: none;
+  }
+  .edstage__meta {
+    height: 34px;
+    gap: 8px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .edstage__audiostat {
+    display: none;
+  }
+  /* Keep current timecode + centered transport + compact quality selector on
+     360-430px phones so nothing collides with the play button. */
+  .edtransport {
+    height: 48px;
+    padding: 0 10px;
+    gap: 6px;
+    grid-template-columns: auto 1fr auto;
+  }
+  .edtransport__slash,
+  .edtransport__time > :nth-child(3) {
+    display: none;
+  }
+  .edtransport__controls {
+    justify-content: center;
+    gap: 2px;
+  }
+  .edtransport__right {
+    gap: 4px;
+  }
+  .edtransport__right .mm-select {
+    width: 72px;
+  }
+}
+
+/* Phone landscape and other short viewports: a side sheet reads better than a
+   bottom sheet, and the timeline/chrome give enough height back so the
+   monitor canvas and drop actions stay clearly visible. */
+@media (max-width: 960px) and (orientation: landscape) {
+  .edpanel,
+  .edinspect {
+    left: auto;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(360px, 86vw);
+    max-height: none;
+    border-top: 0;
+    border-left: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+    transform: translateX(102%);
+  }
+  .ed__body.is-panel-sheet .edpanel,
+  .ed__body.is-inspector-sheet .edinspect {
+    transform: translateX(0);
+  }
+  .edpanel::after,
+  .edinspect::after {
+    display: none;
+  }
+  .ed {
+    grid-template-rows: 42px minmax(0, 1fr) clamp(88px, 26dvh, 128px) auto;
+  }
+  .edstage__meta {
+    height: 28px;
+    padding: 0 10px;
+  }
+  .edstage__canvas {
+    padding: 4px 12px;
+  }
+  .edtransport {
+    height: 40px;
+    padding: 0 12px;
+  }
+  .edtransport__play {
+    width: 30px;
+    height: 30px;
+  }
+  .edstage__note {
     display: none;
   }
 }

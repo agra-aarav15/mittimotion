@@ -8,6 +8,7 @@
   "files": ["dist/**/*", "electron/**/*", "package.json"],
   "asar": true,
   "win": {
+    "icon": "build/icon.ico",
     "target": [
       { "target": "nsis", "arch": ["x64"] },
       { "target": "portable", "arch": ["x64"] }
@@ -21,6 +22,7 @@
     "artifactName": "MittiMotion-Setup-${version}.${ext}"
   },
   "linux": {
+    "icon": "build/icons",
     "target": ["AppImage", "deb"],
     "category": "AudioVideo",
     "maintainer": "Aarav Agrawal <agra-aarav15@users.noreply.github.com>",

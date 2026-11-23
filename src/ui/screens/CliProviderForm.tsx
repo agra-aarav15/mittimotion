@@ -14,7 +14,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Field, SelectInput, Tag, TextInput, Toggle } from '@/ui/primitives';
-import { getCliPresets, isCliPreset } from '@/ai/catalog';
+import { getCliPresets, isCliPreset, type ProviderPreset } from '@/ai/catalog';
 import { cliUnavailableReason, getCliCapability } from '@/ai/platform';
 import type { CliProviderOptions } from '@/ai/types';
 import { providerService } from '@/ai/react';
@@ -52,6 +52,63 @@ function textToArgs(text: string): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+/** Everything the form collects, before it becomes a ProviderConfig. */
+export interface CliFormValues {
+  presetId: string;
+  label: string;
+  command: string;
+  args: string[];
+  promptMode: CliProviderOptions['promptMode'];
+  extractJson: boolean;
+  timeoutSec: number;
+  modelHint: string;
+}
+
+/**
+ * Turn the form's values into provider overrides (pure, so it stays testable).
+ *
+ * A blank model hint still produces one routable model id — `cli-default` for a
+ * blank custom command — and `taskRouting` always names it as planner + fast
+ * helper, so `canPlan`/`aiReady` become true the moment the provider is saved.
+ */
+export function buildCliProviderOverrides(
+  values: CliFormValues,
+  presets: ProviderPreset[] = getCliPresets(),
+): Partial<ProviderConfig> {
+  const presetForSave = isCliPreset(values.presetId) ? values.presetId : 'cli-custom';
+  const preset = presets.find((entry) => entry.id === presetForSave);
+  const hint = values.modelHint.trim();
+  const presetModel = preset?.defaultModels[0];
+  const modelId = hint || presetModel?.id || 'cli-default';
+  const keepPresetModel = hint.length === 0 && presetModel?.id === modelId;
+  return {
+    label: values.label.trim() || values.command.trim(),
+    adapter: 'cli',
+    cli: {
+      command: values.command.trim(),
+      args: values.args,
+      promptMode: values.promptMode,
+      extractJson: values.extractJson,
+      timeoutSec: values.timeoutSec,
+    },
+    models: keepPresetModel
+      ? undefined
+      : [
+          {
+            id: modelId,
+            label: hint || 'Default CLI Model',
+            capabilities: { json: true, vision: false, context: 128_000 },
+          },
+        ],
+    // Every CLI provider is routable immediately.
+    taskRouting: {
+      ...(preset?.defaultTaskRouting ?? {}),
+      planner: modelId,
+      fast: modelId,
+    },
+  };
 }
 
 export default function CliProviderForm({ onSaved, onCancel }: CliProviderFormProps) {
@@ -147,20 +204,20 @@ export default function CliProviderForm({ onSaved, onCancel }: CliProviderFormPr
     setSaving(true);
     try {
       const presetForSave = isCliPreset(presetId) ? presetId : 'cli-custom';
-      const config = await providerService.addProvider(presetForSave, {
-        label: label.trim() || command.trim(),
-        adapter: 'cli',
-        cli: {
-          command: command.trim(),
+      const overrides = buildCliProviderOverrides(
+        {
+          presetId: presetForSave,
+          label,
+          command,
           args,
           promptMode,
           extractJson,
           timeoutSec: parsedTimeout,
+          modelHint,
         },
-        models: modelHint.trim()
-          ? [{ id: modelHint.trim(), label: modelHint.trim(), capabilities: { json: true } }]
-          : undefined,
-      });
+        cliPresets,
+      );
+      const config = await providerService.addProvider(presetForSave, overrides);
       onSaved(config);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Could not save this provider.');
@@ -185,7 +242,11 @@ export default function CliProviderForm({ onSaved, onCancel }: CliProviderFormPr
       {!canRun ? (
         <div className="cliprov__blocked" role="status">
           <p className="cliprov__blocked-title">CLI providers need the desktop app</p>
-          <p className="cliprov__blocked-body">{reason}</p>
+          <p className="cliprov__blocked-body">
+            Local CLI bridges run on MittiMotion Desktop (Windows / Linux). Use API-key or HTTP providers on
+            Android/Web.
+          </p>
+          <p className="cliprov__blocked-note">{reason}</p>
           <p className="cliprov__blocked-note">
             Everything else on this page still works in the browser. Install the desktop build to run local commands.
           </p>
@@ -298,7 +359,12 @@ export default function CliProviderForm({ onSaved, onCancel }: CliProviderFormPr
               </label>
             </div>
           </Field>
-          <Field label="Model hint" htmlFor="cliprov-model" optional hint="Only used for routing labels.">
+          <Field
+            label="Model hint"
+            htmlFor="cliprov-model"
+            optional
+            hint="Routed as planner + fast helpers. Blank uses cli-default; the CLI then keeps its own configured model."
+          >
             <TextInput
               id="cliprov-model"
               className="t-mono"

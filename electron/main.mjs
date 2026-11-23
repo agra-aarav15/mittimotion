@@ -36,6 +36,17 @@ const DEV_URL = 'http://127.0.0.1:5174';
 const APP_ID = 'dev.aarav.mittimotion';
 const WEBSITE_URL = 'https://aarav.runs-on.dev';
 
+// Windows taskbar identity: set before the app becomes ready so the shell groups the
+// window under the MittiMotion AppUserModelId and shows the orange/black icon
+// (generated into build/icon.ico) instead of Electron's default.
+if (process.platform === 'win32') {
+  try {
+    app.setAppUserModelId(APP_ID);
+  } catch {
+    /* non-fatal: the window still opens under the default identity */
+  }
+}
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'mitti-media',
@@ -588,11 +599,15 @@ function killProcessTree(child) {
 /**
  * Windows: npm and most installers ship a `.cmd` shim, which cannot be spawned
  * without a shell. Resolve the shim down to the Node script it wraps and run
- * that with Electron's own Node, so we still never touch a shell.
+ * that with Electron's own Node, so we still never touch a shell. Shims that do
+ * not wrap a Node script (Python/Rust/Go/bun/custom wrappers such as aider.cmd
+ * or ollama.cmd) go through cmd.exe instead — see `spawnBatchShim`.
  */
 function resolveWindowsShim(command) {
   const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
   const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  /** First .cmd/.bat that failed the safety check; reported only if nothing safer is found. */
+  let unsafeShim = null;
   for (const dir of dirs) {
     for (const ext of exts) {
       const candidate = path.join(dir, command + ext.toLowerCase());
@@ -602,9 +617,15 @@ function resolveWindowsShim(command) {
       if (lower === '.cmd' || lower === '.bat') {
         const script = extractShimScript(candidate);
         if (script) return { kind: 'node', file: script };
+        // Not a plain Node shim: it can only run through cmd.exe. Validate the
+        // absolute path first so a hostile PATH entry can never inject a command.
+        if (isSafeCmdShim(candidate)) return { kind: 'cmd', file: candidate };
+        unsafeShim = unsafeShim ?? candidate;
+        continue;
       }
     }
   }
+  if (unsafeShim) return { kind: 'unsafe', file: unsafeShim };
   return null;
 }
 
@@ -627,6 +648,59 @@ function extractShimScript(shimPath) {
   return null;
 }
 
+/**
+ * Characters that must never appear in a batch shim path handed to cmd.exe.
+ * Quotes would break the command line, `%`/`!` expand, `^` escapes and
+ * `& | < >` chain commands. Spaces and parentheses stay allowed because real
+ * installs live in `C:\Program Files (x86)\...`; they are quoted, not rejected.
+ */
+const CMD_SHIM_FORBIDDEN = /["%!^&|<>`\r\n\0]/;
+
+/** True only for an absolute .cmd/.bat path that is safe to pass to cmd.exe. */
+function isSafeCmdShim(binary) {
+  if (typeof binary !== 'string' || binary.length === 0) return false;
+  if (!path.isAbsolute(binary)) return false;
+  if (CMD_SHIM_FORBIDDEN.test(binary)) return false;
+  return /\.(cmd|bat)$/i.test(binary);
+}
+
+/**
+ * Quote one token for a cmd.exe command line. Mirrors libuv's Windows quoting:
+ * quote when the token is empty or holds whitespace/quotes/metacharacters, and
+ * double any embedded quote. Every argument is quoted independently, so an
+ * arbitrary prompt cannot break out of its own token.
+ */
+function quoteCmdArg(value) {
+  const text = String(value);
+  if (text.length === 0) return '""';
+  if (!/[ \t"&|<>^()%!]/.test(text)) return text;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Build the `/c` payload for a batch shim. Each token is quoted, then the whole
+ * payload is wrapped once more so `cmd /s` strips exactly the outer pair (the
+ * documented `cmd /d /s /c ""prog" "arg""` form). Passed with
+ * `windowsVerbatimArguments: true`, so Node adds no quoting of its own.
+ */
+function quoteCmdInvocation(binary, args) {
+  return `"${[binary, ...args].map(quoteCmdArg).join(' ')}"`;
+}
+
+/**
+ * Spawn a validated .cmd/.bat shim through the command interpreter. Node 20.12+/22
+ * refuses `spawn(file, args, { shell: false })` for batch files (EINVAL,
+ * CVE-2024-27980), so the interpreter is invoked explicitly with a command line
+ * that was quoted here and validated in `resolveWindowsShim`.
+ */
+function spawnBatchShim(file, args, options) {
+  const comSpec = process.env.ComSpec || process.env.COMSPEC || 'C:\\Windows\\System32\\cmd.exe';
+  return spawn(comSpec, ['/d', '/s', '/c', quoteCmdInvocation(file, args)], {
+    ...options,
+    windowsVerbatimArguments: true,
+  });
+}
+
 function spawnCliChild(command, args) {
   const options = { shell: false, windowsHide: true, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] };
   if (process.platform !== 'win32') {
@@ -642,6 +716,14 @@ function spawnCliChild(command, args) {
       }),
       note: null,
     };
+  }
+  if (shim?.kind === 'cmd') {
+    return { child: spawnBatchShim(shim.file, args, options), note: null };
+  }
+  if (shim?.kind === 'unsafe') {
+    throw new Error(
+      `Refusing to run "${command}": the resolved shim "${shim.file}" contains characters that are not allowed in a command.`,
+    );
   }
   if (shim?.kind === 'direct') {
     return { child: spawn(shim.file, args, options), note: null };
@@ -1013,6 +1095,40 @@ function openExternalUrl(url) {
   }
 }
 
+/**
+ * Real window/taskbar icon from build/, with packaged fallbacks. Returns null when
+ * the icon generator has not run yet, so BrowserWindow/dialog keep their defaults
+ * instead of failing on a missing file.
+ */
+function resolveAppIcon() {
+  const fileName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  /** @type {string[]} */
+  const candidates = [path.join(__dirname, '..', 'build', fileName)];
+  try {
+    if (process.resourcesPath) candidates.push(path.join(process.resourcesPath, 'build', fileName));
+  } catch {
+    /* no resourcesPath outside a packaged app */
+  }
+  try {
+    candidates.push(path.join(app.getAppPath(), 'build', fileName));
+  } catch {
+    /* getAppPath can fail during very early startup */
+  }
+  try {
+    if (process.resourcesPath) candidates.push(path.join(process.resourcesPath, fileName));
+  } catch {
+    /* ignore */
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fsSync.existsSync(candidate)) return candidate;
+    } catch {
+      /* keep looking */
+    }
+  }
+  return null;
+}
+
 function showAboutDialog() {
   const detail = [
     `Version ${app.getVersion()}`,
@@ -1029,6 +1145,7 @@ function showAboutDialog() {
     message: 'MittiMotion',
     detail,
     buttons: ['Close'],
+    icon: resolveAppIcon() ?? undefined,
   };
   if (mainWindow && !mainWindow.isDestroyed()) dialog.showMessageBox(mainWindow, options);
   else dialog.showMessageBox(options);
@@ -1101,9 +1218,11 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1120,
-    minHeight: 720,
-    backgroundColor: '#080808',
+    // Windows 11 side-by-side snap (960x1040 on 1080p, 683x728 on 1366x768).
+    minWidth: 900,
+    minHeight: 600,
+    backgroundColor: '#12100e',
+    icon: resolveAppIcon() ?? undefined,
     title: 'MittiMotion',
     show: false,
     autoHideMenuBar: false,
@@ -1222,7 +1341,6 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
-      app.setAppUserModelId(APP_ID);
       try {
         await fs.mkdir(autosaveDir(), { recursive: true });
       } catch (error) {

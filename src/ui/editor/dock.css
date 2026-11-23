@@ -60,3 +60,81 @@
   background: var(--accent-soft);
   border-color: var(--accent-line);
 }
+
+/* ------------------- Bottom dock for phones/tablets (<=960px) ---------------
+ * The 64px vertical rail is unusable at phone widths, so the six workspaces (and
+ * the inspector, when a clip is selected) move to a thumb-reachable bar pinned
+ * to the last row of `.ed`. Each tab opens its panel as an overlay sheet — see
+ * the sheet rules in editor.css — so no workspace is ever `display:none` with no
+ * way back. Hidden entirely on desktop, where the rail + drawer still rule.
+ * ------------------------------------------------------------------------- */
+.eddock {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .eddock {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    min-height: 52px;
+    padding: 4px var(--space-2);
+    padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line-strong);
+    background: var(--surface-1);
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .eddock::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 44px tall and at least 52px wide: a real thumb target, never a hairline. */
+  .eddock__tab {
+    flex: 1 1 auto;
+    min-width: 52px;
+    min-height: 44px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--fg-muted, var(--fg-dim));
+    font-size: 10px;
+    letter-spacing: -0.005em;
+    white-space: nowrap;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+  .eddock__tab:hover {
+    color: var(--fg);
+    background: var(--bg-hover, var(--hover));
+  }
+  .eddock__tab:focus-visible {
+    outline: 1px solid var(--ring, var(--accent-line));
+    outline-offset: 1px;
+  }
+  .eddock__tab.is-active {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  /* The inspector toggle sits apart from the six workspaces. */
+  .eddock__tab--inspector {
+    margin-left: auto;
+  }
+  .eddock__glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}

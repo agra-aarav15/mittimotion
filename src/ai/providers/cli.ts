@@ -22,7 +22,7 @@
  */
 import type { ChatChunk, ChatMessage, ChatRequest, ModelInfo, ProviderAdapter, ProviderConfig } from '../types';
 import type { CliRunResult } from '../../platform/types';
-import { AiError, isAbortLike, truncate } from '../errors';
+import { AiError, isAbortLike, isAiError, truncate, type AiErrorKind } from '../errors';
 import { getCliCapability, cliUnavailableReason } from '../platform';
 import { getProviderOrThrow, type ProviderResolver } from './util';
 
@@ -86,6 +86,178 @@ export function applyPromptArgs(args: string[], prompt: string): string[] {
   });
   if (!replaced) out.push(prompt);
   return out;
+}
+
+/** The `{model}` token and the flag pairs that carry it. */
+const MODEL_PLACEHOLDER = '{model}';
+const MODEL_FLAG_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['--model', MODEL_PLACEHOLDER],
+  ['-m', MODEL_PLACEHOLDER],
+];
+
+/** Model ids that mean "use whatever the CLI is already configured with". */
+export function isDefaultCliModel(model: string | undefined): boolean {
+  if (model === undefined) return true;
+  const value = model.trim().toLowerCase();
+  return value === '' || value === 'default' || value === 'cli-default';
+}
+
+/**
+ * Resolve `{model}` in the argument vector.
+ *
+ * A concrete model id is substituted everywhere. For the default pseudo-model
+ * (`default` / `cli-default` / absent) a standalone `--model {model}` or
+ * `-m {model}` pair is removed entirely so the CLI keeps its own configured
+ * model instead of receiving an invalid flag value; a bare `{model}` token is
+ * dropped as well.
+ */
+export function applyModelArgs(args: string[], model: string | undefined): string[] {
+  if (isDefaultCliModel(model)) {
+    const out: string[] = [];
+    for (let index = 0; index < args.length; index += 1) {
+      const arg = args[index];
+      const pair = MODEL_FLAG_PAIRS.find(([flag]) => flag === arg.trim());
+      if (pair && args[index + 1]?.trim() === MODEL_PLACEHOLDER) {
+        index += 1; // drop the flag and its placeholder value together
+        continue;
+      }
+      if (arg.trim() === MODEL_PLACEHOLDER) continue; // drop a stray placeholder
+      out.push(arg);
+    }
+    return out;
+  }
+  const value = (model ?? '').trim();
+  return args.map((arg) => arg.split(MODEL_PLACEHOLDER).join(value));
+}
+
+/** CSI / OSC escape sequences, plus lone-ESC leftovers CLIs emit. */
+const ANSI_PATTERN = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001B\\)?|[@-Z\\-_])/g;
+
+/** Remove ANSI colour / spinner escape sequences so text can be parsed. */
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_PATTERN, '');
+}
+
+/**
+ * Strip ANSI noise (colours, progress spinners) and then dig the JSON object out
+ * of the output — `aider`, `codex` and `ollama` often wrap answers in escapes.
+ */
+export function extractJsonFromCliOutput(text: string): unknown | null {
+  return extractJsonObject(stripAnsi(text));
+}
+
+/**
+ * Characters that must never appear in a batch shim path handed to cmd.exe.
+ * Mirrors the desktop bridge (`CMD_SHIM_FORBIDDEN` in electron/main.mjs):
+ * quotes break the command line, `%`/`!` expand, `^` escapes and `& | < >`
+ * chain commands. Spaces and parentheses stay allowed because real installs
+ * live in `C:\Program Files (x86)\...` — they are quoted, not rejected.
+ */
+const CMD_SHIM_FORBIDDEN = /["%!^&|<>`\r\n\0]/;
+
+/** True only for an absolute .cmd/.bat path that is safe to pass to cmd.exe. */
+export function isSafeCmdShim(binary: string): boolean {
+  if (typeof binary !== 'string' || binary.length === 0) return false;
+  if (!/^[a-zA-Z]:[\\/]/.test(binary) && !binary.startsWith('\\\\')) return false;
+  if (CMD_SHIM_FORBIDDEN.test(binary)) return false;
+  return /\.(cmd|bat)$/i.test(binary);
+}
+
+/**
+ * Quote one token for a cmd.exe command line. Mirrors libuv's Windows quoting
+ * and the bridge's `quoteCmdArg`: quote when the token is empty or holds
+ * whitespace/metacharacters, and double any embedded quote, so an arbitrary
+ * prompt cannot break out of its own token.
+ */
+export function quoteCmdArg(value: string): string {
+  const text = String(value);
+  if (text.length === 0) return '""';
+  if (!/[ \t"&|<>^()%!]/.test(text)) return text;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Build the `/c` payload for a batch shim: every token is quoted, then the whole
+ * payload is wrapped once more so `cmd /s` strips exactly the outer pair — the
+ * documented `cmd /d /s /c ""prog" "arg""` form.
+ */
+export function quoteCmdInvocation(binary: string, args: string[]): string {
+  return `"${[binary, ...args].map(quoteCmdArg).join(' ')}"`;
+}
+
+export interface WindowsShimCommand {
+  file: string;
+  args: string[];
+  options: { windowsVerbatimArguments: true };
+}
+
+/** `process.env.ComSpec || process.env.COMSPEC || cmd.exe`, readable in a browser. */
+function defaultComSpec(): string {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return proc?.env?.ComSpec || proc?.env?.COMSPEC || 'C:\\Windows\\System32\\cmd.exe';
+}
+
+/**
+ * Pure mirror of the desktop bridge's batch-shim spawn plan (`spawnBatchShim`
+ * in electron/main.mjs). Returns `null` for anything that is not a safe absolute
+ * `.cmd`/`.bat` path, so a caller can refuse instead of shelling out; `.exe` and
+ * `.com` binaries are spawned directly and are not this helper's job.
+ *
+ * On the desktop pass `process.env.ComSpec || process.env.COMSPEC` as `comSpec`;
+ * the literal fallback matches the bridge. The returned `options` are merged
+ * with the bridge's base spawn options (`shell: false`, `windowsHide: true`).
+ *
+ * Known limitation (shared with the bridge): cmd.exe still expands `%VAR%`
+ * inside quoted ARGUMENTS; the binary path is `%`-free by construction above.
+ */
+export function buildWindowsShimCommand(
+  binary: string,
+  args: string[],
+  env: { comSpec?: string } = {},
+): WindowsShimCommand | null {
+  if (!isSafeCmdShim(binary)) return null;
+  const comSpec = env.comSpec?.trim() || defaultComSpec();
+  return {
+    file: comSpec,
+    args: ['/d', '/s', '/c', quoteCmdInvocation(binary, args)],
+    options: { windowsVerbatimArguments: true },
+  };
+}
+
+/**
+ * Map a failed CLI run to the sentence the user should see. Shared with the AI
+ * Director so every surface explains the same failure the same way.
+ */
+export function cliFailureMessage(provider: ProviderConfig, error: unknown): string {
+  const label = provider.label || provider.id;
+  const command = provider.cli?.command?.trim() || 'the CLI command';
+  const aiError = isAiError(error) ? error : null;
+  const raw = error instanceof Error ? error.message : String(error);
+  const kind: AiErrorKind =
+    aiError?.kind ??
+    (/ENOENT|cannot find|not recognized|command not found/i.test(raw) ? 'config' : 'server');
+
+  switch (kind) {
+    case 'aborted':
+      return 'Cancelled.';
+    case 'unsupported':
+      return 'Local CLI bridges run on MittiMotion Desktop (Windows / Linux).';
+    case 'config':
+      return `${label} could not be started — check that "${command}" is installed and on your PATH (Settings → AI Providers).`;
+    case 'auth':
+      return `${label} refused the run — open a terminal and run "${command}" once to sign in, then try again.`;
+    case 'network':
+      return /did not answer in time|timed out/i.test(aiError?.message ?? raw)
+        ? `${label} timed out after ${provider.cli?.timeoutSec ?? DEFAULT_TIMEOUT_SEC}s — raise the timeout in Settings or use a faster model.`
+        : `${label} could not run the CLI process. ${truncate(aiError?.detail ?? raw, 160)}`;
+    case 'invalid':
+      return `${label} printed no parseable JSON — check the prompt mode and JSON extraction in Settings.`;
+    case 'rate-limit':
+      return `${label} is rate limited. Try again shortly.`;
+    case 'server':
+    default:
+      return `${label} exited with an error. ${truncate(aiError?.detail ?? raw, 160)}`;
+  }
 }
 
 /** A brace region whose opening `{` sits at `start` and closing `}` at `end`. */
@@ -198,12 +370,15 @@ export async function runCliPrompt(
   provider: ProviderConfig,
   prompt: string,
   signal?: AbortSignal,
+  model?: string,
 ): Promise<{ text: string; result: CliRunResult }> {
   const cli = requireCli();
   const options = optionsFor(provider);
   if (signal?.aborted) throw new AiError('aborted', undefined, { providerId: provider.id });
 
-  const args = options.promptMode === 'arg' ? applyPromptArgs(options.args, prompt) : options.args;
+  // `{model}` first, then `{prompt}`: both tokens are independent.
+  const baseArgs = applyModelArgs(options.args, model);
+  const args = options.promptMode === 'arg' ? applyPromptArgs(baseArgs, prompt) : baseArgs;
   let result: CliRunResult;
   try {
     result = await cli.runCli({
@@ -244,7 +419,7 @@ export async function runCliPrompt(
   }
 
   if (!options.extractJson) return { text: raw, result };
-  const parsed = extractJsonObject(raw);
+  const parsed = extractJsonFromCliOutput(raw);
   if (parsed === null) {
     throw new AiError(
       'invalid',
@@ -262,7 +437,7 @@ export function createCliAdapter(resolveProvider?: ProviderResolver): ProviderAd
     async *chat(req: ChatRequest, _key: string): AsyncIterable<ChatChunk> {
       const provider = getProviderOrThrow(resolveProvider, req.providerId);
       const prompt = buildCliPrompt(req.messages, req.json === true);
-      const { text } = await runCliPrompt(provider, prompt, req.signal);
+      const { text } = await runCliPrompt(provider, prompt, req.signal, req.model);
       if (text) yield { type: 'text', text };
       yield { type: 'done' };
     },

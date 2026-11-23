@@ -14,7 +14,8 @@
  *  - unknown params are dropped; non-primitive style values are dropped;
  *  - in/out default to easeOut/easeIn when missing or invalid.
  */
-import type { MotionInstance } from '../core/types';
+import { CUSTOM_SCENE_TEMPLATE_ID, CUSTOM_SCRIPT_TEMPLATE_ID, type MotionInstance } from '../core/types';
+import { sanitiseSceneSpec, sanitiseScriptModule } from '../core/programmatic';
 import type { EaseName, MotionCategory, MotionParam, MotionRegistry, MotionTemplate, MotionValidationIssue } from './types';
 import { clamp, EASE_NAMES } from './anim';
 import {
@@ -338,6 +339,12 @@ export function validateMotionInstance(
   }
 
   const rawTemplateId = raw.templateId;
+  // The two programmatic engines carry their own payload and their own
+  // parameter schema, so they validate against that instead of a built-in
+  // template declaration.
+  if (rawTemplateId === CUSTOM_SCENE_TEMPLATE_ID || rawTemplateId === CUSTOM_SCRIPT_TEMPLATE_ID) {
+    return validateProgrammaticInstance(rawTemplateId, raw, issues, options);
+  }
   let template: MotionTemplate;
   if (typeof rawTemplateId === 'string' && rawTemplateId.trim()) {
     const resolved = resolveMotionTemplate(rawTemplateId, options);
@@ -387,6 +394,96 @@ export function validateMotionInstance(
     out: outResult.value,
   };
   if (style) instance.style = style;
+  return finalise(instance, issues);
+}
+
+/** Max free-form params kept on a programmatic instance beyond the declared schema. */
+const MAX_PROGRAMMATIC_PARAMS = 64;
+
+/**
+ * Mode 1 ('custom-scene-dsl') and Mode 2 ('custom-code-script') instances.
+ *
+ * Their drawable payload declares which parameters the Inspector may edit; any
+ * extra primitive param is kept as well, because a generated script or scene is
+ * free to read keys it invented. A custom instance with no usable payload is not
+ * drawable at all, so it degrades to the safest built-in template with an
+ * explicit issue instead of rendering an empty frame.
+ */
+function validateProgrammaticInstance(
+  templateId: string,
+  raw: Record<string, unknown>,
+  issues: MotionValidationIssue[],
+  options?: ValidateMotionOptions,
+): ValidateMotionResult {
+  const isScene = templateId === CUSTOM_SCENE_TEMPLATE_ID;
+  const payloadPath = isScene ? 'sceneSpec' : 'scriptModule';
+  const sceneSpec = isScene ? sanitiseSceneSpec(raw.sceneSpec) : undefined;
+  const scriptModule = isScene ? undefined : sanitiseScriptModule(raw.scriptModule);
+  const payload = sceneSpec ?? scriptModule;
+
+  const inResult = parseEase(raw.in, DEFAULT_EASE_IN, 'in');
+  const outResult = parseEase(raw.out, DEFAULT_EASE_OUT, 'out');
+  const style = repairStyle(raw.style, issues);
+
+  if (!payload) {
+    issues.push({
+      path: payloadPath,
+      message: `"${templateId}" needs a valid ${payloadPath}; using the safest built-in template instead`,
+    });
+    const fallback = validateMotionInstance(
+      {
+        templateId: FALLBACK_TEMPLATE_ID,
+        params: isRecord(raw.params) ? (raw.params as MotionInstance['params']) : {},
+        in: inResult.value,
+        out: outResult.value,
+        ...(style ? { style } : {}),
+      },
+      options,
+    );
+    return finalise(fallback.instance, [...issues, ...fallback.issues]);
+  }
+
+  const rawParams = isRecord(raw.params) ? raw.params : {};
+  const params: Record<string, MotionParamValue> = {};
+  const declaredKeys = new Set<string>();
+  for (const param of payload.paramSchema ?? []) {
+    declaredKeys.add(param.key);
+    const repaired = repairParam(param, rawParams[param.key]);
+    if (repaired.issue) issues.push(repaired.issue);
+    params[param.key] = repaired.value;
+  }
+  let extras = 0;
+  for (const [key, value] of Object.entries(rawParams)) {
+    if (declaredKeys.has(key)) continue;
+    if (typeof value === 'string') {
+      // kept as-is
+    } else if (typeof value === 'boolean') {
+      // kept as-is
+    } else if (typeof value === 'number' && Number.isFinite(value)) {
+      // kept as-is
+    } else {
+      continue;
+    }
+    if (extras >= MAX_PROGRAMMATIC_PARAMS) {
+      issues.push({
+        path: `params.${key}`,
+        message: `programmatic clips keep at most ${MAX_PROGRAMMATIC_PARAMS} undeclared params; dropped`,
+      });
+      continue;
+    }
+    params[key] = value as MotionParamValue;
+    extras += 1;
+  }
+
+  const instance: MotionInstance = {
+    templateId,
+    params,
+    in: inResult.value,
+    out: outResult.value,
+  };
+  if (style) instance.style = style;
+  if (sceneSpec) instance.sceneSpec = sceneSpec;
+  if (scriptModule) instance.scriptModule = scriptModule;
   return finalise(instance, issues);
 }
 

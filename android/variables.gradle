@@ -1,5 +1,10 @@
 ext {
-    minSdkVersion = 30
+    // Android 8.0. Capacitor 7 itself only needs 23, and nothing in this app requires 30
+    // (the API 28/29 window-bar calls in MainActivity are guarded, and MediaImportPlugin's
+    // MediaStore.Downloads path has an API<29 fallback) — so there is no reason to lock the
+    // APK out of Android 8/9/10 devices, which an inflated minSdk does in the form of a
+    // bare "App not installed" during sideload.
+    minSdkVersion = 26
     compileSdkVersion = 35
     targetSdkVersion = 35
     androidxActivityVersion = '1.9.2'

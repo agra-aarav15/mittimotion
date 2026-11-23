@@ -787,8 +787,13 @@
   animation: mm-fade-in var(--dur) var(--ease-out);
 }
 .mm-dialog {
-  width: min(var(--dialog-w, 520px), 100%);
-  max-height: calc(100vh - 48px);
+  /* Never wider than the viewport minus a hairline of breathing room: this is
+     what keeps the 760px Export sheet inside a 390px Android screen. */
+  width: min(var(--dialog-w, 640px), calc(100vw - 24px));
+  max-height: calc(100vh - 32px);
+  /* dvh tracks the real visual viewport when Chrome's URL bar / the Android
+     navigation bar appear, so the footer never sits under system chrome. */
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   background: var(--surface-2);
@@ -1110,4 +1115,24 @@
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* --------------------------- dialogs on phones ------------------------------ */
+/* A 760px Export sheet on a 390px screen: the backdrop drops to a 12px gutter,
+   the panel clamps to the viewport and its body keeps the only scrollbar. */
+@media (max-width: 720px) {
+  .mm-dialog-backdrop {
+    padding: var(--space-3);
+  }
+  .mm-dialog {
+    width: min(var(--dialog-w, 640px), calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+    border-radius: var(--radius-lg);
+  }
+  .mm-dialog__head {
+    padding: var(--space-4) var(--space-4) var(--space-3);
+  }
+  .mm-dialog__body {
+    padding: var(--space-4);
+  }
 }

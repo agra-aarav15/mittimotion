@@ -583,8 +583,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     requiresKey: false,
     local: true,
     notes: 'Any executable on your PATH. Use the {prompt} token to place the prompt in the arguments, or send it on stdin.',
-    defaultModels: [],
-    defaultTaskRouting: {},
+    // A blank custom command still needs one routable model, otherwise
+    // `canPlan`/`aiReady` stay false and the AI Director falls back to offline
+    // grammar even though the user just configured a CLI.
+    defaultModels: [
+      {
+        id: 'cli-default',
+        label: 'Default CLI model',
+        capabilities: { json: true, vision: false, context: 128_000 },
+      },
+    ],
+    defaultTaskRouting: { planner: 'cli-default', fast: 'cli-default' },
     cli: { command: '', args: [], promptMode: 'stdin', extractJson: true, timeoutSec: 120 },
   },
 ];

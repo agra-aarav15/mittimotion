@@ -9,11 +9,13 @@ import { EditorTopBar, type EditorAspect } from '@/ui/editor/EditorTopBar';
 import { EditorRail } from '@/ui/editor/EditorRail';
 import {
   EditorLeftPanel,
+  LIBRARY_TABS,
   resolvePanelId,
   type AnyEditorPanelId,
   type EditorPanelId,
 } from '@/ui/editor/EditorLeftPanel';
 import { PreviewStage, type PreviewQuality } from '@/ui/editor/PreviewStage';
+import { IconEqualizer } from '@/ui/icons';
 import { Inspector } from '@/ui/editor/Inspector';
 import { Timeline } from '@/ui/editor/Timeline';
 import { AutoEditModal } from '@/ui/editor/AutoEditModal';
@@ -174,6 +176,56 @@ export default function EditorScreen({
     setPanel('ai');
     setDrawerOpen(true);
   }, [panel]);
+
+  /* --------------------------- phone / tablet layout ---------------------------
+   * At <=960px the 64px rail is replaced by a bottom dock (see .eddock in
+   * dock.css) and the drawer + inspector open as overlay sheets instead of grid
+   * columns. On desktop `isMobile` is false and nothing below changes anything:
+   * the same rail, drawer and inspector stay in the same grid columns.
+   * -------------------------------------------------------------------------- */
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 960px)').matches,
+  );
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetKind, setSheetKind] = useState<'panel' | 'inspector'>('panel');
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 960px)');
+    const onChange = () => setIsMobile(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  // A sheet only exists on the phone layout; widening the window closes it so
+  // the desktop grid is never left with an invisible overlay flag on.
+  useEffect(() => {
+    if (!isMobile) setSheetOpen(false);
+  }, [isMobile]);
+
+  /** Bottom-dock tab: opens that workspace as a sheet; re-tapping closes it. */
+  function handleDockSelect(id: EditorPanelId) {
+    if (sheetOpen && sheetKind === 'panel' && resolvePanelId(panel).primary === id) {
+      setSheetOpen(false);
+      return;
+    }
+    setPanel(id);
+    setSheetKind('panel');
+    setSheetOpen(true);
+  }
+
+  /** The inspector is only offered while a clip is selected (it needs one). */
+  function handleDockInspector() {
+    if (sheetOpen && sheetKind === 'inspector') {
+      setSheetOpen(false);
+      return;
+    }
+    setSheetKind('inspector');
+    setSheetOpen(true);
+  }
+
+  function closeSheet() {
+    setSheetOpen(false);
+  }
 
   /**
    * Real import: OS picker -> media engine -> project bin -> timeline at the
@@ -503,6 +555,18 @@ export default function EditorScreen({
     setProjectSettingsStore({ width: size.width, height: size.height });
   }
 
+  // Sheet state rides on the body element so the fixed-position panel/inspector
+  // (see editor.css) can be animated open without re-parenting either component.
+  const bodyClassName = [
+    'ed__body',
+    'ed__body--with-rail',
+    drawerOpen ? '' : 'ed__body--drawer-closed',
+    isMobile && sheetOpen && sheetKind === 'panel' ? 'is-panel-sheet' : '',
+    isMobile && sheetOpen && sheetKind === 'inspector' ? 'is-inspector-sheet' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <div className="ed">
       <EditorTopBar
@@ -522,9 +586,9 @@ export default function EditorScreen({
         onCommandPalette={openPalette}
       />
 
-      <div className={`ed__body ed__body--with-rail ${drawerOpen ? '' : 'ed__body--drawer-closed'}`}>
-        <EditorRail active={panel} onSelect={handleRailSelect} />
-        {drawerOpen ? (
+      <div className={bodyClassName}>
+        {isMobile ? null : <EditorRail active={panel} onSelect={handleRailSelect} />}
+        {drawerOpen || (isMobile && sheetOpen) ? (
           <EditorLeftPanel
             active={panel}
             onChange={showPanel}
@@ -543,35 +607,47 @@ export default function EditorScreen({
             onOpenAutoCutStudio={() => setAutoCutOpen(true)}
             aiPrompt={aiPrompt}
             aiRefreshKey={aiRefreshKey}
-            onCollapse={() => setDrawerOpen(false)}
+            onCollapse={() => {
+              setSheetOpen(false);
+              setDrawerOpen(false);
+            }}
           />
         ) : null}
-        <PreviewStage
-          ratio={effectiveRatio}
-          resolution={effectiveResolution}
-          fps={storeProject?.settings?.fps || fps}
-          timeSec={playhead}
-          durationSec={effectiveDuration}
-          playing={playing}
-          loop={loop}
-          showGuides={showGuides}
-          quality={quality}
-          caption={activeCaption}
-          lowerThird={activeLowerThird}
-          project={storeProject}
-          audioReady={audioReady}
-          audioBlocked={audioBlocked}
-          getMeterLevels={getMeterLevels}
-          renderWidth={effectiveRatio === '16:9' ? 960 : effectiveRatio === '1:1' ? 720 : effectiveRatio === '4:5' ? 720 : 540}
-          renderHeight={effectiveRatio === '16:9' ? 540 : effectiveRatio === '1:1' ? 720 : effectiveRatio === '4:5' ? 900 : 960}
-          onTogglePlay={togglePlay}
-          onStepFrame={stepFrame}
-          onToggleLoop={() => setLoop((value) => !value)}
-          onToggleGuides={() => setShowGuides((value) => !value)}
-          onQualityChange={setQuality}
-          onOpenAiDirector={() => showPanel('ai')}
+        <div className="edcenter">
+          <PreviewStage
+            ratio={effectiveRatio}
+            resolution={effectiveResolution}
+            fps={storeProject?.settings?.fps || fps}
+            timeSec={playhead}
+            durationSec={effectiveDuration}
+            playing={playing}
+            loop={loop}
+            showGuides={showGuides}
+            quality={quality}
+            caption={activeCaption}
+            lowerThird={activeLowerThird}
+            project={storeProject}
+            audioReady={audioReady}
+            audioBlocked={audioBlocked}
+            getMeterLevels={getMeterLevels}
+            renderWidth={effectiveRatio === '16:9' ? 960 : effectiveRatio === '1:1' ? 720 : effectiveRatio === '4:5' ? 720 : 540}
+            renderHeight={effectiveRatio === '16:9' ? 540 : effectiveRatio === '1:1' ? 720 : effectiveRatio === '4:5' ? 900 : 960}
+            onTogglePlay={togglePlay}
+            onStepFrame={stepFrame}
+            onToggleLoop={() => setLoop((value) => !value)}
+            onToggleGuides={() => setShowGuides((value) => !value)}
+            onQualityChange={setQuality}
+            onOpenAiDirector={() => showPanel('ai')}
+          />
+        </div>
+        <Inspector
+          clip={selectedRealClip}
+          playhead={playhead}
+          fps={fps}
+          // 'code' is the dock alias for Motion -> Code Studio (see LEGACY_TARGETS),
+          // so the Inspector's "Edit in Code Studio" button lands on the real tab.
+          onOpenCodeStudio={() => showPanel('code')}
         />
-        <Inspector clip={selectedRealClip} playhead={playhead} fps={fps} />
       </div>
 
       <Timeline
@@ -594,6 +670,57 @@ export default function EditorScreen({
         onTrackFlag={(trackId, key, value) => setTrackStateStore(trackId, { [key]: value })}
         onAddMediaClip={addMediaClip}
       />
+
+      {/* Phones/tablets: the rail's six workspaces become a thumb-reachable
+          bottom dock, each opening its panel as an overlay sheet. */}
+      {isMobile ? (
+        <nav className="eddock" aria-label="Editor workspaces">
+          {LIBRARY_TABS.map((item) => {
+            const Glyph = item.icon;
+            const selected = resolvePanelId(panel).primary === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`eddock__tab ${selected ? 'is-active' : ''}`.trim()}
+                aria-pressed={selected}
+                title={item.hint}
+                onClick={() => handleDockSelect(item.id)}
+              >
+                <span className="eddock__glyph" aria-hidden="true">
+                  <Glyph size={18} />
+                </span>
+                <span className="eddock__label">{item.label}</span>
+              </button>
+            );
+          })}
+          {selectedClipId ? (
+            <button
+              type="button"
+              className={`eddock__tab eddock__tab--inspector ${
+                sheetOpen && sheetKind === 'inspector' ? 'is-active' : ''
+              }`.trim()}
+              aria-pressed={sheetOpen && sheetKind === 'inspector'}
+              title="Inspector"
+              onClick={handleDockInspector}
+            >
+              <span className="eddock__glyph" aria-hidden="true">
+                <IconEqualizer size={18} />
+              </span>
+              <span className="eddock__label">Inspector</span>
+            </button>
+          ) : null}
+        </nav>
+      ) : null}
+
+      {isMobile && sheetOpen ? (
+        <button
+          type="button"
+          className="edsheet-backdrop is-open"
+          aria-label="Close panel"
+          onClick={closeSheet}
+        />
+      ) : null}
 
       <AutoEditModal
         open={autoEditOpen}

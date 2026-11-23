@@ -72,4 +72,26 @@ export interface MotionTemplateSummary {
   defaultDuration: number;
 }
 
-export type { EaseName, MotionInstance };
+export type {
+  EaseName,
+  MotionCameraKey,
+  MotionCameraTrack,
+  MotionInstance,
+  MotionParamSchema,
+  MotionParamType,
+  MotionSceneEnter,
+  MotionSceneEnterType,
+  MotionSceneExit,
+  MotionSceneExitType,
+  MotionSceneLayer,
+  MotionSceneLayerKind,
+  MotionSceneSpec,
+  MotionSceneTheme,
+  MotionScriptFile,
+  MotionScriptFileRole,
+  MotionScriptModule,
+  MotionScriptScene,
+} from '../core/types';
+
+/** Template ids of the two programmatic engines (Mode 1 DSL, Mode 2 code). */
+export { CUSTOM_SCENE_TEMPLATE_ID, CUSTOM_SCRIPT_TEMPLATE_ID } from '../core/types';

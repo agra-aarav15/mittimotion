@@ -22,7 +22,7 @@ import type {
   ProviderStore,
 } from './types';
 import { AiError, isAiError, PlanFailedError, toAiError, truncate } from './errors';
-import { providerNeedsKey, resolveTaskRouting, type RoutingCandidate, type RoutingOptions } from './catalog';
+import { providerNeedsKey, resolveTaskRouting, type RoutingCandidate } from './catalog';
 import { MAX_PLAN_OPS, buildPlannerMessages, buildRepairMessages, totalTokenEstimate, type PlannerPromptOptions, type PromptMotionTemplate } from './prompt';
 import { validatePlanAgainstProject } from './planValidate';
 import { getAdapter } from './providers';
@@ -162,18 +162,52 @@ export function createPlanner(deps: Partial<PlannerDeps> = {}, options: PlannerO
   const temperature = options.temperature ?? 0.2;
   const maxContextTokens = options.maxContextTokens ?? 100_000;
 
+  /**
+   * Providers that can actually run, in the order they should be tried.
+   *
+   * Keyless CLI / local rows come first so a default unkeyed gemini/openrouter
+   * entry can never shadow a configured CLI or local provider. Key-requiring
+   * rows keep their configured order (an unkeyed one still surfaces its own auth
+   * error rather than being silently dropped). `authenticated` is the same list
+   * minus rows with no usable key, for vision routing.
+   */
+  async function resolvePool(): Promise<{ pool: ProviderConfig[]; authenticated: ProviderConfig[] }> {
+    const ordered = resolvedDeps.store.ordered();
+    const keyless: ProviderConfig[] = [];
+    const keyRequired: ProviderConfig[] = [];
+    const authenticated: ProviderConfig[] = [];
+    for (const provider of ordered) {
+      if (!providerNeedsKey(provider)) {
+        keyless.push(provider);
+        authenticated.push(provider);
+        continue;
+      }
+      let hasKey = false;
+      try {
+        hasKey = ((await resolvedDeps.getKey(provider)) ?? '').trim().length > 0;
+      } catch {
+        hasKey = false;
+      }
+      keyRequired.push(provider);
+      if (hasKey) authenticated.push(provider);
+    }
+    return { pool: [...keyless, ...keyRequired], authenticated };
+  }
+
   async function resolveCandidates(framesAttached: boolean, warnings: string[]): Promise<{ candidates: RoutingCandidate[]; framesAttached: boolean }> {
     if (resolvedDeps.getCandidates) {
       return { candidates: resolvedDeps.getCandidates(framesAttached), framesAttached };
     }
-    const routingOptions: RoutingOptions = framesAttached ? { requireVision: true } : {};
-    let candidates = resolveTaskRouting(resolvedDeps.store.ordered(), 'planner', routingOptions);
-    if (framesAttached && candidates.length === 0) {
+    const { pool, authenticated } = await resolvePool();
+    if (framesAttached) {
+      // Only providers that can really authenticate may be asked for vision; an
+      // unkeyed cloud row would otherwise fail with a misleading auth error.
+      const vision = resolveTaskRouting(authenticated, 'planner', { requireVision: true });
+      if (vision.length > 0) return { candidates: vision, framesAttached: true };
       warnings.push('No vision-capable planner model is available; sampled frames were ignored.');
-      candidates = resolveTaskRouting(resolvedDeps.store.ordered(), 'planner', {});
-      return { candidates, framesAttached: false };
+      return { candidates: resolveTaskRouting(pool, 'planner', {}), framesAttached: false };
     }
-    return { candidates, framesAttached };
+    return { candidates: resolveTaskRouting(pool, 'planner', {}), framesAttached };
   }
 
   async function resolveKey(provider: ProviderConfig): Promise<string | null> {
