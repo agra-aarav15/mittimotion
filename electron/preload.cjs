@@ -79,4 +79,6 @@ contextBridge.exposeInMainWorld('mitti', {
   invoke: (channel, payload) => ipcRenderer.invoke(channel, payload),
   invokeStream,
   on,
+  /** Live state of the built-in MCP endpoint (url, tool count, call count). */
+  mcpStatus: () => ipcRenderer.invoke('mcp:status'),
 });

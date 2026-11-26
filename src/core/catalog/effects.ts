@@ -209,6 +209,47 @@ export const EFFECTS: EffectDef[] = [
       { key: 'depth', label: 'Depth', min: 0, max: 1, step: 0.01, default: 0.3 },
     ],
   },
+  {
+    id: 'halation',
+    name: 'Cinema Halation',
+    family: 'film',
+    note: 'Red-orange emulsion scatter around high-contrast edges.',
+    defaultAmount: 0.45,
+    params: [
+      { key: 'threshold', label: 'Threshold', min: 0, max: 1, step: 0.01, default: 0.72 },
+      { key: 'spread', label: 'Spread', min: 1, max: 40, step: 1, default: 14, unit: 'px' },
+    ],
+  },
+  {
+    id: 'kaleidoscope',
+    name: 'Kaleidoscope',
+    family: 'distort',
+    note: 'Radial prism symmetry for music-synced kinetic drops.',
+    defaultAmount: 0.6,
+    params: [
+      { key: 'segments', label: 'Segments', min: 3, max: 12, step: 1, default: 6 },
+      { key: 'angle', label: 'Rotation', min: 0, max: 360, step: 1, default: 0, unit: 'deg' },
+    ],
+  },
+  {
+    id: 'fisheye',
+    name: 'Fisheye Lens',
+    family: 'distort',
+    note: 'Wide-angle barrel curvature with smooth edge clamping.',
+    defaultAmount: 0.45,
+    params: [{ key: 'curvature', label: 'Curvature', min: -1, max: 1, step: 0.02, default: 0.5 }],
+  },
+  {
+    id: 'directional-blur',
+    name: 'Motion Blur',
+    family: 'blur',
+    note: 'Linear shutter streak along a chosen motion angle.',
+    defaultAmount: 0.45,
+    params: [
+      { key: 'distance', label: 'Distance', min: 0, max: 48, step: 1, default: 14, unit: 'px' },
+      { key: 'angle', label: 'Angle', min: 0, max: 360, step: 1, default: 0, unit: 'deg' },
+    ],
+  },
 ];
 
 export function findEffect(id: EffectId | string): EffectDef | undefined {

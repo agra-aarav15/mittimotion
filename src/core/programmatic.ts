@@ -15,10 +15,12 @@
  * contract that keeps bad data out of the project in the first place.
  */
 import {
+  CUSTOM_COMPONENT_TEMPLATE_ID,
   CUSTOM_SCENE_TEMPLATE_ID,
   CUSTOM_SCRIPT_TEMPLATE_ID,
   type MotionCameraKey,
   type MotionCameraTrack,
+  type MotionComponentHtml,
   type MotionParamSchema,
   type MotionParamType,
   type MotionSceneEnter,
@@ -532,7 +534,31 @@ export function isMotionScriptModule(value: unknown): value is MotionScriptModul
   return sanitiseScriptModule(value) !== undefined;
 }
 
-/** True when `templateId` selects one of the two programmatic engines. */
+/** Sanitise Mode 3 HTML/SVG component capture payloads. */
+export function sanitiseComponentHtml(raw: unknown): MotionComponentHtml | undefined {
+  if (!isRecord(raw)) return undefined;
+  const html = typeof raw.html === 'string' ? raw.html.slice(0, MAX_TOTAL_SOURCE_CHARS) : '';
+  if (!html.trim()) return undefined;
+  const css = typeof raw.css === 'string' ? raw.css.slice(0, 120_000) : undefined;
+  const width = optNum(raw.width, 64, 4096);
+  const height = optNum(raw.height, 64, 4096);
+  const paramSchema = sanitiseParamSchema(raw.paramSchema);
+  return {
+    version: 1,
+    title: title(raw.title, 'Custom Component'),
+    html,
+    ...(css ? { css } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(paramSchema ? { paramSchema } : {}),
+  };
+}
+
+/** True when `templateId` selects one of the programmatic engines. */
 export function isProgrammaticTemplateId(templateId: unknown): boolean {
-  return templateId === CUSTOM_SCENE_TEMPLATE_ID || templateId === CUSTOM_SCRIPT_TEMPLATE_ID;
+  return (
+    templateId === CUSTOM_SCENE_TEMPLATE_ID ||
+    templateId === CUSTOM_SCRIPT_TEMPLATE_ID ||
+    templateId === CUSTOM_COMPONENT_TEMPLATE_ID
+  );
 }

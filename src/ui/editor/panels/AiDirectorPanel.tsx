@@ -51,6 +51,7 @@ import { createTranscriber } from '@/ai/analysis/transcript';
 import { readSourceBytes, sourceForAsset } from '@/media/source';
 import { DEFAULT_CAPTION_STYLE, type CaptionCue, type EditPlan } from '@/core/types';
 import { OFFLINE_DIRECTOR_NOTE, planOfflineDirector } from './aiDirectorOffline';
+import { AgentChatPanel } from './AgentChatPanel';
 import { runMotionCompiler } from '@/ai/motionCompiler';
 import type { MotionCompilerProgress, MotionCompilerResult, MotionReelAspect } from '@/ai/motionCompiler';
 import { isAiError } from '@/ai/errors';
@@ -135,7 +136,7 @@ export interface AiDirectorPanelProps {
   onBeats?: (beats: number[]) => void;
 }
 
-type ModeTab = 'direct' | 'clips' | 'styles';
+type ModeTab = 'chat' | 'direct' | 'clips' | 'styles';
 
 interface PlanPreview {
   plan: EditPlan;
@@ -150,6 +151,7 @@ interface AppliedSummary {
 }
 
 const MODE_TABS: TabItem[] = [
+  { id: 'chat', label: 'Chat' },
   { id: 'direct', label: 'Direct' },
   { id: 'clips', label: 'Viral Clips' },
   { id: 'styles', label: 'Styles & Vibes' },
@@ -301,7 +303,9 @@ export function AiDirectorPanel({
   const canUndo = useEditorStore((s) => s.history.index >= 0);
   const runner = usePlanRunner();
 
-  const [tab, setTab] = useState<ModeTab>('direct');
+  // Chat is the default: describing an edit is the fastest path on every
+  // provider, and the deterministic tool planner covers the offline case.
+  const [tab, setTab] = useState<ModeTab>('chat');
   const [prompt, setPrompt] = useState('');
   const [readiness, setReadiness] = useState<AiReadiness | null>(null);
   const [preview, setPreview] = useState<PlanPreview | null>(null);
@@ -866,10 +870,14 @@ export function AiDirectorPanel({
       <Tabs
         items={MODE_TABS}
         value={tab}
-        onChange={(id) => setTab(id === 'clips' ? 'clips' : id === 'styles' ? 'styles' : 'direct')}
+        onChange={(id) =>
+          setTab(id === 'chat' ? 'chat' : id === 'clips' ? 'clips' : id === 'styles' ? 'styles' : 'direct')
+        }
         ariaLabel="AI Director modes"
         variant="segmented"
       />
+
+      {tab === 'chat' ? <AgentChatPanel playhead={playhead} fps={fps} onOpenSettings={onOpenSettings} /> : null}
 
       {lastApplied ? (
         <div className="aidirector__applied" role="status">

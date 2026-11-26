@@ -15,12 +15,25 @@
  * Both results are normalised with the same total sanitisers the command layer
  * uses, so a partially-wrong model answer still yields a drawable scene.
  */
-import { sanitiseSceneSpec, sanitiseScriptModule } from '../../core/programmatic';
+import { sanitiseComponentHtml, sanitiseSceneSpec, sanitiseScriptModule } from '../../core/programmatic';
 import { extractJsonObject } from '../../core/schema';
-import type { MotionSceneSpec, MotionSceneTheme, MotionScriptFile, MotionScriptModule } from '../../core/types';
+import type {
+  MotionComponentHtml,
+  MotionSceneSpec,
+  MotionSceneTheme,
+  MotionScriptFile,
+  MotionScriptModule,
+} from '../../core/types';
 import { isAiError } from '../errors';
 import { helpersSourceFor, themeSourceFor } from './themeGenerator';
-import { sceneScriptSystemPrompt, sceneScriptUserPrompt, sceneSpecSystemPrompt, sceneSpecUserPrompt } from './prompts';
+import {
+  sceneComponentSystemPrompt,
+  sceneComponentUserPrompt,
+  sceneScriptSystemPrompt,
+  sceneScriptUserPrompt,
+  sceneSpecSystemPrompt,
+  sceneSpecUserPrompt,
+} from './prompts';
 import type {
   MotionBeatScene,
   MotionBeatSheet,
@@ -47,6 +60,7 @@ export interface GeneratedScene {
   title: string;
   sceneSpec?: MotionSceneSpec;
   scriptModule?: MotionScriptModule;
+  componentHtml?: MotionComponentHtml;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -167,6 +181,46 @@ export function parseSpecAnswer(raw: string): MotionSceneSpec | null {
   return sanitiseSceneSpec(candidate) ?? null;
 }
 
+/** Parse one model answer into a Mode 3 HTML/SVG component (never throws). */
+export function parseComponentAnswer(raw: string): MotionComponentHtml | null {
+  const parsed = extractJsonObject(raw);
+  if (!isRecord(parsed)) return null;
+  const candidate = isRecord(parsed.componentHtml)
+    ? parsed.componentHtml
+    : isRecord(parsed.component)
+      ? parsed.component
+      : parsed;
+  return sanitiseComponentHtml(candidate) ?? null;
+}
+
+/** Stage 3 (Mode 3 — SVG/HTML Component Capture). */
+export async function generateComponentScene(
+  input: SceneGenerationInput,
+  complete: MotionCompletion,
+  signal?: AbortSignal,
+): Promise<GeneratedScene | null> {
+  const raw = await complete({
+    system: sceneComponentSystemPrompt(),
+    user: sceneComponentUserPrompt({
+      scene: input.scene,
+      beat: input.beat,
+      aspect: input.aspect,
+      sceneIndex: input.index,
+      sceneCount: input.count,
+    }),
+    json: true,
+    maxTokens: 3_000,
+    signal,
+  });
+  const componentHtml = parseComponentAnswer(raw);
+  if (!componentHtml) return null;
+  return {
+    engine: 'component-svg',
+    title: componentHtml.title || input.scene.title,
+    componentHtml,
+  };
+}
+
 /**
  * Stage 3 (Mode 2). Returns `null` when the answer is unusable, which is the
  * caller's signal to fall back to the DSL scene for this scene only.
@@ -241,8 +295,15 @@ export async function repairScene(
   const previousJson =
     engine === 'code-sdk' && previous.scriptModule
       ? JSON.stringify(previous.scriptModule).slice(0, 12_000)
-      : JSON.stringify(previous.sceneSpec ?? {}).slice(0, 12_000);
-  const system = engine === 'code-sdk' ? sceneScriptSystemPrompt() : sceneSpecSystemPrompt();
+      : engine === 'component-svg' && previous.componentHtml
+        ? JSON.stringify(previous.componentHtml).slice(0, 12_000)
+        : JSON.stringify(previous.sceneSpec ?? {}).slice(0, 12_000);
+  const system =
+    engine === 'code-sdk'
+      ? sceneScriptSystemPrompt()
+      : engine === 'component-svg'
+        ? sceneComponentSystemPrompt()
+        : sceneSpecSystemPrompt();
   const user = [
     `Scene "${input.scene.title}" (${engine}) failed automated verification. Fix ONLY this scene.`,
     `Duration ${input.scene.duration}s, aspect ${input.aspect}.`,
@@ -257,6 +318,11 @@ export async function repairScene(
     const module = parseScriptAnswer(raw);
     if (!module) return null;
     return { engine: 'code-sdk', title: module.title, scriptModule: ensureScriptScaffold(module, input.theme, input.index) };
+  }
+  if (engine === 'component-svg') {
+    const componentHtml = parseComponentAnswer(raw);
+    if (!componentHtml) return null;
+    return { engine: 'component-svg', title: componentHtml.title, componentHtml };
   }
   const spec = parseSpecAnswer(raw);
   if (!spec) return null;

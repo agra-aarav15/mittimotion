@@ -76,10 +76,12 @@
   .eddock {
     display: flex;
     align-items: stretch;
-    gap: 2px;
+    gap: var(--space-1);
+    width: 100%;
+    max-width: 100vw;
     min-height: 52px;
-    padding: 4px var(--space-2);
-    padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-1) var(--space-2);
+    padding-bottom: calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--line-strong);
     background: var(--surface-1);
     overflow-x: auto;
@@ -94,21 +96,22 @@
 
   /* 44px tall and at least 52px wide: a real thumb target, never a hairline. */
   .eddock__tab {
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     min-width: 52px;
     min-height: 44px;
     display: inline-flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    padding: 4px 6px;
+    gap: 4px;
+    padding: var(--space-1) var(--space-2);
     border: 1px solid transparent;
     border-radius: var(--radius-xs);
     background: transparent;
     color: var(--fg-muted, var(--fg-dim));
     font-size: 10px;
-    letter-spacing: -0.005em;
+    line-height: 1.1;
+    letter-spacing: 0;
     white-space: nowrap;
     transition:
       color var(--dur-fast) var(--ease-out),

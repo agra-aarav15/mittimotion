@@ -14,11 +14,17 @@
  */
 import type {
   MotionCameraTrack,
+  MotionComponentHtml,
   MotionSceneLayer,
   MotionSceneSpec,
   MotionSceneTheme,
 } from '../../core/types';
-import { HOUSE_PALETTE, HOUSE_TYPOGRAPHY } from './prompts';
+import {
+  getMotionBlueprint,
+  matchMotionBlueprint,
+  type MotionBlueprintId,
+} from './blueprints';
+import { designSpaceFor } from './prompts';
 import type {
   MotionBeatScene,
   MotionBeatSheet,
@@ -110,6 +116,7 @@ export function planSceneDurations(total: number, count: number): number[] {
 /** A complete, deterministic beat sheet — used when no model can answer. */
 export function synthesiseBeatSheet(request: MotionReelRequest): MotionBeatSheet {
   const prompt = request.prompt.trim();
+  const bp = request.blueprintId ? getMotionBlueprint(request.blueprintId) : matchMotionBlueprint(prompt);
   const title = reelTitleFrom(prompt);
   const archetypes = inferArchetypes(prompt);
   const count = Math.max(3, Math.min(6, Math.round((request.durationSec || 15) / 5)));
@@ -132,9 +139,22 @@ export function synthesiseBeatSheet(request: MotionReelRequest): MotionBeatSheet
   }
   return {
     title,
-    logline: prompt ? prompt.slice(0, 180) : `${title} — a short, confident motion reel.`,
-    palette: { ...HOUSE_PALETTE },
-    typography: { ...HOUSE_TYPOGRAPHY },
+    logline: prompt ? prompt.slice(0, 180) : `${title} — ${bp.tagline}`,
+    blueprintId: bp.id,
+    palette: {
+      bgPrimary: bp.palette.bgPrimary,
+      bgSecondary: bp.palette.bgSecondary,
+      surface: bp.palette.surface,
+      textPrimary: bp.palette.textPrimary,
+      textMuted: bp.palette.textMuted,
+      accent: bp.palette.accent,
+      accentBright: bp.palette.accentBright,
+    },
+    typography: {
+      display: bp.typography.display,
+      body: bp.typography.body,
+      mono: bp.typography.mono,
+    },
     scenes,
   };
 }
@@ -179,11 +199,12 @@ function sceneHookFor(archetype: MotionSceneArchetype, hookText: string): string
 
 /** Expand a beat palette into the full theme token set. */
 export function synthesiseTheme(beat: MotionBeatSheet): MotionSceneTheme {
+  const bp = getMotionBlueprint(beat.blueprintId);
   return {
     bgPrimary: beat.palette.bgPrimary,
     bgSecondary: beat.palette.bgSecondary,
     surface: beat.palette.surface,
-    border: '#2e2925',
+    border: bp.palette.border || '#2e2925',
     textPrimary: beat.palette.textPrimary,
     textMuted: beat.palette.textMuted,
     accent: beat.palette.accent,
@@ -229,16 +250,29 @@ function layer(draft: LayerDraft, index: number): MotionSceneLayer {
   };
 }
 
-function cameraFor(archetype: MotionSceneArchetype, duration: number): MotionCameraTrack {
+function cameraFor(
+  archetype: MotionSceneArchetype,
+  duration: number,
+  motionProfile: 'energetic' | 'steady' | 'minimal' = 'energetic',
+): MotionCameraTrack {
   const mid = Math.round((duration / 2) * 100) / 100;
   const end = Math.round(duration * 100) / 100;
+  if (motionProfile === 'minimal') {
+    return {
+      zoom: [
+        { t: 0, v: 1 },
+        { t: end, v: 1.03, ease: 'easeOut' },
+      ],
+    };
+  }
+  const zoomBoost = motionProfile === 'energetic' ? 1.12 : 1.05;
   switch (archetype) {
     case 'kinetic-hook':
       return {
         zoom: [
           { t: 0, v: 1.06 },
           { t: mid, v: 1, ease: 'easeOut' },
-          { t: end, v: 1.12, ease: 'easeInOut' },
+          { t: end, v: zoomBoost, ease: 'easeInOut' },
         ],
         y: [
           { t: 0, v: 0.01 },
@@ -270,7 +304,9 @@ function cameraFor(archetype: MotionSceneArchetype, duration: number): MotionCam
           { t: 0, v: 1 },
           { t: end, v: 1.08, ease: 'easeInOut' },
         ],
-        shake: { intensity: 0.0015, frequency: 3, start: 0, end: 0.4 },
+        ...(motionProfile === 'energetic'
+          ? { shake: { intensity: 0.0015, frequency: 3, start: 0, end: 0.4 } }
+          : {}),
       };
     default:
       return {
@@ -288,20 +324,33 @@ export function synthesiseSceneSpec(input: {
   theme: MotionSceneTheme;
   aspect: MotionReelAspect;
   index?: number;
+  blueprintId?: MotionBlueprintId;
 }): MotionSceneSpec {
-  const { scene, theme } = input;
+  const { scene, theme, aspect } = input;
+  const bp = getMotionBlueprint(input.blueprintId);
+  const stage = designSpaceFor(aspect);
+  const minDim = Math.min(stage.width, stage.height);
+  const safeWidth = Math.round(bp.layout.maxContentWidthFrac * 100) / 100;
+  const displaySize = Math.round(minDim * bp.typography.headlineSizeFrac);
+  const subSize = Math.max(40, Math.round(displaySize / Math.max(2.2, bp.typography.scaleRatio * 0.55)));
+  const enterType: NonNullable<MotionSceneLayer['enter']>['type'] =
+    bp.pacing.preferredEase === 'cubicOut'
+      ? 'blurIn'
+      : bp.pacing.preferredEase === 'expoOut'
+        ? 'slideUp'
+        : 'springPop';
   const duration = Math.max(0.5, scene.duration);
   const seed = hashSeed(`${scene.id}:${scene.title}:${scene.sceneArchetype}`);
   const rng = createRng(seed);
   const drafts: LayerDraft[] = [];
   const enter = (type: NonNullable<MotionSceneLayer['enter']>['type'], extra: Partial<NonNullable<MotionSceneLayer['enter']>> = {}): MotionSceneLayer['enter'] => ({
     type,
-    duration: 0.6,
+    duration: bp.pacing.enterDurationSec,
     stiffness: 150,
     damping: 16,
     ...extra,
   });
-  const exitFade: MotionSceneLayer['exit'] = { type: 'fade', duration: 0.4 };
+  const exitFade: MotionSceneLayer['exit'] = { type: 'fade', duration: bp.pacing.exitDurationSec };
   const headline = scene.narrationCaption?.trim() || scene.title;
   const hook = scene.visualHook.replace(/^"|"$/g, '');
 
@@ -314,13 +363,23 @@ export function synthesiseSceneSpec(input: {
     props: { variant: scene.sceneArchetype === 'cta-outro' ? 'radial' : 'linear', angle: 118 },
   });
 
-  if (scene.sceneArchetype === 'code-walkthrough' || scene.sceneArchetype === 'architecture-flow') {
+  // Atmospheric structural layer tuned to the selected MotionSites blueprint.
+  if (
+    scene.sceneArchetype === 'code-walkthrough' ||
+    scene.sceneArchetype === 'architecture-flow' ||
+    bp.preferredPrimitives.bg.includes('mm.bg.dotGrid')
+  ) {
     drafts.push({
       kind: 'gridBackground',
       start: 0,
       duration,
-      opacity: 0.55,
-      props: { spacing: 64, perspective: scene.sceneArchetype === 'architecture-flow' ? 'perspective' : 'flat', scrollSpeed: 0.4, dot: false },
+      opacity: 0.45,
+      props: {
+        spacing: 64,
+        perspective: scene.sceneArchetype === 'architecture-flow' ? 'perspective' : 'flat',
+        scrollSpeed: 0.35,
+        dot: bp.preferredPrimitives.bg.includes('mm.bg.dotGrid'),
+      },
     });
   }
   if (scene.sceneArchetype === 'kinetic-hook' || scene.sceneArchetype === 'cta-outro') {
@@ -328,7 +387,7 @@ export function synthesiseSceneSpec(input: {
       kind: 'particleField',
       start: 0,
       duration,
-      opacity: 0.7,
+      opacity: 0.65,
       props: { count: 42, style: scene.sceneArchetype === 'cta-outro' ? 'confetti' : 'dust', speed: 0.35, seed: seed % 9973 },
     });
   }
@@ -336,23 +395,35 @@ export function synthesiseSceneSpec(input: {
   switch (scene.sceneArchetype) {
     case 'kinetic-hook': {
       drafts.push({
+        kind: 'vectorShape',
+        start: 0.05,
+        duration: Math.max(0.8, duration - 0.3),
+        x: 0,
+        y: -0.22,
+        width: 0.18,
+        height: 0.008,
+        enter: enter('wipe', { duration: 0.4 }),
+        exit: exitFade,
+        props: { shape: 'rect', fill: 'accent', stroke: false },
+      });
+      drafts.push({
         kind: 'kineticText',
         start: 0.1,
         duration: Math.max(1, duration - 0.5),
         y: -0.04,
-        width: 0.82,
-        enter: enter('springPop', { stagger: 0.09 }),
+        width: safeWidth,
+        enter: enter(enterType, { stagger: 0.09 }),
         exit: exitFade,
-        props: { text: headline.toUpperCase(), size: 132, mode: 'word', reveal: 'springPop', align: 'center', karaoke: true },
+        props: { text: headline.toUpperCase(), size: Math.max(76, Math.min(144, displaySize)), mode: 'word', reveal: enterType === 'blurIn' ? 'slideUp' : enterType, align: 'center', karaoke: true },
       });
       drafts.push({
         kind: 'badge',
-        start: 0.9,
-        duration: Math.max(0.8, duration - 1.3),
-        y: 0.16,
-        enter: enter('slideUp', { delay: 0.15 }),
+        start: 0.75,
+        duration: Math.max(0.8, duration - 1.15),
+        y: 0.18,
+        enter: enter('slideUp', { delay: 0.12 }),
         exit: exitFade,
-        props: { text: 'NEW', variant: 'pill' },
+        props: { text: bp.name.toUpperCase().slice(0, 18), variant: 'pill' },
       });
       break;
     }
@@ -360,12 +431,12 @@ export function synthesiseSceneSpec(input: {
       drafts.push({
         kind: 'kineticText',
         start: 0.05,
-        duration: Math.max(1, duration * 0.4),
+        duration: Math.max(1, duration * 0.45),
         y: -0.3,
-        width: 0.8,
+        width: safeWidth,
         enter: enter('slideUp'),
         exit: exitFade,
-        props: { text: headline, size: 84, mode: 'word', reveal: 'slideUp', align: 'center' },
+        props: { text: headline, size: Math.max(58, Math.min(92, subSize)), mode: 'word', reveal: 'slideUp', align: 'center' },
       });
       const cells = [
         { kicker: 'SPEED', metric: `${(2.4 + rng() * 1.6).toFixed(1)}x`, subtitle: 'faster exports' },
@@ -376,10 +447,10 @@ export function synthesiseSceneSpec(input: {
         drafts.push({
           kind: 'bentoCard',
           start: 0.25 + index * 0.18,
-          duration: Math.max(1, duration - 0.9 - index * 0.18),
+          duration: Math.max(1, duration - 0.85 - index * 0.18),
           x: -0.28 + index * 0.28,
           y: 0.06,
-          width: 0.26,
+          width: 0.25,
           height: 0.34,
           enter: enter('springPop', { delay: index * 0.09, stagger: 0.09 }),
           exit: exitFade,
@@ -394,7 +465,7 @@ export function synthesiseSceneSpec(input: {
         start: 0.1,
         duration: Math.max(1, duration * 0.52),
         y: -0.16,
-        width: 0.7,
+        width: Math.min(0.74, safeWidth),
         height: 0.34,
         enter: enter('slideLeft'),
         exit: exitFade,
@@ -408,10 +479,10 @@ export function synthesiseSceneSpec(input: {
       });
       drafts.push({
         kind: 'codeBlock',
-        start: 0.9,
-        duration: Math.max(1, duration - 1.3),
+        start: 0.8,
+        duration: Math.max(1, duration - 1.2),
         y: 0.2,
-        width: 0.74,
+        width: Math.min(0.76, safeWidth),
         height: 0.4,
         enter: enter('slideUp'),
         exit: exitFade,
@@ -419,10 +490,10 @@ export function synthesiseSceneSpec(input: {
           filename: 'scenes/scene1.js',
           language: 'javascript',
           code: [
-            'export function render(api) {',
-            '  const { mm, t, progress } = api;',
-            '  mm.bg.gradient(api.ctx, { from: theme.bgPrimary, to: theme.bgSecondary });',
-            '  mm.text.kinetic(api.ctx, headline, { progress, size: 96 });',
+            'function render(api) {',
+            '  const { ctx, mm, t, progress } = api;',
+            '  mm.bg.gradient(ctx, { from: theme.bgPrimary, to: theme.bgSecondary });',
+            '  mm.text.kinetic(ctx, headline, { progress, size: 96 });',
             '}',
           ].join('\n'),
           reveal: 'lines',
@@ -435,20 +506,20 @@ export function synthesiseSceneSpec(input: {
       drafts.push({
         kind: 'kineticText',
         start: 0.05,
-        duration: Math.max(0.8, duration * 0.35),
+        duration: Math.max(0.8, duration * 0.4),
         y: -0.32,
-        width: 0.8,
+        width: safeWidth,
         enter: enter('slideUp'),
         exit: exitFade,
-        props: { text: headline, size: 78, mode: 'word', reveal: 'slideUp', align: 'center' },
+        props: { text: headline, size: Math.max(56, Math.min(86, subSize)), mode: 'word', reveal: 'slideUp', align: 'center' },
       });
       drafts.push({
         kind: 'barChart',
-        start: 0.3,
-        duration: Math.max(1, duration - 1),
+        start: 0.28,
+        duration: Math.max(1, duration - 0.9),
         x: -0.2,
         y: 0.1,
-        width: 0.52,
+        width: 0.5,
         height: 0.4,
         enter: enter('springPop'),
         exit: exitFade,
@@ -461,13 +532,13 @@ export function synthesiseSceneSpec(input: {
       });
       drafts.push({
         kind: 'counter',
-        start: 0.5,
-        duration: Math.max(1, duration - 1.2),
-        x: 0.28,
+        start: 0.45,
+        duration: Math.max(1, duration - 1.1),
+        x: 0.26,
         y: 0.06,
         enter: enter('slideUp'),
         exit: exitFade,
-        props: { from: 0, to: 128, prefix: '', suffix: '%', label: 'faster than last quarter', decimals: 0, size: 168 },
+        props: { from: 0, to: 128, prefix: '', suffix: '%', label: 'faster than last quarter', decimals: 0, size: 148 },
       });
       break;
     }
@@ -475,42 +546,42 @@ export function synthesiseSceneSpec(input: {
       drafts.push({
         kind: 'kineticText',
         start: 0.05,
-        duration: Math.max(0.8, duration * 0.32),
+        duration: Math.max(0.8, duration * 0.35),
         y: -0.34,
-        width: 0.8,
+        width: safeWidth,
         enter: enter('slideUp'),
         exit: exitFade,
-        props: { text: headline, size: 72, mode: 'word', reveal: 'slideUp', align: 'center' },
+        props: { text: headline, size: Math.max(54, Math.min(82, subSize)), mode: 'word', reveal: 'slideUp', align: 'center' },
       });
       const nodes = ['Capture', 'Arrange', 'Render'];
       nodes.forEach((label, index) => {
         drafts.push({
           kind: 'vectorShape',
-          start: 0.2 + index * 0.22,
-          duration: Math.max(1, duration - 0.8 - index * 0.22),
+          start: 0.2 + index * 0.2,
+          duration: Math.max(1, duration - 0.75 - index * 0.2),
           x: -0.3 + index * 0.3,
           y: 0.04,
           width: 0.17,
           height: 0.24,
-          enter: enter('springPop', { delay: index * 0.12 }),
+          enter: enter('springPop', { delay: index * 0.1 }),
           exit: exitFade,
           props: { shape: 'rect', fill: index === 1 ? 'accent' : 'surface', stroke: true },
         });
         drafts.push({
           kind: 'kineticText',
-          start: 0.32 + index * 0.22,
-          duration: Math.max(0.8, duration - 1 - index * 0.22),
+          start: 0.3 + index * 0.2,
+          duration: Math.max(0.8, duration - 0.9 - index * 0.2),
           x: -0.3 + index * 0.3,
           y: 0.04,
           enter: enter('fade'),
           exit: exitFade,
-          props: { text: label.toUpperCase(), size: 40, mode: 'line', reveal: 'fade', align: 'center', karaoke: false },
+          props: { text: label.toUpperCase(), size: 38, mode: 'line', reveal: 'fade', align: 'center', karaoke: false },
         });
         if (index < nodes.length - 1) {
           drafts.push({
             kind: 'arrowCallout',
-            start: 0.32 + index * 0.22,
-            duration: Math.max(0.8, duration - 1 - index * 0.22),
+            start: 0.3 + index * 0.2,
+            duration: Math.max(0.8, duration - 0.9 - index * 0.2),
             enter: enter('wipe'),
             exit: exitFade,
             props: { from: { x: -0.2 + index * 0.3, y: 0.04 }, to: { x: -0.11 + index * 0.3, y: 0.04 }, curve: 0.1 },
@@ -526,30 +597,30 @@ export function synthesiseSceneSpec(input: {
         start: 0.05,
         duration: Math.max(1, duration - 0.4),
         y: -0.02,
-        width: 0.84,
-        enter: enter('springPop', { stagger: 0.1 }),
+        width: safeWidth,
+        enter: enter(enterType, { stagger: 0.1 }),
         exit: exitFade,
-        props: { text: (scene.narrationCaption || 'Start creating today').toUpperCase(), size: 118, mode: 'word', reveal: 'springPop', align: 'center', karaoke: true },
+        props: { text: (scene.narrationCaption || 'Start creating today').toUpperCase(), size: Math.max(72, Math.min(126, displaySize)), mode: 'word', reveal: 'springPop', align: 'center', karaoke: true },
       });
       drafts.push({
         kind: 'badge',
-        start: 0.8,
-        duration: Math.max(0.9, duration - 1.2),
-        y: 0.17,
+        start: 0.75,
+        duration: Math.max(0.9, duration - 1.15),
+        y: 0.18,
         enter: enter('slideUp'),
         exit: exitFade,
         props: { text: 'MITTIMOTION', variant: 'solid' },
       });
       drafts.push({
         kind: 'cursorClick',
-        start: 0.9,
-        duration: Math.max(0.9, duration - 1.2),
+        start: 0.85,
+        duration: Math.max(0.9, duration - 1.15),
         enter: enter('fade'),
         exit: exitFade,
         props: {
           waypoints: [
-            { x: -0.12, y: 0.3, t: 0 },
-            { x: 0, y: 0.17, t: 0.6 },
+            { x: -0.12, y: 0.32, t: 0 },
+            { x: 0, y: 0.18, t: 0.6 },
           ],
           clickAt: 0.8,
         },
@@ -569,11 +640,82 @@ export function synthesiseSceneSpec(input: {
     version: 1,
     title: scene.title,
     theme,
-    camera: cameraFor(scene.sceneArchetype, duration),
+    camera: cameraFor(scene.sceneArchetype, duration, bp.pacing.cameraMotion),
     layers: drafts.map((draft, index) => layer(draft, index)),
     paramSchema: [
       { key: 'accent', label: 'Accent', type: 'color', default: theme.accent },
       { key: 'intensity', label: 'Motion intensity', type: 'number', default: 1, min: 0.2, max: 2, step: 0.05 },
+    ],
+  };
+}
+
+/**
+ * Deterministic Mode 3 fallback scene: a single self-contained SVG document.
+ *
+ * The render path has no browser (`src/motion/svgCanvas.ts`), so this emits pure
+ * SVG with `{{progress}}` placeholders rather than HTML/CSS: the same document
+ * paints identically in preview, thumbnails and the MP4 export.
+ */
+export function synthesiseComponentHtml(input: {
+  scene: MotionBeatScene;
+  theme: MotionSceneTheme;
+  aspect: MotionReelAspect;
+  blueprintId?: MotionBlueprintId;
+}): MotionComponentHtml {
+  const stage = designSpaceFor(input.aspect);
+  const bp = getMotionBlueprint(input.blueprintId);
+  const width = stage.width;
+  const height = stage.height;
+  const title = input.scene.title.replace(/[<>&"]/g, '');
+  const hook = input.scene.visualHook.replace(/[<>&"]/g, '').slice(0, 110);
+  const margin = Math.round(width * 0.08);
+  const titleSize = Math.round(width * 0.075);
+  const kickerSize = Math.round(width * 0.026);
+  const subSize = Math.round(width * 0.03);
+
+  // Wrap the title on word boundaries so a long scene title cannot run off-frame.
+  const words = title.split(/\s+/).filter(Boolean);
+  const perLine = Math.max(1, Math.floor((width - margin * 2) / (titleSize * 0.56)));
+  const lines: string[] = [];
+  for (let index = 0; index < words.length; index += perLine) {
+    lines.push(words.slice(index, index + perLine).join(' '));
+  }
+  const titleLines = lines.slice(0, 4);
+  const blockHeight = titleLines.length * titleSize * 1.12;
+  const centreY = height * 0.5;
+  const titleTop = centreY - blockHeight / 2 + titleSize * 0.8;
+
+  const svg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`,
+    '  <defs>',
+    '    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">',
+    `      <stop offset="0" stop-color="${input.theme.bgPrimary}"/>`,
+    `      <stop offset="1" stop-color="${input.theme.bgSecondary}"/>`,
+    '    </linearGradient>',
+    '  </defs>',
+    `  <rect x="0" y="0" width="${width}" height="${height}" fill="url(#bg)"/>`,
+    `  <rect x="${margin}" y="${margin}" width="${width - margin * 2}" height="2" fill="${input.theme.border}" opacity="{{progress}}"/>`,
+    `  <text x="${margin}" y="${Math.round(centreY - blockHeight / 2 - kickerSize * 1.4)}" font-family="'JetBrains Mono', monospace" font-size="${kickerSize}" font-weight="600" letter-spacing="${Math.round(kickerSize * 0.18)}" fill="{{accent}}" opacity="{{progress}}">${bp.name.toUpperCase()}</text>`,
+    ...titleLines.map(
+      (line, index) =>
+        `  <text x="${width / 2}" y="${Math.round(titleTop + index * titleSize * 1.12)}" text-anchor="middle" font-family="'Bricolage Grotesque', sans-serif" font-size="${titleSize}" font-weight="700" fill="${input.theme.textPrimary}" opacity="{{progress}}">${line}</text>`,
+    ),
+    `  <rect x="${margin}" y="${Math.round(centreY + blockHeight / 2 + subSize * 0.9)}" width="${width - margin * 2}" height="3" rx="1.5" fill="{{accent}}" opacity="{{progress}}"/>`,
+    `  <text x="${width / 2}" y="${Math.round(centreY + blockHeight / 2 + subSize * 2.6)}" text-anchor="middle" font-family="'Bricolage Grotesque', sans-serif" font-size="${subSize}" fill="${input.theme.textMuted}" opacity="{{progress}}">${hook}</text>`,
+    `  <circle cx="${width - margin}" cy="${height - margin}" r="${Math.round(width * 0.035)}" fill="${input.theme.accentBright}" opacity="{{progress}}"/>`,
+    '</svg>',
+  ].join('\n');
+
+  return {
+    version: 1,
+    title: input.scene.title,
+    html: svg,
+    width,
+    height,
+    // Only controls that genuinely change the drawing are exposed: the accent
+    // is substituted into the document, so editing it repaints the scene.
+    paramSchema: [
+      { key: 'accent', label: 'Accent', type: 'color', default: input.theme.accent },
     ],
   };
 }

@@ -70,15 +70,15 @@
   --edge: inset 0 1px 0 rgba(255, 255, 255, 0.055);
   --edge-strong: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 
-  /* ---------- the one accent: sunlit terracotta clay ---------- */
-  --accent: #e07a4f;
-  --accent-hover: #eb8b62;
-  --accent-bright: #f0a077;
-  --accent-dim: #9a4a26;
-  --accent-soft: rgba(224, 122, 79, 0.14);
-  --accent-faint: rgba(224, 122, 79, 0.07);
-  --accent-line: rgba(224, 122, 79, 0.36);
-  --accent-ink: #170c06; /* text on an accent fill */
+  /* ---------- the one accent: radiant orange (obsidian default) ---------- */
+  --accent: #ff6a1a;
+  --accent-hover: #ff823d;
+  --accent-bright: #ffa16e;
+  --accent-dim: #a8420b;
+  --accent-soft: rgba(255, 106, 26, 0.14);
+  --accent-faint: rgba(255, 106, 26, 0.07);
+  --accent-line: rgba(255, 106, 26, 0.38);
+  --accent-ink: #170a04; /* text on an accent fill */
 
   /* ---------- primary actions: warm ivory from the paper ramp ----------
      The same ivory as --fg, so text, playhead, trim handles and the primary
@@ -88,7 +88,7 @@
   --frost-dim: #d4c9ba;
   --frost-ink: #0f0e0d;
 
-  --ring: rgba(224, 122, 79, 0.55);
+  --ring: rgba(255, 106, 26, 0.55);
 
   /* ---------- text: crisp warm ivory ---------- */
   --fg: #f3ede4;
@@ -101,12 +101,12 @@
   --fg-inverse: #170c06;
 
   /* ---------- warm stone hairlines ---------- */
-  --line: rgba(245, 236, 224, 0.085);
+  --line: rgba(245, 236, 224, 0.08);
   --line-strong: rgba(245, 236, 224, 0.16);
   --line-bright: rgba(245, 236, 224, 0.3);
   --line-faint: rgba(245, 236, 224, 0.045);
   --line-dashed: rgba(245, 236, 224, 0.18);
-  --line-focus: rgba(224, 122, 79, 0.65);
+  --line-focus: rgba(255, 106, 26, 0.65);
 
   /* ---------- semantic only - never decorative ---------- */
   --danger: #df655b;
@@ -127,8 +127,8 @@
   --clip-audio-line: #48826d;
   --clip-title: #5c4328;
   --clip-title-line: #9c7244;
-  --clip-motion: #4e354c;
-  --clip-motion-line: #875c83;
+  --clip-motion: #522e18;
+  --clip-motion-line: #c05f1c;
   --clip-caption: #4a432b;
   --clip-caption-line: #877a4d;
 
@@ -242,4 +242,126 @@
   :root {
     --scrim: rgba(6, 6, 7, 0.94);
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * Selectable Studio Themes (`data-theme` on <html>)
+ *   1. obsidian      (default): Warm Obsidian #0f0e0d + Radiant Orange #ff6a1a
+ *   2. davinci-slate          : Calibrated Charcoal #141417 + Warm Amber #f59e0b
+ *   3. warm-ink               : Deep Espresso Paper #131110 + Terracotta #e07a4f
+ * ------------------------------------------------------------------------- */
+
+:root[data-theme='obsidian'] {
+  --surface-0: #0f0e0d;
+  --surface-1: #141210;
+  --surface-2: #1b1816;
+  --surface-3: #24201d;
+  --surface-4: #2e2925;
+  --bg: #12100e;
+  --bg-elev: #181614;
+  --bg-raised: #201d1a;
+  --bg-float: #292521;
+  --ink: #0f0e0d;
+  --ink-2: #181614;
+  --ink-3: #0f0e0d;
+  --panel: #1b1816;
+  --panel-2: #24201d;
+  --panel-3: #2e2925;
+  --raised: #24201d;
+  --raised-2: #2e2925;
+  --accent: #ff6a1a;
+  --accent-hover: #ff823d;
+  --accent-bright: #ffa16e;
+  --accent-dim: #a8420b;
+  --accent-soft: rgba(255, 106, 26, 0.14);
+  --accent-faint: rgba(255, 106, 26, 0.07);
+  --accent-line: rgba(255, 106, 26, 0.38);
+  --accent-ink: #170a04;
+  --ring: rgba(255, 106, 26, 0.55);
+  --line-focus: rgba(255, 106, 26, 0.65);
+}
+
+:root[data-theme='davinci-slate'] {
+  --surface-0: #101013;
+  --surface-1: #141417;
+  --surface-2: #1c1c20;
+  --surface-3: #25252a;
+  --surface-4: #2f2f36;
+  --bg: #141417;
+  --bg-elev: #1c1c20;
+  --bg-raised: #25252a;
+  --bg-float: #2f2f36;
+  --bg-hover: rgba(241, 241, 244, 0.055);
+  --bg-active: rgba(241, 241, 244, 0.095);
+  --ink: #141417;
+  --ink-2: #1c1c20;
+  --ink-3: #101013;
+  --panel: #1c1c20;
+  --panel-2: #25252a;
+  --panel-3: #2f2f36;
+  --raised: #25252a;
+  --raised-2: #2f2f36;
+  --hover: rgba(241, 241, 244, 0.055);
+  --active: rgba(241, 241, 244, 0.095);
+  --paper: #f1f1f4;
+  --paper-bright: #ffffff;
+  --paper-2: #dedee4;
+  --paper-3: #c7c7d0;
+  --frost: #f1f1f4;
+  --frost-bright: #ffffff;
+  --frost-dim: #c7c7d0;
+  --frost-ink: #111114;
+  --fg: #f1f1f4;
+  --fg-2: #d6d6dc;
+  --fg-dim: #aeaeb8;
+  --fg-muted: #9898a3;
+  --fg-subtle: #6e6e78;
+  --fg-faint: #6e6e78;
+  --fg-disabled: #494952;
+  --fg-inverse: #141004;
+  --line: rgba(241, 241, 244, 0.08);
+  --line-strong: rgba(241, 241, 244, 0.16);
+  --line-bright: rgba(241, 241, 244, 0.3);
+  --line-faint: rgba(241, 241, 244, 0.045);
+  --line-dashed: rgba(241, 241, 244, 0.18);
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-bright: #fcd34d;
+  --accent-dim: #b45309;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-faint: rgba(245, 158, 11, 0.07);
+  --accent-line: rgba(245, 158, 11, 0.38);
+  --accent-ink: #161004;
+  --ring: rgba(245, 158, 11, 0.55);
+  --line-focus: rgba(245, 158, 11, 0.65);
+}
+
+:root[data-theme='warm-ink'] {
+  --surface-0: #0e0c0b;
+  --surface-1: #131110;
+  --surface-2: #1c1816;
+  --surface-3: #26211e;
+  --surface-4: #302a26;
+  --bg: #131110;
+  --bg-elev: #1c1816;
+  --bg-raised: #26211e;
+  --bg-float: #302a26;
+  --ink: #131110;
+  --ink-2: #1c1816;
+  --ink-3: #0e0c0b;
+  --panel: #1c1816;
+  --panel-2: #26211e;
+  --panel-3: #302a26;
+  --raised: #26211e;
+  --raised-2: #302a26;
+  --accent: #e07a4f;
+  --accent-hover: #eb8b62;
+  --accent-bright: #f0a077;
+  --accent-dim: #9a4a26;
+  --accent-soft: rgba(224, 122, 79, 0.14);
+  --accent-faint: rgba(224, 122, 79, 0.07);
+  --accent-line: rgba(224, 122, 79, 0.36);
+  --accent-ink: #170c06;
+  --ring: rgba(224, 122, 79, 0.55);
+  --line-focus: rgba(224, 122, 79, 0.65);
 }

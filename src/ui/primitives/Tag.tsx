@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import './primitives.css';
 
-export type TagTone = 'outline' | 'neutral' | 'solid' | 'danger' | 'success' | 'warning';
+export type TagTone = 'outline' | 'neutral' | 'solid' | 'danger' | 'success' | 'warning' | 'accent';
 
 /**
  * Small mono label for state. Semantic tones are only allowed when they mean

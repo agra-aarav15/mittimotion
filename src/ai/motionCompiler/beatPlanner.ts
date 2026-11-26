@@ -11,6 +11,7 @@
  */
 import { extractJsonObject } from '../../core/schema';
 import { isAiError } from '../errors';
+import { MOTION_BLUEPRINTS, getMotionBlueprint, matchMotionBlueprint, type MotionBlueprintId } from './blueprints';
 import {
   HOUSE_PALETTE,
   HOUSE_TYPOGRAPHY,
@@ -24,6 +25,7 @@ import {
   type MotionBeatScene,
   type MotionBeatSheet,
   type MotionCompletion,
+  type MotionEngineUsed,
   type MotionReelRequest,
   type MotionSceneArchetype,
 } from './types';
@@ -77,17 +79,34 @@ function archetypeOf(value: unknown): MotionSceneArchetype | null {
   return null;
 }
 
-function paletteOf(raw: unknown): MotionBeatPalette {
-  if (!isRecord(raw)) return { ...HOUSE_PALETTE };
+function paletteOf(raw: unknown, fallbackPalette: MotionBeatPalette = HOUSE_PALETTE): MotionBeatPalette {
+  if (!isRecord(raw)) return { ...fallbackPalette };
   return {
-    bgPrimary: colour(raw.bgPrimary, HOUSE_PALETTE.bgPrimary),
-    bgSecondary: colour(raw.bgSecondary, HOUSE_PALETTE.bgSecondary),
-    surface: colour(raw.surface, HOUSE_PALETTE.surface),
-    textPrimary: colour(raw.textPrimary, HOUSE_PALETTE.textPrimary),
-    textMuted: colour(raw.textMuted, HOUSE_PALETTE.textMuted),
-    accent: colour(raw.accent, HOUSE_PALETTE.accent),
-    accentBright: colour(raw.accentBright, HOUSE_PALETTE.accentBright),
+    bgPrimary: colour(raw.bgPrimary, fallbackPalette.bgPrimary),
+    bgSecondary: colour(raw.bgSecondary, fallbackPalette.bgSecondary),
+    surface: colour(raw.surface, fallbackPalette.surface),
+    textPrimary: colour(raw.textPrimary, fallbackPalette.textPrimary),
+    textMuted: colour(raw.textMuted, fallbackPalette.textMuted),
+    accent: colour(raw.accent, fallbackPalette.accent),
+    accentBright: colour(raw.accentBright, fallbackPalette.accentBright),
   };
+}
+
+function blueprintIdOf(raw: unknown, request: MotionReelRequest): MotionBlueprintId {
+  if (request.blueprintId && MOTION_BLUEPRINTS.some((bp) => bp.id === request.blueprintId)) {
+    return request.blueprintId;
+  }
+  if (typeof raw === 'string') {
+    const clean = raw.trim().toLowerCase();
+    const match = MOTION_BLUEPRINTS.find((bp) => bp.id === clean);
+    if (match) return match.id;
+  }
+  return matchMotionBlueprint(request.prompt).id;
+}
+
+function preferredEngineOf(raw: unknown): MotionEngineUsed | undefined {
+  if (raw === 'code-sdk' || raw === 'scene-dsl' || raw === 'component-svg') return raw;
+  return undefined;
 }
 
 /**
@@ -129,6 +148,8 @@ export function normaliseBeatSheet(raw: unknown, request: MotionReelRequest): Mo
     scaled[longest] = Math.max(0.5, Math.round((scaled[longest] + drift) * 10) / 10);
   }
 
+  const bpId = blueprintIdOf(raw.blueprintId, request);
+  const bp = getMotionBlueprint(bpId);
   const inferred = inferArchetypes(request.prompt);
   const scenes: MotionBeatScene[] = [];
   let start = 0;
@@ -136,6 +157,7 @@ export function normaliseBeatSheet(raw: unknown, request: MotionReelRequest): Mo
     const entry = isRecord(limited[index]) ? (limited[index] as Record<string, unknown>) : {};
     const archetype = archetypeOf(entry.sceneArchetype) ?? inferred[Math.min(index, inferred.length - 1)];
     const duration = scaled[index];
+    const engineHint = preferredEngineOf(entry.preferredEngine);
     scenes.push({
       id: text(entry.id, `scene-${index + 1}`, 60).replace(/[^a-zA-Z0-9-_]/g, '-'),
       title: text(entry.title, `Scene ${index + 1}`),
@@ -146,6 +168,7 @@ export function normaliseBeatSheet(raw: unknown, request: MotionReelRequest): Mo
       ...(typeof entry.narrationCaption === 'string' && entry.narrationCaption.trim()
         ? { narrationCaption: text(entry.narrationCaption, '', 200) }
         : {}),
+      ...(engineHint ? { preferredEngine: engineHint } : {}),
     });
     start += duration;
   }
@@ -153,29 +176,29 @@ export function normaliseBeatSheet(raw: unknown, request: MotionReelRequest): Mo
   if (scenes.length >= 2 && scenes[0].sceneArchetype !== 'kinetic-hook') {
     scenes[0] = { ...scenes[0], sceneArchetype: 'kinetic-hook' };
   }
+  const resolvedPalette = paletteOf(raw.palette, bp.palette);
+  const resolvedTypography = {
+    display: text(isRecord(raw.typography) ? raw.typography.display : '', bp.typography.display || HOUSE_TYPOGRAPHY.display, 80),
+    body: text(isRecord(raw.typography) ? raw.typography.body : '', bp.typography.body || HOUSE_TYPOGRAPHY.body, 80),
+    mono: text(isRecord(raw.typography) ? raw.typography.mono : '', bp.typography.mono || HOUSE_TYPOGRAPHY.mono, 80),
+  };
   if (usable.length === 0) {
     // No usable durations at all: still a valid plan, but say so.
     return {
       title: text(raw.title, reelTitleFrom(request.prompt)),
       logline: text(raw.logline, ''),
-      palette: paletteOf(raw.palette),
-      typography: {
-        display: text(isRecord(raw.typography) ? raw.typography.display : '', HOUSE_TYPOGRAPHY.display, 80),
-        body: text(isRecord(raw.typography) ? raw.typography.body : '', HOUSE_TYPOGRAPHY.body, 80),
-        mono: text(isRecord(raw.typography) ? raw.typography.mono : '', HOUSE_TYPOGRAPHY.mono, 80),
-      },
+      blueprintId: bpId,
+      palette: resolvedPalette,
+      typography: resolvedTypography,
       scenes,
     };
   }
   return {
     title: text(raw.title, reelTitleFrom(request.prompt)),
     logline: text(raw.logline, ''),
-    palette: paletteOf(raw.palette),
-    typography: {
-      display: text(isRecord(raw.typography) ? raw.typography.display : '', HOUSE_TYPOGRAPHY.display, 80),
-      body: text(isRecord(raw.typography) ? raw.typography.body : '', HOUSE_TYPOGRAPHY.body, 80),
-      mono: text(isRecord(raw.typography) ? raw.typography.mono : '', HOUSE_TYPOGRAPHY.mono, 80),
-    },
+    blueprintId: bpId,
+    palette: resolvedPalette,
+    typography: resolvedTypography,
     scenes,
   };
 }

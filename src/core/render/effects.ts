@@ -31,6 +31,7 @@ import {
   type ScratchContext,
 } from './canvas';
 import { applyVignette, hashSeed, resolveLayerSize } from './grade';
+import { runWebGlEffectOnContext } from './webgl';
 
 export interface EffectContext {
   /** logical width in draw coordinates */
@@ -776,12 +777,235 @@ function effectFilmBurn(ctx: ScratchContext, options: EffectContext): void {
 function effectFlicker(ctx: ScratchContext, options: EffectContext): void {
   const amount = options.amount;
   if (amount <= 0) return;
-  const speed = paramNumber(options.params, 'speed', 12);
+  const speed = paramNumber(options.params, 'speed', paramNumber(options.params, 'rate', 12));
   const depth = clamp01(paramNumber(options.params, 'depth', amount));
   const wobble =
     Math.sin(options.timeSec * speed) * 0.6 + Math.sin(options.timeSec * speed * 2.7 + 1.3) * 0.4;
   const brightness = clamp(1 + wobble * depth * 0.35, 0.2, 2);
   copyThrough(ctx, options.layerWidth, options.layerHeight, `brightness(${brightness.toFixed(4)})`, 'copy', 1);
+}
+
+/**
+ * Cinema halation: red-orange emulsion scatter around high-contrast bright edges.
+ */
+function effectHalation(ctx: ScratchContext, options: EffectContext): void {
+  const amount = options.amount;
+  if (amount <= 0) return;
+  const threshold = clamp01(paramNumber(options.params, 'threshold', 0.72));
+  const spread = Math.max(1, Math.round(paramNumber(options.params, 'spread', 14) * Math.max(0.15, options.layerWidth / 1080) * (0.5 + amount * 0.5)));
+  const pixels = readPixels(ctx, options.layerWidth, options.layerHeight);
+  if (!pixels) {
+    copyThrough(ctx, options.layerWidth, options.layerHeight, `brightness(${(1 + amount * 0.15).toFixed(3)}) saturate(${(1 + amount * 0.2).toFixed(3)})`, 'copy', 1);
+    return;
+  }
+  const { data, width, height } = pixels;
+  const count = width * height;
+  const glowR = new Float32Array(count);
+  const glowG = new Float32Array(count);
+  const glowB = new Float32Array(count);
+  const denom = Math.max(0.05, 1 - threshold);
+
+  for (let i = 0; i < count; i += 1) {
+    const p = i * 4;
+    const luma = (0.2126 * data[p] + 0.7152 * data[p + 1] + 0.0722 * data[p + 2]) / 255;
+    const hi = clamp01((luma - threshold) / denom);
+    if (hi > 0) {
+      glowR[i] = hi * 255;
+      glowG[i] = hi * 82;
+      glowB[i] = hi * 20;
+    }
+  }
+
+  // Separable 1D box blur (horizontal then vertical) for fast, deterministic spread.
+  const tmpR = new Float32Array(count);
+  const tmpG = new Float32Array(count);
+  const tmpB = new Float32Array(count);
+  const rad = Math.max(1, Math.min(24, spread));
+
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width;
+    for (let x = 0; x < width; x += 1) {
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let n = 0;
+      const x0 = Math.max(0, x - rad);
+      const x1 = Math.min(width - 1, x + rad);
+      for (let sx = x0; sx <= x1; sx += 1) {
+        const idx = row + sx;
+        sr += glowR[idx];
+        sg += glowG[idx];
+        sb += glowB[idx];
+        n += 1;
+      }
+      tmpR[row + x] = sr / n;
+      tmpG[row + x] = sg / n;
+      tmpB[row + x] = sb / n;
+    }
+  }
+
+  const strength = clamp01(amount) * 1.45;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let n = 0;
+      const y0 = Math.max(0, y - rad);
+      const y1 = Math.min(height - 1, y + rad);
+      for (let sy = y0; sy <= y1; sy += 1) {
+        const idx = sy * width + x;
+        sr += tmpR[idx];
+        sg += tmpG[idx];
+        sb += tmpB[idx];
+        n += 1;
+      }
+      const hr = clamp01((sr / n) * strength / 255);
+      const hg = clamp01((sg / n) * strength / 255);
+      const hb = clamp01((sb / n) * strength / 255);
+      const p = (y * width + x) * 4;
+      // Screen blend so highlights bloom warmly without clipping harshly
+      const br = data[p] / 255;
+      const bg = data[p + 1] / 255;
+      const bb = data[p + 2] / 255;
+      data[p] = toByte((1 - (1 - br) * (1 - hr)) * 255);
+      data[p + 1] = toByte((1 - (1 - bg) * (1 - hg)) * 255);
+      data[p + 2] = toByte((1 - (1 - bb) * (1 - hb)) * 255);
+    }
+  }
+  writePixels(ctx, pixels);
+}
+
+/**
+ * Kaleidoscope: radial N-segment mirror prism symmetry around the frame centre.
+ */
+function effectKaleidoscope(ctx: ScratchContext, options: EffectContext): void {
+  const amount = options.amount;
+  if (amount <= 0) return;
+  const segments = clamp(Math.round(paramNumber(options.params, 'segments', 6)), 3, 12);
+  const rotation = (paramNumber(options.params, 'angle', 0) * Math.PI) / 180;
+  const pixels = readPixels(ctx, options.layerWidth, options.layerHeight);
+  if (!pixels) {
+    effectMirror(ctx, { ...options, params: { mode: 'quad' } });
+    return;
+  }
+  const { data, width, height } = pixels;
+  const source = new Uint8ClampedArray(data);
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const sector = (Math.PI * 2) / segments;
+  const halfSector = sector * 0.5;
+  const mix = clamp01(amount);
+
+  for (let y = 0; y < height; y += 1) {
+    const dy = y - cy;
+    for (let x = 0; x < width; x += 1) {
+      const dx = x - cx;
+      const r = Math.hypot(dx, dy);
+      let theta = Math.atan2(dy, dx) + rotation;
+      theta = ((theta % sector) + sector) % sector;
+      if (theta > halfSector) theta = sector - theta;
+      const sx = clamp(Math.round(cx + Math.cos(theta) * r), 0, width - 1);
+      const sy = clamp(Math.round(cy + Math.sin(theta) * r), 0, height - 1);
+      const srcIdx = (sy * width + sx) * 4;
+      const dstIdx = (y * width + x) * 4;
+      data[dstIdx] = toByte(source[dstIdx] + (source[srcIdx] - source[dstIdx]) * mix);
+      data[dstIdx + 1] = toByte(source[dstIdx + 1] + (source[srcIdx + 1] - source[dstIdx + 1]) * mix);
+      data[dstIdx + 2] = toByte(source[dstIdx + 2] + (source[srcIdx + 2] - source[dstIdx + 2]) * mix);
+    }
+  }
+  writePixels(ctx, pixels);
+}
+
+/**
+ * Fisheye lens: barrel or pincushion radial distortion with clamped sampling.
+ */
+function effectFisheye(ctx: ScratchContext, options: EffectContext): void {
+  const amount = options.amount;
+  if (amount <= 0) return;
+  const curvature = clamp(paramNumber(options.params, 'curvature', 0.5), -1, 1) * clamp01(amount);
+  if (Math.abs(curvature) < 1e-4) return;
+  const pixels = readPixels(ctx, options.layerWidth, options.layerHeight);
+  if (!pixels) return;
+  const { data, width, height } = pixels;
+  const source = new Uint8ClampedArray(data);
+  const cx = (width - 1) * 0.5;
+  const cy = (height - 1) * 0.5;
+  const invRx = cx > 0 ? 1 / cx : 1;
+  const invRy = cy > 0 ? 1 / cy : 1;
+
+  for (let y = 0; y < height; y += 1) {
+    const ny = (y - cy) * invRy;
+    for (let x = 0; x < width; x += 1) {
+      const nx = (x - cx) * invRx;
+      const r = Math.hypot(nx, ny);
+      let sx = x;
+      let sy = y;
+      if (r > 1e-5) {
+        const mappedR = curvature >= 0
+          ? Math.pow(Math.min(1.4142, r), 1 + curvature * 0.85)
+          : Math.pow(Math.min(1.4142, r), 1 / (1 - curvature * 0.85));
+        const scale = mappedR / r;
+        sx = clamp(Math.round(cx + nx * scale * cx), 0, width - 1);
+        sy = clamp(Math.round(cy + ny * scale * cy), 0, height - 1);
+      }
+      const srcIdx = (sy * width + sx) * 4;
+      const dstIdx = (y * width + x) * 4;
+      data[dstIdx] = source[srcIdx];
+      data[dstIdx + 1] = source[srcIdx + 1];
+      data[dstIdx + 2] = source[srcIdx + 2];
+      data[dstIdx + 3] = source[srcIdx + 3];
+    }
+  }
+  writePixels(ctx, pixels);
+}
+
+/**
+ * Directional shutter motion blur along an arbitrary angle.
+ */
+function effectDirectionalBlur(ctx: ScratchContext, options: EffectContext): void {
+  const amount = options.amount;
+  if (amount <= 0) return;
+  const baseDistance = Math.max(0, paramNumber(options.params, 'distance', 14));
+  const dist = Math.max(1, baseDistance * Math.max(0.25, options.layerWidth / 1080) * clamp01(amount));
+  const angle = (paramNumber(options.params, 'angle', 0) * Math.PI) / 180;
+  const dx = Math.cos(angle) * dist;
+  const dy = Math.sin(angle) * dist;
+
+  const pixels = readPixels(ctx, options.layerWidth, options.layerHeight);
+  if (!pixels) {
+    copyThrough(ctx, options.layerWidth, options.layerHeight, `blur(${Math.max(0.5, dist * 0.25).toFixed(2)}px)`, 'copy', 1);
+    return;
+  }
+  const { data, width, height } = pixels;
+  const source = new Uint8ClampedArray(data);
+  const taps = 9;
+  const invTaps = 1 / taps;
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let sa = 0;
+      for (let i = 0; i < taps; i += 1) {
+        const offset = i / (taps - 1) - 0.5;
+        const sx = clamp(Math.round(x + dx * offset), 0, width - 1);
+        const sy = clamp(Math.round(y + dy * offset), 0, height - 1);
+        const sIdx = (sy * width + sx) * 4;
+        sr += source[sIdx];
+        sg += source[sIdx + 1];
+        sb += source[sIdx + 2];
+        sa += source[sIdx + 3];
+      }
+      const dstIdx = (y * width + x) * 4;
+      data[dstIdx] = toByte(sr * invTaps);
+      data[dstIdx + 1] = toByte(sg * invTaps);
+      data[dstIdx + 2] = toByte(sb * invTaps);
+      data[dstIdx + 3] = toByte(sa * invTaps);
+    }
+  }
+  writePixels(ctx, pixels);
 }
 
 // ---------------------------------------------------------------------------
@@ -879,6 +1103,17 @@ export function applyEffects(
 
 /** Dispatch one effect. Exported so tests can exercise a single id. */
 export function applyOneEffect(ctx: ScratchContext, effectId: EffectId, options: EffectContext): void {
+  if (
+    runWebGlEffectOnContext(ctx, options.layerWidth, options.layerHeight, effectId, {
+      amount: options.amount,
+      params: options.params,
+      timeSec: options.timeSec,
+      seed: options.seed,
+    })
+  ) {
+    return;
+  }
+
   switch (effectId) {
     case 'blur':
       effectBlur(ctx, options);
@@ -891,6 +1126,9 @@ export function applyOneEffect(ctx: ScratchContext, effectId: EffectId, options:
       break;
     case 'bloom':
       effectBloom(ctx, options);
+      break;
+    case 'halation':
+      effectHalation(ctx, options);
       break;
     case 'grain':
       effectGrain(ctx, options);
@@ -909,6 +1147,15 @@ export function applyOneEffect(ctx: ScratchContext, effectId: EffectId, options:
       break;
     case 'mirror':
       effectMirror(ctx, options);
+      break;
+    case 'kaleidoscope':
+      effectKaleidoscope(ctx, options);
+      break;
+    case 'fisheye':
+      effectFisheye(ctx, options);
+      break;
+    case 'directional-blur':
+      effectDirectionalBlur(ctx, options);
       break;
     case 'pixelate':
       effectPixelate(ctx, options);
@@ -945,12 +1192,16 @@ export const SUPPORTED_EFFECT_IDS: EffectId[] = [
   'sharpen',
   'glow',
   'bloom',
+  'halation',
   'grain',
   'vhs',
   'chroma-split',
   'light-leak',
   'glitch',
   'mirror',
+  'kaleidoscope',
+  'fisheye',
+  'directional-blur',
   'pixelate',
   'halftone',
   'scanlines',

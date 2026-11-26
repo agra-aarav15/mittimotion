@@ -133,3 +133,216 @@
   pointer-events: none;
   z-index: 3;
 }
+
+/* Real video filmstrip frames along a video clip. */
+.tlclip__filmstrip {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.tlclip__filmframe {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  border-right: 1px solid rgba(15, 14, 13, 0.45);
+}
+
+.tlclip__filmframe:last-child {
+  border-right: none;
+}
+
+/* Real audio waveform band overlaid at the bottom of video clips with peaks. */
+.tlclip__videowave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34%;
+  background: linear-gradient(to top, rgba(11, 11, 12, 0.72), rgba(11, 11, 12, 0.12));
+  border-top: 1px solid rgba(242, 240, 234, 0.08);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.tlclip__videowave .tlpeak__bar {
+  background: rgba(245, 200, 125, 0.56);
+}
+
+/* Clickable amber/ivory keyframe diamond markers. */
+button.tlclip__key {
+  padding: 0;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  border: 1.5px solid #f5ece0;
+  background: #ff9b42;
+  cursor: pointer;
+  z-index: 4;
+  transition: transform 80ms ease-out, background-color 80ms ease-out;
+}
+
+button.tlclip__key:hover {
+  transform: rotate(45deg) scale(1.3);
+  background: #ff6a1a;
+}
+
+button.tlclip__key:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Transition junction badge between touching clips on a track. */
+.tljunction {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(242, 240, 234, 0.24);
+  border-radius: 999px;
+  background: rgba(16, 16, 18, 0.9);
+  color: var(--fg-muted);
+  cursor: pointer;
+  z-index: 5;
+  opacity: 0.55;
+  transition:
+    opacity 100ms ease-out,
+    border-color 100ms ease-out,
+    background-color 100ms ease-out,
+    transform 100ms ease-out;
+}
+
+.tlane:hover .tljunction,
+.tljunction:hover,
+.tljunction:focus-visible,
+.tljunction.has-transition,
+.tljunction.is-dragover {
+  opacity: 1;
+}
+
+.tljunction:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.tljunction.has-transition {
+  border-color: var(--accent);
+  background: rgba(255, 106, 26, 0.22);
+  color: #f5ece0;
+  border-radius: var(--radius-xs);
+  height: 20px;
+  padding: 0 5px;
+}
+
+.tljunction.is-dragover {
+  border-color: #ff6a1a;
+  background: rgba(255, 106, 26, 0.38);
+  color: #f5ece0;
+  transform: translate(-50%, -50%) scale(1.18);
+}
+
+.tljunction__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tljunction__name {
+  font-size: 8.5px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Inline popover for picking/editing a boundary transition. */
+.tljunction__popover {
+  position: absolute;
+  width: 224px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+  z-index: 12;
+}
+
+.tljunction__pophead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tljunction__popclose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.tljunction__popclose:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+
+.tljunction__popgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.tljunction__popopt {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--fg-dim);
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tljunction__popopt:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.tljunction__popopt.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+.tljunction__popremove {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.tljunction__popremove:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+

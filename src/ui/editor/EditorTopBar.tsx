@@ -5,6 +5,13 @@ import { useEditorStore } from '@/core/store';
 import { BrandMark } from '@/ui/brand/BrandMark';
 import { shortcutHint } from '@/ui/shell/ScreenChrome';
 import {
+  STUDIO_THEMES,
+  THEME_CHANGE_EVENT,
+  applyStudioTheme,
+  readStoredTheme,
+  type StudioThemeId,
+} from '@/design/themes';
+import {
   IconCheck,
   IconChevronDown,
   IconChevronLeft,
@@ -88,10 +95,20 @@ export function EditorTopBar({
   // Inline rename: the input follows the store, commits on blur/Enter, reverts
   // on Escape. A store-driven rename elsewhere re-seeds the field.
   const [draftName, setDraftName] = useState(projectName);
+  const [theme, setTheme] = useState<StudioThemeId>(() => readStoredTheme());
   const revertingName = useRef(false);
   useEffect(() => {
     setDraftName(projectName);
   }, [projectName]);
+
+  useEffect(() => {
+    const onThemeChange = (event: Event) => {
+      const next = (event as CustomEvent<StudioThemeId>).detail;
+      if (next) setTheme(next);
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, onThemeChange);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
+  }, []);
 
   const commitName = () => {
     if (revertingName.current) {
@@ -252,6 +269,16 @@ export function EditorTopBar({
           items={[
             { id: 'save', label: 'Save project', shortcut: 'Ctrl S', onSelect: () => onSave?.() },
             { id: 'shortcuts', label: 'Keyboard shortcuts', shortcut: '?', onSelect: onCommandPalette },
+            ...STUDIO_THEMES.map((entry) => ({
+              id: `theme-${entry.id}`,
+              label: `Theme: ${entry.name}`,
+              icon: theme === entry.id ? <IconCheck size={14} /> : undefined,
+              onSelect: () => {
+                const applied = applyStudioTheme(entry.id);
+                setTheme(applied);
+                toast(`Theme: ${entry.name}`);
+              },
+            })),
           ]}
         >
           <IconButton label="More project actions" size="sm" icon={<IconMore size={16} />} />

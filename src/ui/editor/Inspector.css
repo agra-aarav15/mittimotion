@@ -138,7 +138,8 @@
 }
 .edinsp__wheel-label {
   font-size: 11px;
-  letter-spacing: -0.005em;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
   color: var(--fg-dim);
 }
 .edinsp__wheel-note {
@@ -146,17 +147,35 @@
   color: var(--fg-faint);
   letter-spacing: 0;
 }
-.edinsp__wheel-canvas {
+.edinsp__wheel-stage {
+  position: relative;
   width: 100%;
-  aspect-ratio: 1;
   max-width: 76px;
+  aspect-ratio: 1;
   border-radius: var(--radius-full);
   cursor: crosshair;
   touch-action: none;
   background: var(--surface-2);
 }
-.edinsp__wheel-canvas:active {
+.edinsp__wheel-stage:active {
   cursor: grabbing;
+}
+.edinsp__wheel-stage:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.edinsp__wheel-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: var(--radius-full);
+}
+.edinsp__wheel-pucksvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 .edinsp__wheel-slider {
   width: 100%;
@@ -175,6 +194,111 @@
   text-align: center;
   color: var(--fg-faint);
   word-break: break-word;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------ video scopes ------------------------------ */
+
+.edinsp__scopemodes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+}
+.edinsp__scopebtn {
+  height: 24px;
+  padding: 0 var(--space-1);
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  color: var(--fg-muted);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.edinsp__scopebtn:hover {
+  color: var(--fg);
+}
+.edinsp__scopebtn.is-active {
+  background: var(--surface-4);
+  color: var(--fg);
+}
+.edinsp__scope-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-0);
+}
+.edinsp__scopestats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  font-size: 9px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------ effect stack ------------------------------ */
+
+.edinsp__fxlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.edinsp__fxitem {
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.edinsp__fxitem.is-bypassed {
+  opacity: 0.6;
+}
+.edinsp__fxhead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.edinsp__fxname {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.edinsp__fxorder {
+  font-size: 9px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+.edinsp__fxactions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.edinsp__fxbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+  border-top: var(--stroke) solid var(--line-faint);
 }
 
 /* -------------------------------- speed ramp ------------------------------ */
@@ -358,6 +482,7 @@
   .edinsp__wheels {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .edinsp__wheel-stage,
   .edinsp__wheel-canvas,
   .edinsp__wheel-slider {
     max-width: 64px;

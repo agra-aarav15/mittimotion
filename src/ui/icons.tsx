@@ -570,6 +570,39 @@ export const IconTerminal = (p: IconProps) => (
   </Icon>
 );
 
+export const IconArrowUp = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 19V5.2M6.8 10.2 12 5l5.2 5.2" />
+  </Icon>
+);
+
+export const IconArrowDown = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 5v13.8M6.8 13.8 12 19l5.2-5.2" />
+  </Icon>
+);
+
+export const IconCopy = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="9" y="9" width="11" height="11" rx="1.4" />
+    <path d="M15 9V5.4A1.4 1.4 0 0 0 13.6 4H5.4A1.4 1.4 0 0 0 4 5.4v8.2A1.4 1.4 0 0 0 5.4 15H9" />
+  </Icon>
+);
+
+export const IconUpload = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 15.2V4.4M8.4 8l3.6-3.6L15.6 8" />
+    <path d="M4.6 14.2v4a1.2 1.2 0 0 0 1.2 1.2h12.4a1.2 1.2 0 0 0 1.2-1.2v-4" />
+  </Icon>
+);
+
+export const IconScopes = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="1.4" />
+    <path d="M6.5 16.5V12M10 16.5V9M13.5 16.5v-5M17 16.5V7.5" />
+  </Icon>
+);
+
 
 /**
  * Wordmark: a paper step and a frame corner - a cut mark on a timeline.

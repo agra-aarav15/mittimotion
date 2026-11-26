@@ -11,11 +11,27 @@
  * - `computeClipKeyframeFractions` maps every keyframe's clip-local time to a
  *   `0..1` position inside the clip so the timeline can draw real keyframe
  *   markers instead of hardcoded dots.
+ * - `generateVideoFilmstrip` extracts real video frames along a `MediaAsset`
+ *   using `<video>` + `<canvas>` seek (with `asset.thumbnailDataUrl` fallback)
+ *   and caches them in an LRU map keyed by `mediaId`.
+ * - `sliceFilmstripFrames` maps a clip's `[in, in + duration * speed)` source
+ *   window onto cached asset frames.
  *
- * No canvas, no DOM, no store imports: safe to call from render code and from
- * unit tests in Node.
+ * Pure helpers stay safe in Node tests; DOM access inside
+ * `generateVideoFilmstrip` is guarded by `typeof document !== 'undefined'`.
  */
 import type { Clip, Keyframe, MediaAsset } from './types';
+
+const MAX_FILMSTRIP_CACHE = 48;
+const URL_SCHEME_RE = /^(blob:|https?:|file:|data:|mitti-media:|capacitor-file:)/i;
+
+interface FilmstripCacheEntry {
+  srcKey: string;
+  frames: string[];
+}
+
+const filmstripCache = new Map<string, FilmstripCacheEntry>();
+const filmstripInFlight = new Map<string, Promise<string[]>>();
 
 /** Clamp into the normalized `0..1` range; non-finite values become `0`. */
 function clamp01(value: number): number {
@@ -141,3 +157,261 @@ export function computeClipKeyframeFractions(clip: Pick<Clip, 'duration' | 'keyf
 
   return deduped;
 }
+
+// ---------------------------------------------------------------------------
+// Video filmstrip generator + LRU cache
+// ---------------------------------------------------------------------------
+
+function lruGetFilmstrip(mediaId: string): FilmstripCacheEntry | undefined {
+  const entry = filmstripCache.get(mediaId);
+  if (!entry) return undefined;
+  // Refresh recency
+  filmstripCache.delete(mediaId);
+  filmstripCache.set(mediaId, entry);
+  return entry;
+}
+
+function lruSetFilmstrip(mediaId: string, entry: FilmstripCacheEntry, maxEntries = MAX_FILMSTRIP_CACHE): void {
+  if (filmstripCache.has(mediaId)) filmstripCache.delete(mediaId);
+  filmstripCache.set(mediaId, entry);
+  while (filmstripCache.size > Math.max(1, maxEntries)) {
+    const oldest = filmstripCache.keys().next().value;
+    if (oldest === undefined) break;
+    filmstripCache.delete(oldest);
+  }
+}
+
+/** Read cached video filmstrip frames for `mediaId`, if present. */
+export function getCachedVideoFilmstrip(mediaId: string): string[] | undefined {
+  return lruGetFilmstrip(mediaId)?.frames;
+}
+
+/** Seed or replace the filmstrip LRU entry (useful in tests and importers). */
+export function setCachedVideoFilmstrip(
+  mediaId: string,
+  frames: string[],
+  srcKey = '',
+  maxEntries = MAX_FILMSTRIP_CACHE,
+): void {
+  if (!mediaId || frames.length === 0) return;
+  lruSetFilmstrip(mediaId, { srcKey, frames: [...frames] }, maxEntries);
+}
+
+/** Clear all cached video filmstrips. */
+export function clearVideoFilmstripCache(): void {
+  filmstripCache.clear();
+  filmstripInFlight.clear();
+}
+
+/**
+ * Sample `targetFrames` frames from an asset's full-duration filmstrip `frames`
+ * corresponding to the clip's `[in, in + duration * speed)` source span.
+ */
+export function sliceFilmstripFrames(
+  frames: string[],
+  clip: Pick<Clip, 'in' | 'duration' | 'speed'>,
+  assetDuration: number,
+  targetFrames: number,
+): string[] {
+  if (!Array.isArray(frames) || frames.length === 0) return [];
+  const count = Math.max(1, Math.min(48, Math.round(targetFrames)));
+  const n = frames.length;
+  if (!(assetDuration > 0) || !(clip.duration > 0)) {
+    return Array.from({ length: count }, (_, i) => frames[Math.min(n - 1, Math.floor((i * n) / count))]);
+  }
+  const inSec = Math.max(0, clip.in ?? 0);
+  const speed = clip.speed > 0 ? clip.speed : 1;
+  const endSec = Math.min(assetDuration, inSec + clip.duration * speed);
+  const f0 = clamp01(inSec / assetDuration);
+  const f1 = Math.max(f0, clamp01(endSec / assetDuration));
+
+  const out: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const u = count === 1 ? (f0 + f1) / 2 : f0 + ((f1 - f0) * (i + 0.5)) / count;
+    const idx = Math.min(n - 1, Math.max(0, Math.floor(u * n)));
+    out.push(frames[idx]!);
+  }
+  return out;
+}
+
+export interface VideoFilmstripOptions {
+  /** Number of evenly-spaced frames across the asset duration (default 12). */
+  frameCount?: number;
+  /** Target thumbnail width in px (default 80). */
+  thumbWidth?: number;
+  /** Target thumbnail height in px (default 45). */
+  thumbHeight?: number;
+  /** Optional pre-resolved playable URL (overrides asset.url). */
+  srcUrl?: string;
+  signal?: AbortSignal;
+}
+
+function directAssetUrl(
+  asset: Pick<MediaAsset, 'url' | 'path' | 'assetKey'>,
+  srcUrl?: string,
+): string | undefined {
+  if (srcUrl && URL_SCHEME_RE.test(srcUrl)) return srcUrl;
+  if (asset.url && URL_SCHEME_RE.test(asset.url)) return asset.url;
+  if (asset.path && URL_SCHEME_RE.test(asset.path) && !/^[a-zA-Z]:[\\/]/.test(asset.path)) return asset.path;
+  if (asset.assetKey && URL_SCHEME_RE.test(asset.assetKey)) return asset.assetKey;
+  return undefined;
+}
+
+function waitForVideoEvent(
+  video: HTMLVideoElement,
+  eventName: 'loadedmetadata' | 'loadeddata' | 'seeked',
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      video.removeEventListener(eventName, onOk);
+      video.removeEventListener('error', onErr);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(ok);
+    };
+    const onOk = () => done(true);
+    const onErr = () => done(false);
+    const onAbort = () => done(false);
+    const timer = setTimeout(() => done(false), timeoutMs);
+    video.addEventListener(eventName, onOk, { once: true });
+    video.addEventListener('error', onErr, { once: true });
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function extractVideoFrames(
+  url: string,
+  durationHint: number,
+  frameCount: number,
+  thumbWidth: number,
+  thumbHeight: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (typeof document === 'undefined') return [];
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.crossOrigin = 'anonymous';
+  video.src = url;
+
+  try {
+    const loaded =
+      video.readyState >= 1
+        ? true
+        : await waitForVideoEvent(video, 'loadedmetadata', 5000, signal);
+    if (!loaded || signal?.aborted) return [];
+
+    const totalDur =
+      Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Math.max(0, durationHint);
+    const vw = video.videoWidth || thumbWidth;
+    const vh = video.videoHeight || thumbHeight;
+    const width = Math.max(24, Math.round(thumbWidth));
+    const height = Math.max(18, Math.round((width * vh) / Math.max(1, vw)));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return [];
+
+    const frames: string[] = [];
+    for (let i = 0; i < frameCount; i += 1) {
+      if (signal?.aborted) break;
+      const targetTime =
+        totalDur > 0.05
+          ? Math.max(0, Math.min(totalDur - 0.04, ((i + 0.5) / frameCount) * totalDur))
+          : 0;
+      const seekPromise = waitForVideoEvent(video, 'seeked', 1500, signal);
+      try {
+        video.currentTime = targetTime;
+      } catch {
+        break;
+      }
+      const seekOk = await seekPromise;
+      if (!seekOk || signal?.aborted) continue;
+      try {
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(video, 0, 0, width, height);
+        const urlData = canvas.toDataURL('image/jpeg', 0.62);
+        if (urlData && urlData.startsWith('data:image/')) {
+          frames.push(urlData);
+        }
+      } catch {
+        // Canvas tainted or unreadable: stop attempting further frames.
+        break;
+      }
+    }
+    return frames;
+  } finally {
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch {
+      // Ignore cleanup errors in headless DOMs.
+    }
+  }
+}
+
+/**
+ * Generate (or return LRU-cached) thumbnail frames along a video `MediaAsset`.
+ * Uses `<video>` + `<canvas>` seek when a playable URL is available in the DOM,
+ * falling back to `[asset.thumbnailDataUrl]` when decoding isn't possible.
+ */
+export async function generateVideoFilmstrip(
+  asset: Pick<MediaAsset, 'id' | 'url' | 'path' | 'assetKey' | 'duration' | 'thumbnailDataUrl'>,
+  options: VideoFilmstripOptions = {},
+): Promise<string[]> {
+  const frameCount = Math.max(1, Math.min(24, Math.round(options.frameCount ?? 12)));
+  const thumbWidth = options.thumbWidth ?? 80;
+  const thumbHeight = options.thumbHeight ?? 45;
+  const url = directAssetUrl(asset, options.srcUrl);
+  const srcKey = url ?? asset.thumbnailDataUrl ?? '';
+
+  const cached = lruGetFilmstrip(asset.id);
+  if (cached && cached.srcKey === srcKey && cached.frames.length >= Math.min(frameCount, 2)) {
+    return cached.frames;
+  }
+
+  const fallback = asset.thumbnailDataUrl ? [asset.thumbnailDataUrl] : [];
+  if (!url || typeof document === 'undefined') {
+    if (fallback.length > 0 && srcKey) lruSetFilmstrip(asset.id, { srcKey, frames: fallback });
+    return fallback;
+  }
+
+  const flightKey = `${asset.id}:${srcKey}:${frameCount}`;
+  const existing = filmstripInFlight.get(flightKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const extracted = await extractVideoFrames(
+        url,
+        asset.duration,
+        frameCount,
+        thumbWidth,
+        thumbHeight,
+        options.signal,
+      );
+      const result = extracted.length > 0 ? extracted : fallback;
+      if (result.length > 0) lruSetFilmstrip(asset.id, { srcKey, frames: result });
+      return result;
+    } finally {
+      filmstripInFlight.delete(flightKey);
+    }
+  })();
+
+  filmstripInFlight.set(flightKey, task);
+  return task;
+}
+

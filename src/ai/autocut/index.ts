@@ -30,6 +30,16 @@ import type {
 export * from './types';
 export { parseInstruction, parseDuration, parseStyle, describeConstraints } from './instruction';
 export { compressAnalysis, estimateTokens, sampleEvenly, timecode } from './compress';
+export {
+  buildOfflineSilenceCutPlan,
+  dbToLinear,
+  detectSilenceRunsFromPcm,
+  type OfflineSilenceCutInput,
+  type OfflineSilenceCutOptions,
+  type OfflineSilenceCutResult,
+  type OfflineSilenceCutSegment,
+  type OfflineSilenceCutStats,
+} from './offlineSilenceCut';
 
 /** Opening line of the system prompt: the model's only job. */
 const ROLE = [

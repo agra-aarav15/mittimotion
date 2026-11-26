@@ -1,22 +1,26 @@
 /**
- * AutoCut modal: "cut this long video for me".
+ * AutoCut modal:
+ *   1. Instant Silence Remover (zero-API offline acoustic VAD + jump-cut punch-in)
+ *   2. AI Smart Cut (chat-directed cut via configured DeepSeek/Gemini/CLI/Ollama)
  *
- * Three honest stages in one surface:
- *   1. Compose  — a large instruction box, example chips, a target length.
- *   2. Working  — staged progress driven by real engine callbacks, never a timer.
- *   3. Review   — clip count, output length, the model's rationale, real warnings,
- *                 then Apply (one undoable step) or Discard.
- *
- * The run itself is `runAutoCut` from @/ai/autocut. If there is no provider, no
- * media, or the model returns nothing usable, this modal says so and applies
- * nothing. It never fabricates an edit.
+ * Never blocks the user with "No AI provider" when they want offline silence
+ * removal or beat-synced jump cuts. Every edit applies as one undoable step.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dialog, Field, Progress, Select, Tag, useToast } from '@/ui/primitives';
-import { IconArrowRight, IconImport, IconScissors, IconWand } from '@/ui/icons';
+import { Button, Dialog, Field, Progress, Select, Slider, Tabs, Tag, Toggle, useToast } from '@/ui/primitives';
+import { IconArrowRight, IconImport, IconScissors, IconWand, IconWaveform } from '@/ui/icons';
 import { useEditorStore } from '@/core/store';
-import { runAutoCut, describeConstraints, type AutoCutProgressEvent, type AutoCutResult, type AutoCutSource } from '@/ai/autocut';
+import {
+  buildOfflineSilenceCutPlan,
+  describeConstraints,
+  runAutoCut,
+  type AutoCutProgressEvent,
+  type AutoCutResult,
+  type AutoCutSource,
+} from '@/ai/autocut';
 import { createAutoCutRuntime } from '@/ai/autocut/runtime';
+import { decodeWavPcm } from '@/ai/analysis/localWhisper';
+import { readSourceBytes, sourceForAsset } from '@/media/source';
 import { pickAndImportMedia } from '@/ui/media/pickAndImport';
 import './autocut.css';
 
@@ -27,6 +31,7 @@ export interface AutoCutModalProps {
   onOpenProviders?: () => void;
 }
 
+type Mode = 'offline' | 'ai';
 type Phase = 'compose' | 'working' | 'review';
 
 const EXAMPLES = [
@@ -47,13 +52,39 @@ const DURATION_OPTIONS = [
   { value: '180', label: '3 minutes' },
 ];
 
+const PUNCH_IN_OPTIONS = [
+  { value: '0', label: 'Off (no zoom cuts)' },
+  { value: '2', label: 'Alternate every 2nd cut (1.12x)' },
+  { value: '3', label: 'Every 3rd cut (1.12x)' },
+  { value: '1', label: 'All kept clips (1.12x)' },
+];
+
 const STAGE_ORDER: AutoCutProgressEvent['stage'][] = ['analysing', 'transcribing', 'scoring', 'thinking', 'done'];
+
+interface DecodedPcmState {
+  assetId: string;
+  channels: Float32Array[];
+  sampleRate: number;
+}
 
 export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalProps) {
   const { toast } = useToast();
   const project = useEditorStore((s) => s.project);
   const applyEditPlan = useEditorStore((s) => s.applyEditPlan);
 
+  const [mode, setMode] = useState<Mode>('offline');
+
+  // --- Offline Silence Remover state ---
+  const [silenceDb, setSilenceDb] = useState(-38);
+  const [minSilenceSec, setMinSilenceSec] = useState(0.35);
+  const [paddingSec, setPaddingSec] = useState(0.08);
+  const [punchInEveryN, setPunchInEveryN] = useState('2');
+  const [beatSync, setBeatSync] = useState(false);
+  const [decodingAudio, setDecodingAudio] = useState(false);
+  const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [decodedPcm, setDecodedPcm] = useState<DecodedPcmState | null>(null);
+
+  // --- AI Smart Cut state ---
   const [phase, setPhase] = useState<Phase>('compose');
   const [instruction, setInstruction] = useState('');
   const [duration, setDuration] = useState('');
@@ -62,15 +93,92 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
   const abortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  /** The long source this cut is about: the longest video in the project. */
-  const source = useMemo<AutoCutSource | null>(() => {
+  /** The longest video asset in the project. */
+  const targetAsset = useMemo(() => {
     const videos = project.media.filter((asset) => asset.kind === 'video' && asset.duration > 0);
     if (videos.length === 0) return null;
-    const longest = videos.reduce((best, asset) => (asset.duration > best.duration ? asset : best), videos[0]);
-    return { assetId: longest.id, name: longest.name, duration: longest.duration };
+    return videos.reduce((best, asset) => (asset.duration > best.duration ? asset : best), videos[0]);
   }, [project.media]);
 
-  const reset = useCallback(() => {
+  const source = useMemo<AutoCutSource | null>(() => {
+    if (!targetAsset) return null;
+    return { assetId: targetAsset.id, name: targetAsset.name, duration: targetAsset.duration };
+  }, [targetAsset]);
+
+  // Decode audio bytes once when modal opens in offline mode for instant slider previews.
+  useEffect(() => {
+    if (!open || !targetAsset) return;
+    if (decodedPcm?.assetId === targetAsset.id) return;
+    if (targetAsset.hasAudio === false) {
+      setDecodeError('This video asset has no audio track to analyse.');
+      setDecodedPcm(null);
+      return;
+    }
+
+    let cancelled = false;
+    setDecodingAudio(true);
+    setDecodeError(null);
+
+    void (async () => {
+      try {
+        const bytes = await readSourceBytes(sourceForAsset(targetAsset));
+        if (cancelled) return;
+        const wav = decodeWavPcm(bytes);
+        if (wav) {
+          setDecodedPcm({ assetId: targetAsset.id, ...wav });
+          setDecodingAudio(false);
+          return;
+        }
+        if (typeof OfflineAudioContext === 'undefined') {
+          setDecodeError('Offline audio decoding is unavailable in this environment.');
+          setDecodingAudio(false);
+          return;
+        }
+        const ctx = new OfflineAudioContext(1, 1, 48_000);
+        const audioBuffer = await ctx.decodeAudioData(bytes.slice(0));
+        if (cancelled) return;
+        const channels: Float32Array[] = [];
+        for (let ch = 0; ch < audioBuffer.numberOfChannels; ch += 1) {
+          channels.push(audioBuffer.getChannelData(ch));
+        }
+        setDecodedPcm({ assetId: targetAsset.id, channels, sampleRate: audioBuffer.sampleRate });
+      } catch (err) {
+        if (!cancelled) {
+          setDecodeError(
+            err instanceof Error
+              ? `Could not decode audio: ${err.message}`
+              : 'Could not decode audio for silence analysis.',
+          );
+        }
+      } finally {
+        if (!cancelled) setDecodingAudio(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [decodedPcm?.assetId, open, targetAsset]);
+
+  // Live deterministic offline silence cut preview
+  const offlinePreview = useMemo(() => {
+    if (!source || !decodedPcm || decodedPcm.assetId !== source.assetId) return null;
+    return buildOfflineSilenceCutPlan({
+      project,
+      source,
+      pcm: { channels: decodedPcm.channels, sampleRate: decodedPcm.sampleRate },
+      options: {
+        silenceThresholdDb: silenceDb,
+        minSilenceSec,
+        paddingSec,
+        punchInEveryN: Number.parseInt(punchInEveryN, 10) || 0,
+        punchInScale: 1.12,
+        beatSync,
+      },
+    });
+  }, [beatSync, decodedPcm, minSilenceSec, paddingSec, project, punchInEveryN, silenceDb, source]);
+
+  const resetAi = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     setPhase('compose');
@@ -80,14 +188,16 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
 
   useEffect(() => {
     if (!open) {
-      reset();
+      resetAi();
       return;
     }
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 60);
-    return () => window.clearTimeout(timer);
-  }, [open, reset]);
+    if (mode === 'ai') {
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [mode, open, resetAi]);
 
-  const run = useCallback(async () => {
+  const runAi = useCallback(async () => {
     if (!source) return;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -121,7 +231,7 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
     }
   }, [duration, instruction, project, source, toast]);
 
-  const cancel = useCallback(() => {
+  const cancelAi = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     setPhase('compose');
@@ -137,9 +247,8 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
     onClose();
   }, [onClose, phase]);
 
-  const apply = useCallback(() => {
+  const applyAiPlan = useCallback(() => {
     if (!result || !result.ok) return;
-    // One command -> one undo step. Ctrl+Z restores the pre-AutoCut project.
     const applied = applyEditPlan(result.plan);
     if (!applied.ok) {
       toast({ message: applied.issues[0] ?? 'The plan could not be applied.', tone: 'danger' });
@@ -152,7 +261,24 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
     onClose();
   }, [applyEditPlan, onClose, result, toast]);
 
-  // Escape closes, Cmd/Ctrl+Enter submits.
+  const applyOfflinePlan = useCallback(() => {
+    if (!offlinePreview) return;
+    const applied = applyEditPlan(offlinePreview.plan);
+    if (!applied.ok) {
+      toast({ message: applied.issues[0] ?? 'Could not apply silence cut plan.', tone: 'danger' });
+      return;
+    }
+    const { silencesRemoved, secondsSaved, keptDurationSec } = offlinePreview.stats;
+    toast({
+      message:
+        silencesRemoved > 0
+          ? `Removed ${silencesRemoved} silences (${secondsSaved.toFixed(1)}s saved) — kept ${keptDurationSec.toFixed(1)}s. Undo once to revert.`
+          : `Kept ${keptDurationSec.toFixed(1)}s on timeline.`,
+      tone: 'success',
+    });
+    onClose();
+  }, [applyEditPlan, offlinePreview, onClose, toast]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -161,14 +287,18 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
         close();
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && phase === 'compose') {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault();
-        void run();
+        if (mode === 'offline' && offlinePreview) {
+          applyOfflinePlan();
+        } else if (mode === 'ai' && phase === 'compose' && source && instruction.trim()) {
+          void runAi();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [close, open, phase, run]);
+  }, [applyOfflinePlan, close, instruction, mode, offlinePreview, open, phase, runAi, source]);
 
   const stageIndex = progress ? STAGE_ORDER.indexOf(progress.stage) : -1;
 
@@ -178,10 +308,13 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
         <header className="acut__head">
           <div className="acut__titles">
             <span className="acut__kicker t-mono">Auto cut</span>
-            <h2 className="acut__title">Tell the editor what you want</h2>
+            <h2 className="acut__title">
+              {mode === 'offline' ? 'Instant Offline Silence Remover' : 'Tell the editor what you want'}
+            </h2>
             <p className="acut__sub">
-              AutoCut reads the whole video — shots, speech and audio energy — then cuts it to your instruction.
-              You review the plan before anything touches the timeline, and one undo takes it back.
+              {mode === 'offline'
+                ? 'Zero-API acoustic VAD detects dead air, closes timeline gaps seamlessly, and adds optional 1.12x jump-cut punch-ins — completely offline.'
+                : 'AutoCut reads shots, speech and audio energy, then cuts to your instruction via your configured AI provider. One undo takes it back.'}
             </p>
           </div>
           <div className="acut__head-tags">
@@ -190,26 +323,193 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
           </div>
         </header>
 
-        {/* ---------------------------------------------------------- compose */}
-        {phase === 'compose' ? (
+        <Tabs
+          ariaLabel="AutoCut mode"
+          variant="segmented"
+          value={mode}
+          onChange={(id) => setMode(id as Mode)}
+          items={[
+            { id: 'offline', label: 'Instant Silence Remover (Offline)', icon: <IconWaveform size={13} /> },
+            { id: 'ai', label: 'AI Smart Cut', icon: <IconWand size={13} /> },
+          ]}
+        />
+
+        {!source ? (
+          <div className="acut__notice">
+            <p className="acut__notice-title">AutoCut needs a video</p>
+            <p className="acut__notice-body">
+              Import a clip first — AutoCut works on the longest video in the project.
+            </p>
+            <Button
+              variant="primary"
+              size="sm"
+              iconLeft={<IconImport size={14} />}
+              onClick={() => void pickAndImportMedia()}
+            >
+              Import footage
+            </Button>
+          </div>
+        ) : null}
+
+        {/* ================================================================ */}
+        {/* OFFLINE SILENCE REMOVER MODE                                     */}
+        {/* ================================================================ */}
+        {mode === 'offline' && source ? (
           <div className="acut__stage">
-            {!source ? (
-              <div className="acut__notice">
-                <p className="acut__notice-title">AutoCut needs a video</p>
-                <p className="acut__notice-body">
-                  Import a clip first — AutoCut works on the longest video in the project.
-                </p>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  iconLeft={<IconImport size={14} />}
-                  onClick={() => void pickAndImportMedia()}
-                >
-                  Import footage
-                </Button>
+            {decodingAudio ? (
+              <div className="acut__working">
+                <div className="acut__spinner" aria-hidden="true" />
+                <div>
+                  <p className="acut__working-title">Analysing audio waveform locally…</p>
+                  <p className="acut__working-note">
+                    Decoding PCM frames in memory — no network or API key required.
+                  </p>
+                </div>
+              </div>
+            ) : decodeError ? (
+              <div className="acut__notice acut__notice--error">
+                <p className="acut__notice-title">Audio analysis unavailable</p>
+                <p className="acut__notice-body">{decodeError}</p>
               </div>
             ) : null}
 
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+              <Slider
+                label="Silence threshold (dB)"
+                value={silenceDb}
+                min={-60}
+                max={-18}
+                step={1}
+                format={(v) => `${v} dB`}
+                onChange={setSilenceDb}
+              />
+              <Slider
+                label="Minimum pause (s)"
+                value={minSilenceSec}
+                min={0.15}
+                max={1.5}
+                step={0.05}
+                format={(v) => `${v.toFixed(2)}s`}
+                onChange={setMinSilenceSec}
+              />
+              <Slider
+                label="Speech breath padding"
+                value={paddingSec}
+                min={0}
+                max={0.25}
+                step={0.02}
+                format={(v) => `${v.toFixed(2)}s`}
+                onChange={setPaddingSec}
+              />
+              <Field label="Jump-cut punch-in zoom">
+                <Select
+                  ariaLabel="Jump-cut punch-in zoom"
+                  value={punchInEveryN}
+                  onChange={setPunchInEveryN}
+                  options={PUNCH_IN_OPTIONS}
+                />
+              </Field>
+            </div>
+
+            <Toggle
+              checked={beatSync}
+              onChange={setBeatSync}
+              label="Beat-sync cut boundaries"
+              description="Gently snap speech cut points to nearby detected amplitude onsets (±0.12s)"
+            />
+
+            {offlinePreview ? (
+              <div className="acut__summary">
+                <div className="acut__stats">
+                  <div className="acut__stat">
+                    <span className="acut__stat-value">{offlinePreview.stats.silencesRemoved}</span>
+                    <span className="acut__stat-label t-mono">silences removed</span>
+                  </div>
+                  <div className="acut__stat">
+                    <span className="acut__stat-value">{offlinePreview.stats.secondsSaved.toFixed(1)}s</span>
+                    <span className="acut__stat-label t-mono">dead air saved</span>
+                  </div>
+                  <div className="acut__stat">
+                    <span className="acut__stat-value">{offlinePreview.stats.keptDurationSec.toFixed(1)}s</span>
+                    <span className="acut__stat-label t-mono">kept duration</span>
+                  </div>
+                  <div className="acut__stat">
+                    <span className="acut__stat-value">{offlinePreview.stats.segmentsKept}</span>
+                    <span className="acut__stat-label t-mono">
+                      clips ({offlinePreview.stats.punchInCount} punch-in)
+                    </span>
+                  </div>
+                </div>
+
+                {/* Live visual preview bar of kept speech vs cut silences */}
+                <div
+                  aria-label="Silence removal preview bar"
+                  style={{
+                    position: 'relative',
+                    height: '12px',
+                    borderRadius: '6px',
+                    background: 'var(--surface-3)',
+                    overflow: 'hidden',
+                    border: '1px solid var(--line)',
+                  }}
+                >
+                  {offlinePreview.segments.map((seg, i) => {
+                    const leftPct = (seg.inStart / Math.max(0.01, source.duration)) * 100;
+                    const widthPct = ((seg.inEnd - seg.inStart) / Math.max(0.01, source.duration)) * 100;
+                    return (
+                      <span
+                        key={i}
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          bottom: 0,
+                          left: `${leftPct}%`,
+                          width: `${Math.max(0.5, widthPct)}%`,
+                          background: seg.punchIn ? '#ff6a1a' : 'var(--accent)',
+                          opacity: 0.9,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+
+                <p className="acut__model t-mono">{offlinePreview.plan.summary}</p>
+              </div>
+            ) : null}
+
+            {offlinePreview?.warnings.length ? (
+              <ul className="acut__warnings">
+                {offlinePreview.warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            ) : null}
+
+            <footer className="acut__foot">
+              <span className="acut__hint">
+                Press <kbd className="acut__kbd">Ctrl</kbd> + <kbd className="acut__kbd">Enter</kbd> to apply
+              </span>
+              <Button variant="ghost" size="sm" onClick={close}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                iconLeft={<IconScissors size={14} />}
+                disabled={!offlinePreview || decodingAudio}
+                onClick={applyOfflinePlan}
+              >
+                Remove Silences & Apply
+              </Button>
+            </footer>
+          </div>
+        ) : null}
+
+        {/* ================================================================ */}
+        {/* AI SMART CUT MODE                                                */}
+        {/* ================================================================ */}
+        {mode === 'ai' && phase === 'compose' && source ? (
+          <div className="acut__stage">
             <Field label="What should the cut do?" htmlFor="acut-instruction">
               <textarea
                 id="acut-instruction"
@@ -259,16 +559,15 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
                 size="sm"
                 iconLeft={<IconWand size={14} />}
                 disabled={!source || instruction.trim().length === 0}
-                onClick={() => void run()}
+                onClick={() => void runAi()}
               >
-                Run AutoCut
+                Run AI AutoCut
               </Button>
             </footer>
           </div>
         ) : null}
 
-        {/* ---------------------------------------------------------- working */}
-        {phase === 'working' ? (
+        {mode === 'ai' && phase === 'working' ? (
           <div className="acut__stage acut__stage--working">
             <div className="acut__working">
               <div className="acut__spinner" aria-hidden="true" />
@@ -301,15 +600,14 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
             </ol>
 
             <footer className="acut__foot">
-              <Button variant="ghost" size="sm" onClick={cancel}>
+              <Button variant="ghost" size="sm" onClick={cancelAi}>
                 Stop
               </Button>
             </footer>
           </div>
         ) : null}
 
-        {/* ----------------------------------------------------------- review */}
-        {phase === 'review' && result ? (
+        {mode === 'ai' && phase === 'review' && result ? (
           <div className="acut__stage">
             {result.ok ? (
               <>
@@ -347,10 +645,10 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
                 ) : null}
 
                 <footer className="acut__foot">
-                  <Button variant="ghost" size="sm" onClick={reset}>
+                  <Button variant="ghost" size="sm" onClick={resetAi}>
                     Discard
                   </Button>
-                  <Button variant="primary" size="sm" iconLeft={<IconScissors size={14} />} onClick={apply}>
+                  <Button variant="primary" size="sm" iconLeft={<IconScissors size={14} />} onClick={applyAiPlan}>
                     Apply and close
                   </Button>
                 </footer>
@@ -374,7 +672,18 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
                 ) : null}
 
                 <footer className="acut__foot">
-                  <Button variant="ghost" size="sm" onClick={reset}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    iconLeft={<IconWaveform size={14} />}
+                    onClick={() => {
+                      resetAi();
+                      setMode('offline');
+                    }}
+                  >
+                    Use Instant Silence Remover
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={resetAi}>
                     Try again
                   </Button>
                   {result.action ? (

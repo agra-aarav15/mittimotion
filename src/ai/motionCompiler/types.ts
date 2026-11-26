@@ -17,20 +17,22 @@
  */
 import type {
   AddMotionOp,
+  MotionComponentHtml,
   MotionInstance,
   MotionSceneSpec,
   MotionSceneTheme,
   MotionScriptModule,
 } from '../../core/types';
+import type { MotionBlueprintId } from './blueprints';
 
 /** Target aspect of the reel. */
 export type MotionReelAspect = '9:16' | '16:9' | '1:1';
 
 /** What the user asked for: let the compiler decide, or force one engine. */
-export type MotionEngineChoice = 'auto' | 'code-sdk' | 'scene-dsl';
+export type MotionEngineChoice = 'auto' | 'code-sdk' | 'scene-dsl' | 'component-svg';
 
 /** Which engine actually produced a scene. */
-export type MotionEngineUsed = 'code-sdk' | 'scene-dsl';
+export type MotionEngineUsed = 'code-sdk' | 'scene-dsl' | 'component-svg';
 
 /** Scene archetypes the beat planner may choose from. */
 export type MotionSceneArchetype =
@@ -82,6 +84,8 @@ export interface MotionBeatScene {
   sceneArchetype: MotionSceneArchetype;
   /** Optional caption/narration line for the scene. */
   narrationCaption?: string;
+  /** Optional engine hint from the director ("component-svg" for Mode 3 SVG/HTML). */
+  preferredEngine?: MotionEngineUsed;
 }
 
 /** Art direction Stage 1 commits to, before Stage 2 expands it. */
@@ -105,6 +109,7 @@ export interface MotionBeatTypography {
 export interface MotionBeatSheet {
   title: string;
   logline: string;
+  blueprintId?: MotionBlueprintId;
   palette: MotionBeatPalette;
   typography: MotionBeatTypography;
   scenes: MotionBeatScene[];
@@ -124,6 +129,7 @@ export interface MotionReelRequest {
   durationSec: number;
   aspect: MotionReelAspect;
   engine?: MotionEngineChoice;
+  blueprintId?: MotionBlueprintId;
   context?: MotionReelContext;
   onProgress?: (progress: MotionCompilerProgress) => void;
   signal?: AbortSignal;
@@ -141,6 +147,8 @@ export interface MotionCompilerScene {
   sceneSpec?: MotionSceneSpec;
   /** Mode 2 payload (code-sdk scenes; includes theme.js + helpers.js). */
   scriptModule?: MotionScriptModule;
+  /** Mode 3 payload (custom-component-svg HTML/SVG capture). */
+  componentHtml?: MotionComponentHtml;
   /** True when the scene passed the 5-frame validator as generated/repaired. */
   verified: boolean;
   /** How many repair turns were spent on this scene. */

@@ -5,7 +5,7 @@
  * corrupt a project. Keep this file in sync with src/core/types.ts.
  */
 import { z } from 'zod';
-import type { EditPlan, Project } from './types';
+import type { EditOp, EditPlan, Project } from './types';
 
 const easeSchema = z.enum(['linear', 'easeIn', 'easeOut', 'easeInOut', 'spring', 'hold']);
 
@@ -51,6 +51,8 @@ const gradeSchema = z.object({
   fade: z.number().min(0).max(1).optional(),
   sharpen: z.number().min(0).max(1).optional(),
   look: z.string().optional(),
+  lutId: z.string().optional(),
+  lutAmount: z.number().min(0).max(1).optional(),
 });
 
 const effectInstanceSchema = z.object({
@@ -60,12 +62,16 @@ const effectInstanceSchema = z.object({
     'sharpen',
     'glow',
     'bloom',
+    'halation',
     'grain',
     'vhs',
     'chroma-split',
     'light-leak',
     'glitch',
     'mirror',
+    'kaleidoscope',
+    'fisheye',
+    'directional-blur',
     'pixelate',
     'halftone',
     'scanlines',
@@ -209,7 +215,7 @@ const captionCueSchema = z.object({
   words: z.array(captionWordSchema).optional(),
 });
 const captionStyleSchema = z.object({
-  preset: z.enum(['clean', 'bold', 'boxed', 'karaoke', 'minimal']),
+  preset: z.enum(['clean', 'bold', 'boxed', 'karaoke', 'minimal', 'hormozi', 'bounce']),
   fontSize: z.number().positive(),
   color: z.string(),
   background: z.string().nullable(),
@@ -358,6 +364,16 @@ const scriptModuleSchema = z.object({
     .optional(),
 });
 
+const componentHtmlSchema = z.object({
+  version: z.number().optional(),
+  title: z.string(),
+  html: z.string().max(400_000),
+  css: z.string().max(120_000).optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  paramSchema: z.array(motionParamSchema).max(128).optional(),
+});
+
 const motionSchema = z.object({
   templateId: z.string(),
   params: z.record(z.union([z.string(), z.number(), z.boolean()])),
@@ -366,6 +382,7 @@ const motionSchema = z.object({
   style: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
   sceneSpec: sceneSpecSchema.nullable().optional(),
   scriptModule: scriptModuleSchema.nullable().optional(),
+  componentHtml: componentHtmlSchema.nullable().optional(),
 });
 
 export const clipSchema = z.object({
@@ -523,6 +540,7 @@ const editOpSchema = z.discriminatedUnion('op', [
     trackId: z.string().optional(),
     sceneSpec: sceneSpecSchema.nullable().optional(),
     scriptModule: scriptModuleSchema.nullable().optional(),
+    componentHtml: componentHtmlSchema.nullable().optional(),
     label: z.string().optional(),
   }),
   z.object({
@@ -618,6 +636,24 @@ export function parseEditPlan(value: unknown):
   | { ok: false; issues: string[] } {
   const res = editPlanSchema.safeParse(value);
   if (res.success) return { ok: true, plan: res.data as EditPlan };
+  return {
+    ok: false,
+    issues: res.error.issues.slice(0, 20).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`),
+  };
+}
+
+/**
+ * Validate ONE edit op.
+ *
+ * External agents (MCP clients, the conversational agent) address operations one
+ * at a time, so they need the same guarantee `parseEditPlan` gives a whole plan:
+ * an untrusted object either becomes a typed `EditOp` or reports exactly why not.
+ */
+export function parseEditOp(value: unknown):
+  | { ok: true; op: EditOp }
+  | { ok: false; issues: string[] } {
+  const res = editOpSchema.safeParse(value);
+  if (res.success) return { ok: true, op: res.data as EditOp };
   return {
     ok: false,
     issues: res.error.issues.slice(0, 20).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`),

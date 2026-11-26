@@ -1,14 +1,19 @@
 /**
- * Caption cue rendering.
+ * Caption cue rendering & SRT/VTT export.
  *
  * Cue times are absolute timeline seconds (see CaptionCue in types.ts). The
  * renderer only draws cues that are live at the current time, supports
- * multi-line wrapping, a background box and optional per-word highlighting
- * (karaoke / karaoke-adjacent presets).
+ * multi-line wrapping, a background box, per-word highlighting ('karaoke'),
+ * and viral animated presets ('hormozi' and 'bounce').
  */
 import type { FrameSize } from '../renderer';
-import type { CaptionCue, CaptionStyle, Clip, Project } from '../types';
+import type { CaptionCue, CaptionStyle, CaptionWord, Clip, Project } from '../types';
+import { clamp01 } from '../util';
 import { projectScale, type Rect } from './geometry';
+
+export const HORMOZI_ACTIVE_SCALE = 1.18;
+export const BOUNCE_ACTIVE_SCALE = 1.08;
+export const DEFAULT_HORMOZI_HIGHLIGHT = '#ff6a1a';
 
 interface CaptionToken {
   text: string;
@@ -32,8 +37,14 @@ export interface CaptionLayout {
 }
 
 function captionFont(style: CaptionStyle, fontSizePx: number): string {
-  const heavy = style.preset === 'bold' || style.preset === 'boxed' || style.preset === 'karaoke';
-  const weight = heavy ? 800 : 600;
+  const ultra = style.preset === 'hormozi';
+  const heavy =
+    ultra ||
+    style.preset === 'bold' ||
+    style.preset === 'boxed' ||
+    style.preset === 'karaoke' ||
+    style.preset === 'bounce';
+  const weight = ultra ? 900 : heavy ? 800 : 600;
   const family = "'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif";
   return `${weight} ${Math.max(1, Math.round(fontSizePx * 100) / 100)}px ${family}`;
 }
@@ -42,19 +53,59 @@ function measure(ctx: CanvasRenderingContext2D, text: string): number {
   return text.length === 0 ? 0 : ctx.measureText(text).width;
 }
 
+/**
+ * Overshoot bounce scale curve for the 'bounce' caption preset:
+ * `0.84 -> 1.04 -> 1.0` over `introSec` seconds from cue start.
+ */
+export function computeBounceScale(elapsedSec: number, introSec = 0.22): number {
+  const duration = Math.max(0.05, introSec);
+  const p = clamp01(elapsedSec / duration);
+  const peakAt = 0.65;
+  if (p < peakAt) {
+    const u = p / peakAt;
+    const eased = 1 - Math.pow(1 - u, 2);
+    return 0.84 + (1.04 - 0.84) * eased;
+  }
+  const u = (p - peakAt) / (1 - peakAt);
+  const eased = u * u * (3 - 2 * u);
+  return 1.04 + (1.0 - 1.04) * eased;
+}
+
+/** Synthesize even per-word timings across `[cue.start, cue.end]` when absent. */
+function resolveCueWords(cue: CaptionCue): CaptionWord[] | null {
+  if (cue.words && cue.words.length > 0) return cue.words;
+  const parts = cue.text.trim().split(/\s+/).filter((w) => w.length > 0);
+  if (parts.length === 0) return null;
+  const span = Math.max(0.05, cue.end - cue.start);
+  const step = span / parts.length;
+  return parts.map((text, index) => ({
+    start: cue.start + index * step,
+    end: cue.start + (index + 1) * step,
+    text,
+  }));
+}
+
 /** Wrap cue words or plain text into caption lines. */
 function buildCaptionLines(
   ctx: CanvasRenderingContext2D,
   cue: CaptionCue,
   style: CaptionStyle,
-  fontSizePx: number,
+  _fontSizePx: number,
   maxWidth: number,
   time: number,
 ): CaptionLine[] {
   const spaceWidth = measure(ctx, ' ');
-  const uppercase = (text: string): string => (style.uppercase ? text.toUpperCase() : text);
+  const forceUpper = style.uppercase || style.preset === 'hormozi';
+  const uppercase = (text: string): string => (forceUpper ? text.toUpperCase() : text);
 
-  const words = style.highlightColor && cue.words && cue.words.length > 0 ? cue.words : null;
+  const isAnimatedWordPreset =
+    style.preset === 'hormozi' || style.preset === 'bounce' || style.preset === 'karaoke';
+  const words = isAnimatedWordPreset
+    ? resolveCueWords(cue)
+    : style.highlightColor && cue.words && cue.words.length > 0
+      ? cue.words
+      : null;
+
   const tokens: CaptionToken[] = words
     ? words.map((word) => {
         const text = uppercase(word.text);
@@ -98,7 +149,7 @@ export function layoutCaptionCue(
 ): CaptionLayout {
   const fontSizePx = Math.max(1, style.fontSize * scale);
   const paddingPx = fontSizePx * 0.3;
-  const lineHeightPx = fontSizePx * 1.18;
+  const lineHeightPx = fontSizePx * (style.preset === 'hormozi' ? 1.26 : 1.18);
   ctx.font = captionFont(style, fontSizePx);
   const maxWidth = Math.max(1, size.width * 0.9 - paddingPx * 2);
   const lines = buildCaptionLines(ctx, cue, style, fontSizePx, maxWidth, time);
@@ -114,6 +165,76 @@ export function layoutCaptionCue(
     blockWidth,
     blockHeight,
   };
+}
+
+function drawRoundedPill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  const anyCtx = ctx as unknown as {
+    roundRect?: (rx: number, ry: number, rw: number, rh: number, rr: number) => void;
+    quadraticCurveTo?: (cpx: number, cpy: number, dx: number, dy: number) => void;
+    closePath?: () => void;
+    fill?: () => void;
+  };
+  if (typeof anyCtx.roundRect === 'function' && typeof anyCtx.fill === 'function') {
+    ctx.beginPath();
+    anyCtx.roundRect(x, y, w, h, r);
+    anyCtx.fill();
+    return;
+  }
+  if (typeof anyCtx.quadraticCurveTo === 'function' && typeof anyCtx.fill === 'function') {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    anyCtx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    anyCtx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    anyCtx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    anyCtx.quadraticCurveTo(x, y, x + r, y);
+    anyCtx.closePath?.();
+    anyCtx.fill();
+    return;
+  }
+  ctx.fillRect(x, y, w, h);
+}
+
+function drawOutlinedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fontSizePx: number,
+  fillStyle: string,
+): void {
+  const anyCtx = ctx as unknown as {
+    strokeText?: (t: string, sx: number, sy: number) => void;
+    lineJoin?: string;
+  };
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = Math.max(2, fontSizePx * 0.18);
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = Math.max(1, fontSizePx * 0.08);
+  if (typeof anyCtx.strokeText === 'function') {
+    ctx.lineWidth = Math.max(2, fontSizePx * 0.13);
+    anyCtx.lineJoin = 'round';
+    ctx.strokeStyle = '#0a0a0c';
+    anyCtx.strokeText(text, x, y);
+  }
+  ctx.shadowColor = 'rgba(0, 0, 0, 0)';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.fillStyle = fillStyle;
+  ctx.fillText(text, x, y);
+  ctx.restore();
 }
 
 /**
@@ -153,19 +274,75 @@ export function drawCaptionClip(
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
 
+    if (style.preset === 'bounce') {
+      const bounce = computeBounceScale(time - cue.start);
+      const cx = size.width / 2;
+      const cy = top + layout.blockHeight / 2;
+      ctx.translate(cx, cy);
+      ctx.scale(bounce, bounce);
+      ctx.translate(-cx, -cy);
+    }
+
     if (style.background) {
       ctx.fillStyle = style.background;
-      ctx.fillRect(left, top, layout.blockWidth, layout.blockHeight);
+      if (style.preset === 'boxed' || style.preset === 'hormozi' || style.preset === 'bounce') {
+        drawRoundedPill(ctx, left, top, layout.blockWidth, layout.blockHeight, layout.fontSizePx * 0.2);
+      } else {
+        ctx.fillRect(left, top, layout.blockWidth, layout.blockHeight);
+      }
     }
+
+    const highlight = style.highlightColor ?? DEFAULT_HORMOZI_HIGHLIGHT;
 
     layout.lines.forEach((line, lineIndex) => {
       const y = top + layout.paddingPx + layout.lineHeightPx * (lineIndex + 0.5);
       let x = size.width / 2 - line.width / 2;
+
       line.tokens.forEach((token, tokenIndex) => {
         if (token.text.length > 0) {
-          ctx.fillStyle =
-            token.active && style.highlightColor ? style.highlightColor : style.color;
-          ctx.fillText(token.text, x, y);
+          if (style.preset === 'hormozi') {
+            if (token.active) {
+              const cx = x + token.width / 2;
+              const padX = layout.fontSizePx * 0.22;
+              const padY = layout.fontSizePx * 0.14;
+              const pillW = token.width * HORMOZI_ACTIVE_SCALE + padX * 2;
+              const pillH = layout.fontSizePx * HORMOZI_ACTIVE_SCALE + padY * 2;
+
+              ctx.save();
+              ctx.fillStyle = highlight;
+              drawRoundedPill(
+                ctx,
+                cx - pillW / 2,
+                y - pillH / 2,
+                pillW,
+                pillH,
+                layout.fontSizePx * 0.22,
+              );
+              ctx.translate(cx, y);
+              ctx.scale(HORMOZI_ACTIVE_SCALE, HORMOZI_ACTIVE_SCALE);
+              ctx.textAlign = 'center';
+              drawOutlinedText(ctx, token.text, 0, 0, layout.fontSizePx, '#ffffff');
+              ctx.restore();
+            } else {
+              drawOutlinedText(ctx, token.text, x, y, layout.fontSizePx, style.color);
+            }
+          } else if (style.preset === 'bounce') {
+            if (token.active) {
+              const cx = x + token.width / 2;
+              ctx.save();
+              ctx.translate(cx, y);
+              ctx.scale(BOUNCE_ACTIVE_SCALE, BOUNCE_ACTIVE_SCALE);
+              ctx.textAlign = 'center';
+              drawOutlinedText(ctx, token.text, 0, 0, layout.fontSizePx, highlight);
+              ctx.restore();
+            } else {
+              drawOutlinedText(ctx, token.text, x, y, layout.fontSizePx, style.color);
+            }
+          } else {
+            ctx.fillStyle =
+              token.active && style.highlightColor ? style.highlightColor : style.color;
+            ctx.fillText(token.text, x, y);
+          }
         }
         x += token.width + (tokenIndex < line.tokens.length - 1 ? layout.spaceWidth : 0);
       });
@@ -187,4 +364,58 @@ export function captionBounds(rects: Rect[]): Rect | null {
   const right = Math.max(...rects.map((rect) => rect.x + rect.width));
   const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
   return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+// ---------------------------------------------------------------------------
+// SRT & WebVTT subtitle exporters
+// ---------------------------------------------------------------------------
+
+function formatSubtitleTimestamp(seconds: number, decimalSep: ',' | '.'): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const totalMs = Math.round(safe * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const sec = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const min = totalMin % 60;
+  const hrs = Math.floor(totalMin / 60);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const pad3 = (n: number) => String(n).padStart(3, '0');
+  return `${pad2(hrs)}:${pad2(min)}:${pad2(sec)}${decimalSep}${pad3(ms)}`;
+}
+
+function cleanExportCues(cues: CaptionCue[]): CaptionCue[] {
+  return cues
+    .filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start && c.text.trim().length > 0)
+    .slice()
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Format caption cues into standard SubRip (.srt) text. */
+export function formatSrt(cues: CaptionCue[]): string {
+  const valid = cleanExportCues(cues);
+  if (valid.length === 0) return '';
+  return (
+    valid
+      .map((cue, index) => {
+        const start = formatSubtitleTimestamp(cue.start, ',');
+        const end = formatSubtitleTimestamp(cue.end, ',');
+        return `${index + 1}\n${start} --> ${end}\n${cue.text.trim()}`;
+      })
+      .join('\n\n') + '\n'
+  );
+}
+
+/** Format caption cues into standard WebVTT (.vtt) text. */
+export function formatVtt(cues: CaptionCue[]): string {
+  const valid = cleanExportCues(cues);
+  if (valid.length === 0) return 'WEBVTT\n';
+  const body = valid
+    .map((cue) => {
+      const start = formatSubtitleTimestamp(cue.start, '.');
+      const end = formatSubtitleTimestamp(cue.end, '.');
+      return `${start} --> ${end}\n${cue.text.trim()}`;
+    })
+    .join('\n\n');
+  return `WEBVTT\n\n${body}\n`;
 }

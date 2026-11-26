@@ -17,6 +17,7 @@ import { AUTOSAVE_KEY } from '@/core/persist';
 import { persistLiveProject } from '@/core/persistLive';
 import type { MediaAsset, Project } from '@/core/types';
 import { BrandMark } from '@/ui/brand/BrandMark';
+import '@/design/themes';
 import { ProjectCard } from './homeProjectCard';
 import './screens.css';
 import './HomeScreen.css';
@@ -48,7 +49,7 @@ const ASPECTS: Array<{ id: LaunchAspect; ratio: string; label: string }> = [
   { id: 'square', ratio: '1:1', label: 'Square' },
   { id: 'portrait', ratio: '4:5', label: 'Portrait' },
 ];
-const PROMPTS = ['30s Viral Reel · Beat Sync', 'Clean Talking-Head · Cut Silences', 'Warm Travel Montage'];
+const PROMPTS = ['30s Beat-Synced Reel', 'Clean Talking-Head · Cut Silences', 'Warm Travel Montage'];
 
 export default function HomeScreen({
   platformLabel = 'local-first',

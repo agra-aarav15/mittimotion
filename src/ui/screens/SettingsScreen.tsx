@@ -2,14 +2,10 @@
  * Settings screen and its shared panel.
  *
  * `SettingsPanel` is the real AI-provider configuration surface — 1-click free
- * models, curated presets (Gemini, OpenRouter, Groq, Cerebras, DeepSeek, OpenAI,
- * Anthropic, Together, Fireworks, Mistral, Ollama, LM Studio), any OpenAI-compatible
- * endpoint, and the desktop CLI provider form — plus editor preferences. It is
- * rendered BOTH by the standalone `SettingsScreen` (kept for legacy routes) and by
- * the in-editor `SettingsModal`, so both surfaces stay identical.
- *
- * Keys are stored via the platform secret bridge (never in project files, never
- * logged); the UI shows only a masked hint.
+ * models, curated presets, OpenAI-compatible endpoints, desktop CLI providers,
+ * the Studio Theme Switcher, and the built-in MCP Server config panel. It is
+ * rendered BOTH by the standalone `SettingsScreen` and by the in-editor
+ * `SettingsModal`, so both surfaces stay identical.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScreenChrome } from '@/ui/shell/ScreenChrome';
@@ -24,9 +20,16 @@ import {
   Tooltip,
   useToast,
 } from '@/ui/primitives';
-import { IconArrowLeft, IconPlus, IconRefresh, IconTerminal, IconTrash } from '@/ui/icons';
+import { IconArrowLeft, IconCheck, IconCopy, IconPlus, IconRefresh, IconTerminal, IconTrash } from '@/ui/icons';
+import {
+  STUDIO_THEMES,
+  THEME_CHANGE_EVENT,
+  applyStudioTheme,
+  readStoredTheme,
+  type StudioThemeId,
+} from '@/design/themes';
 import { providerService, loadProviderViews, type ProviderView } from '@/ai/react';
-import { listFreeModels, PROVIDER_PRESETS, type FreeModelEntry, type RoutingTask } from '@/ai/catalog';
+import { listFreeModels, PROVIDER_PRESETS, type FreeModelEntry } from '@/ai/catalog';
 import { getCliCapability, readPreference, writePreference } from '@/ai/platform';
 import { cliFailureMessage, runCliPrompt } from '@/ai/providers/cli';
 import type { KeyTestResult } from '@/ai/keys';
@@ -45,11 +48,9 @@ const TASKS: Array<{ key: keyof import('@/ai/types').TaskRouting; label: string 
   { key: 'videoGen', label: 'Video generation' },
 ];
 
-/** Shown wherever CLI creation is unavailable (Web / Android). */
 const CLI_DESKTOP_ONLY =
   'Local CLI bridges run on MittiMotion Desktop (Windows / Linux). Use API-key or HTTP providers on Android/Web.';
 
-/** Editable fields of one CLI provider row, before they are persisted. */
 interface CliDraft {
   command: string;
   argsText: string;
@@ -57,10 +58,108 @@ interface CliDraft {
   timeoutMs: string;
 }
 
+export interface McpServerStatus {
+  running: boolean;
+  url: string;
+  host: string;
+  port: number;
+  tokenRequired: boolean;
+  token?: string;
+  tools: string[];
+  error?: string;
+}
+
+declare global {
+  interface Window {
+    mittiDesktop?: {
+      mcpStatus?: () => Promise<McpServerStatus>;
+    };
+  }
+}
+
+export function buildMcpClientConfig(
+  client: 'claude-code' | 'codex' | 'antigravity',
+  status: McpServerStatus | null,
+): string {
+  const url = status?.url || 'http://127.0.0.1:47821/mcp';
+  const headers =
+    status?.tokenRequired && status.token
+      ? { Authorization: `Bearer ${status.token}` }
+      : undefined;
+
+  if (client === 'codex') {
+    const lines = [
+      '[mcp_servers.mittimotion]',
+      `url = "${url}"`,
+    ];
+    if (headers) {
+      lines.push(`http_headers = { Authorization = "${headers.Authorization}" }`);
+    }
+    return lines.join('\n');
+  }
+
+  if (client === 'antigravity') {
+    return JSON.stringify(
+      {
+        mcpServers: {
+          mittimotion: {
+            serverUrl: url,
+            ...(headers ? { headers } : {}),
+          },
+        },
+      },
+      null,
+      2,
+    );
+  }
+
+  return JSON.stringify(
+    {
+      mcpServers: {
+        mittimotion: {
+          type: 'http',
+          url,
+          ...(headers ? { headers } : {}),
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
+async function queryMcpStatus(): Promise<{ supported: boolean; status: McpServerStatus | null }> {
+  if (typeof window === 'undefined') return { supported: false, status: null };
+  try {
+    if (typeof window.mittiDesktop?.mcpStatus === 'function') {
+      const status = await window.mittiDesktop.mcpStatus();
+      return { supported: true, status };
+    }
+    if (typeof window.mitti?.invoke === 'function') {
+      const status = (await window.mitti.invoke('mcp:status')) as McpServerStatus | null;
+      if (status && typeof status === 'object') {
+        return { supported: true, status };
+      }
+    }
+  } catch (error) {
+    return {
+      supported: true,
+      status: {
+        running: false,
+        url: 'http://127.0.0.1:47821/mcp',
+        host: '127.0.0.1',
+        port: 47821,
+        tokenRequired: false,
+        tools: [],
+        error: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+  return { supported: false, status: null };
+}
+
 // ---------------------------------------------------------------------------
-// Real editor preferences (persisted through the platform preference bridge).
-// `ExportPanel` reads these so the choice made here actually changes the export
-// surface on both web and desktop — no decorative toggles.
+// Editor preferences
 // ---------------------------------------------------------------------------
 
 export const EDITOR_PREF_KEYS = {
@@ -69,9 +168,7 @@ export const EDITOR_PREF_KEYS = {
 } as const;
 
 export interface EditorPreferences {
-  /** Preset id applied when the export surface opens; null keeps the panel's default. */
   exportPresetId: string | null;
-  /** Show the probed file verification line after an export. */
   exportVerification: boolean;
 }
 
@@ -80,7 +177,6 @@ export const DEFAULT_EDITOR_PREFERENCES: EditorPreferences = {
   exportVerification: true,
 };
 
-/** Reads the editor preferences; missing values fall back to the documented defaults. */
 export async function readEditorPreferences(): Promise<EditorPreferences> {
   const [presetId, verification] = await Promise.all([
     readPreference(EDITOR_PREF_KEYS.exportPresetId),
@@ -107,16 +203,10 @@ export interface SettingsScreenProps {
 }
 
 export interface SettingsPanelProps {
-  /** `screen` matches the standalone page; `dialog` fits the in-editor modal. */
   layout?: 'screen' | 'dialog';
-  /** Fired after any change that can affect AI readiness or editor preferences. */
   onChanged?: () => void;
 }
 
-/**
- * The one settings surface. Shared verbatim by the standalone screen and the
- * in-editor modal so provider configuration cannot drift between them.
- */
 export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelProps) {
   const { toast } = useToast();
   const [views, setViews] = useState<ProviderView[]>([]);
@@ -127,8 +217,12 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
   const [preferences, setPreferences] = useState<EditorPreferences>(DEFAULT_EDITOR_PREFERENCES);
   const [cliDrafts, setCliDrafts] = useState<Record<string, CliDraft>>({});
   const [cliTesting, setCliTesting] = useState<Record<string, 'busy' | KeyTestResult>>({});
+  const [theme, setTheme] = useState<StudioThemeId>(() => readStoredTheme());
+  const [mcpSupported, setMcpSupported] = useState(false);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(false);
+  const [copiedClient, setCopiedClient] = useState<string | null>(null);
   const freeModels = useMemo(() => listFreeModels(), []);
-  // Real capability probe: null in a browser tab / Android, a bridge on desktop.
   const canRunCli = getCliCapability() !== null;
 
   const refresh = useCallback(async () => {
@@ -136,9 +230,30 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
     setViews(await loadProviderViews());
   }, []);
 
+  const refreshMcp = useCallback(async () => {
+    setMcpLoading(true);
+    try {
+      const res = await queryMcpStatus();
+      setMcpSupported(res.supported);
+      setMcpStatus(res.status);
+    } finally {
+      setMcpLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    void refreshMcp();
+  }, [refresh, refreshMcp]);
+
+  useEffect(() => {
+    const onThemeChange = (event: Event) => {
+      const next = (event as CustomEvent<StudioThemeId>).detail;
+      if (next) setTheme(next);
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, onThemeChange);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -153,6 +268,25 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
   const updated = useCallback(() => {
     onChanged?.();
   }, [onChanged]);
+
+  const selectTheme = (next: StudioThemeId) => {
+    const applied = applyStudioTheme(next);
+    setTheme(applied);
+    const label = STUDIO_THEMES.find((item) => item.id === applied)?.name ?? applied;
+    toast({ message: `Theme switched to ${label}.`, tone: 'success' });
+  };
+
+  const copyMcpConfig = async (client: 'claude-code' | 'codex' | 'antigravity', label: string) => {
+    const snippet = buildMcpClientConfig(client, mcpStatus);
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setCopiedClient(client);
+      window.setTimeout(() => setCopiedClient((curr) => (curr === client ? null : curr)), 1800);
+      toast({ message: `Copied ${label} MCP config.`, tone: 'success' });
+    } catch {
+      toast({ message: 'Clipboard access unavailable in this context.', tone: 'danger' });
+    }
+  };
 
   const add = async (presetId: string) => {
     const config = await providerService.addProvider(presetId);
@@ -202,7 +336,6 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
     }
   };
 
-  /** Draft (unsaved) CLI fields for one provider row. */
   const cliDraftFor = (config: ProviderConfig): CliDraft => {
     const draft = cliDrafts[config.id];
     if (draft) return draft;
@@ -220,7 +353,6 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
     setCliDrafts((drafts) => ({ ...drafts, [id]: { ...cliDraftFor(config), ...patch } }));
   };
 
-  /** Persist the CLI draft (binary, args, model + routing, timeout). */
   const saveCliDraft = async (
     config: ProviderConfig,
     options: { silent?: boolean } = {},
@@ -253,7 +385,6 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
             { id: modelId, label: modelId, capabilities: { json: true, vision: false, context: 128_000 } },
             ...config.models,
           ],
-      // The edited CLI model is immediately routable as planner + fast helper.
       taskRouting: { ...config.taskRouting, planner: modelId, fast: modelId },
     };
     await providerService.saveProvider(next);
@@ -268,7 +399,6 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
     return next;
   };
 
-  /** Real round-trip: run the saved command with a tiny ping prompt and time it. */
   const testCli = async (config: ProviderConfig) => {
     setCliTesting((state) => ({ ...state, [config.id]: 'busy' }));
     try {
@@ -312,7 +442,6 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
 
   const storage = views[0]?.storage;
 
-  /** Free models grouped by provider so one button can add that provider. */
   const freeModelGroups = useMemo(() => {
     const groups = new Map<string, { presetId: string; providerLabel: string; note: string; models: FreeModelEntry['model'][] }>();
     for (const entry of freeModels) {
@@ -333,6 +462,102 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
 
   return (
     <div className={`settpanel settpanel--${layout}`}>
+      <section className="settcard" aria-label="Studio theme">
+        <div className="settcard__head">
+          <div className="settcard__titles">
+            <h2 className="settcard__name">Studio theme</h2>
+            <p className="settcard__meta t-mono">
+              Persisted locally in browser storage · monitor surround stays neutral #0a0a0a
+            </p>
+          </div>
+          <Tag tone="outline">{theme}</Tag>
+        </div>
+        <div className="setttheme__grid" role="radiogroup" aria-label="Studio colour theme">
+          {STUDIO_THEMES.map((item) => {
+            const active = theme === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`setttheme__card ${active ? 'is-active' : ''}`.trim()}
+                onClick={() => selectTheme(item.id)}
+              >
+                <span className="setttheme__swatches" aria-hidden="true">
+                  <span className="setttheme__swatch" style={{ background: item.bgHex }} />
+                  <span className="setttheme__swatch" style={{ background: item.surfaceHex }} />
+                  <span className="setttheme__swatch" style={{ background: item.accentHex }} />
+                </span>
+                <span className="setttheme__info">
+                  <span className="setttheme__name">{item.name}</span>
+                  <span className="setttheme__sub">{item.subtitle}</span>
+                </span>
+                {active ? <IconCheck size={14} className="setttheme__check" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="settcard" aria-label="MCP Server">
+        <div className="settcard__head">
+          <div className="settcard__titles">
+            <h2 className="settcard__name">MCP Server</h2>
+            <p className="settcard__meta t-mono">
+              {mcpStatus?.running
+                ? `${mcpStatus.url} · ${mcpStatus.tools.length} tools exposed`
+                : mcpSupported
+                  ? mcpStatus?.error || 'Stopped'
+                  : 'Desktop runtime only · Streamable HTTP MCP endpoint'}
+            </p>
+          </div>
+          <div className="settcard__flags">
+            <Tag tone={mcpStatus?.running ? 'success' : mcpSupported ? 'warning' : 'outline'}>
+              {mcpStatus?.running ? 'running' : mcpSupported ? 'offline' : 'desktop only'}
+            </Tag>
+            <Tooltip label="Refresh MCP status" side="bottom">
+              <IconButton
+                label="Refresh MCP status"
+                size="sm"
+                icon={<IconRefresh size={14} />}
+                disabled={mcpLoading}
+                onClick={() => void refreshMcp()}
+              />
+            </Tooltip>
+          </div>
+        </div>
+        <p className="t-meta">
+          Connect Claude Code, Codex, or Antigravity directly to your live MittiMotion timeline and Motion Studio.
+        </p>
+        <div className="settmcp__actions">
+          <Button
+            size="sm"
+            variant="secondary"
+            iconLeft={copiedClient === 'claude-code' ? <IconCheck size={13} /> : <IconCopy size={13} />}
+            onClick={() => void copyMcpConfig('claude-code', 'Claude Code')}
+          >
+            Copy Claude Code Config
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            iconLeft={copiedClient === 'codex' ? <IconCheck size={13} /> : <IconCopy size={13} />}
+            onClick={() => void copyMcpConfig('codex', 'Codex')}
+          >
+            Copy Codex Config
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            iconLeft={copiedClient === 'antigravity' ? <IconCheck size={13} /> : <IconCopy size={13} />}
+            onClick={() => void copyMcpConfig('antigravity', 'Antigravity')}
+          >
+            Copy Antigravity Config
+          </Button>
+        </div>
+      </section>
+
       <div className="settpanel__toolbar">
         <Button
           variant="secondary"
@@ -442,7 +667,7 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
 
             {view.config.adapter === 'cli' ? (
               <div className="settcard__grid">
-                <Field label="Binary" hint="Executable name only, e.g. claude. It must be on your PATH.">
+                <Field label="Binary" hint="Executable name only, e.g. claude. Must be on PATH.">
                   <TextInput
                     className="t-mono"
                     value={cliDraftFor(view.config).command}
@@ -452,8 +677,9 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
                     onChange={(e) => setCliDraft(view.config.id, { command: e.target.value })}
                   />
                 </Field>
-                <Field label="Timeout (ms)" hint="5000–600000. Long jobs are stopped at this limit.">
+                <Field label="Timeout (ms)" hint="5000–600000 ms limit per invocation.">
                   <TextInput
+                    mono
                     type="number"
                     min={5000}
                     max={600000}
@@ -463,7 +689,7 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
                     onChange={(e) => setCliDraft(view.config.id, { timeoutMs: e.target.value })}
                   />
                 </Field>
-                <Field label="Model" hint="Routed as planner + fast helpers. Blank uses cli-default.">
+                <Field label="Model" hint="Routed as planner and fast helper. Blank uses cli-default.">
                   <TextInput
                     className="t-mono"
                     value={cliDraftFor(view.config).model}
@@ -473,7 +699,7 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
                     onChange={(e) => setCliDraft(view.config.id, { model: e.target.value })}
                   />
                 </Field>
-                <Field label="Args" hint="One argument per line. Use {prompt}, and {model} to pass the model.">
+                <Field label="Args" hint="One argument per line. Use {prompt} and {model}.">
                   <textarea
                     className="mm-textarea t-mono"
                     rows={3}
@@ -483,7 +709,7 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
                     onChange={(e) => setCliDraft(view.config.id, { argsText: e.target.value })}
                   />
                 </Field>
-                <div className="settkey__row">
+                <div className="settkey__row settcli__actions">
                   <Button size="sm" variant="secondary" onClick={() => void saveCliDraft(view.config)}>
                     Save CLI settings
                   </Button>
@@ -498,7 +724,7 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
                   </Button>
                 </div>
                 {cliTesting[view.config.id] && cliTesting[view.config.id] !== 'busy' ? (
-                  <p className={`setttest ${(cliTesting[view.config.id] as KeyTestResult).ok ? 'is-ok' : 'is-bad'}`}>
+                  <p className={`setttest t-mono ${(cliTesting[view.config.id] as KeyTestResult).ok ? 'is-ok' : 'is-bad'}`}>
                     {(cliTesting[view.config.id] as KeyTestResult).ok ? 'OK' : 'Failed'}:{' '}
                     {(cliTesting[view.config.id] as KeyTestResult).detail}
                   </p>
@@ -573,9 +799,9 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
                     </Field>
                   )}
                   {testing[view.config.id] === 'busy' ? (
-                    <p className="setttest">Testing...</p>
+                    <p className="setttest">Testing…</p>
                   ) : testing[view.config.id] ? (
-                    <p className={`setttest ${(testing[view.config.id] as KeyTestResult).ok ? 'is-ok' : 'is-bad'}`}>
+                    <p className={`setttest t-mono ${(testing[view.config.id] as KeyTestResult).ok ? 'is-ok' : 'is-bad'}`}>
                       {(testing[view.config.id] as KeyTestResult).ok ? 'OK' : 'Failed'}:{' '}
                       {(testing[view.config.id] as KeyTestResult).detail}
                     </p>
@@ -734,9 +960,9 @@ export default function SettingsScreen({
         <div className="settscreen__head">
           <div>
             <p className="t-eyebrow">Configuration</p>
-            <h1 className="settscreen__title">AI providers</h1>
+            <h1 className="settscreen__title">Studio &amp; AI settings</h1>
             <p className="settscreen__sub t-meta">
-              Any provider, any key. Free models included. Keys live in the OS keychain, never in your project.
+              Theme, MCP bridge, and AI providers. Keys live in the OS keychain, never in your project.
             </p>
           </div>
           {onBackToEditor ? (

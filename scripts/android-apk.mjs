@@ -69,11 +69,26 @@ function newestBuildTool(name) {
   return versions[0] ? path.join(root, versions[0], isWindows ? `${name}.bat` : name) : null;
 }
 
-/** Run a Windows .bat/.cmd (Node refuses to spawn batch files without a shell) or a binary. */
-function run(command, { cwd }) {
-  const result = isWindows
-    ? spawnSync(`"${command}"`, { cwd, stdio: 'inherit', shell: true, env: process.env })
-    : spawnSync(command, { cwd, stdio: 'inherit', env: process.env });
+/**
+ * Run a command line through the platform shell.
+ *
+ * Two things matter here and both used to be wrong:
+ *  - Batch files cannot be spawned directly on Windows (Node throws), and the *whole*
+ *    command must not be wrapped in quotes — `cmd /s /c` already strips the outer pair,
+ *    so an extra wrapper makes it look for a file literally named "gradlew.bat --version"
+ *    and dies with "The filename, directory name, or volume label syntax is incorrect."
+ *    Callers quote the executable path themselves.
+ *  - `env` has to reach the child. Gradle finds the SDK through ANDROID_HOME, and without
+ *    it `assembleDebug` fails with "SDK location not found" on a clean checkout
+ *    (android/local.properties is machine-local and not committed).
+ */
+function run(command, { cwd, env } = {}) {
+  const result = spawnSync(command, {
+    cwd,
+    stdio: 'inherit',
+    shell: true,
+    env: { ...process.env, ...env },
+  });
   return result.status ?? 1;
 }
 
@@ -85,7 +100,7 @@ if (!existsSync(gradle)) {
 
 const task = variant === 'debug' ? ':app:assembleDebug' : ':app:assembleRelease';
 console.log(`[apk] gradle ${task}`);
-const gradleStatus = run(`${gradle} ${task} --console=plain`, {
+const gradleStatus = run(`"${gradle}" ${task} --console=plain`, {
   cwd: androidDir,
   env: { ...process.env, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk },
 });

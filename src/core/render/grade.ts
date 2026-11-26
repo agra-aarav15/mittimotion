@@ -39,6 +39,7 @@ import {
   type PixelBuffer,
   type ScratchContext,
 } from './canvas';
+import { apply3DLutToBuffer, getLutById } from './lut';
 
 /** Per-channel lookup tables; index 0..255 in, index 0..255 out. */
 export interface GradeLut {
@@ -74,6 +75,8 @@ function round3(value: number): number {
 
 /** Canonical, stable signature for a resolved grade (LUT cache key). */
 export function gradeSignature(grade: Grade): string {
+  const lutAmount = clamp01(grade.lutAmount ?? 1);
+  const lutKey = grade.lutId && lutAmount > 0 ? `${grade.lutId}@${round3(lutAmount)}` : '';
   return [
     round3(grade.exposure),
     round3(grade.contrast),
@@ -89,6 +92,7 @@ export function gradeSignature(grade: Grade): string {
     `${round3(grade.gamma.r)}/${round3(grade.gamma.g)}/${round3(grade.gamma.b)}`,
     `${round3(grade.gain.r)}/${round3(grade.gain.g)}/${round3(grade.gain.b)}`,
     round3(grade.hue),
+    lutKey,
   ].join('|');
 }
 
@@ -660,6 +664,23 @@ export interface ApplyGradeExtraOptions {
  * @param grade full or partial grade (resolved against DEFAULT_GRADE)
  * @param options `scale` only changes quality/resolution, never the look
  */
+function apply3DLutPass(
+  ctx: ScratchContext,
+  grade: Grade,
+  layerWidth: number,
+  layerHeight: number,
+): boolean {
+  if (!grade.lutId) return false;
+  const amount = clamp01(grade.lutAmount ?? 1);
+  if (amount <= 0) return false;
+  const preset = getLutById(grade.lutId);
+  if (!preset) return false;
+  const pixels = readPixels(ctx, layerWidth, layerHeight);
+  if (!pixels) return false;
+  apply3DLutToBuffer(pixels.data, preset.lut, amount);
+  return writePixels(ctx, pixels);
+}
+
 export function applyGrade(
   ctx: ScratchContext,
   w: number,
@@ -676,6 +697,7 @@ export function applyGrade(
   const lut = gradeLutFor(grade);
   if (!isNeutralGrade(grade)) {
     applyLutPass(ctx, lut, grade, width, height);
+    apply3DLutPass(ctx, grade, width, height);
   }
   applyLightPasses(ctx, w, h, grade, options, width, height);
   if (options.bloom && options.bloom > 0) applyBloom(ctx, width, height, options.bloom);

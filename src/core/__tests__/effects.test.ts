@@ -38,12 +38,16 @@ describe('effect stack', () => {
         'sharpen',
         'glow',
         'bloom',
+        'halation',
         'grain',
         'vhs',
         'chroma-split',
         'light-leak',
         'glitch',
         'mirror',
+        'kaleidoscope',
+        'fisheye',
+        'directional-blur',
         'pixelate',
         'halftone',
         'scanlines',
@@ -166,5 +170,50 @@ describe('effect stack', () => {
     fillSolid(ctx, '#c8c8c8');
     applyEffects(ctx, 32, 32, [effect('vignette', 1)], 0);
     expect(pixelAt(ctx, 1, 1).r).toBeLessThan(pixelAt(ctx, 16, 16).r);
+  });
+
+  it('halation adds warm red-orange scatter around bright highlights', () => {
+    const ctx = new PixelCanvasContext(32, 24);
+    fillSolid(ctx, '#101216');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(12, 8, 8, 8);
+    const edgeBefore = pixelAt(ctx, 10, 12);
+    applyEffects(ctx, 32, 24, [effect('halation', 0.9, { threshold: 0.7, spread: 16 })], 0);
+    const edgeAfter = pixelAt(ctx, 10, 12);
+    expect(edgeAfter.r).toBeGreaterThan(edgeBefore.r);
+    expect(edgeAfter.r).toBeGreaterThan(edgeAfter.b);
+  });
+
+  it('kaleidoscope creates radial prism symmetry across sectors', () => {
+    const ctx = new PixelCanvasContext(32, 32);
+    fillSolid(ctx, '#101010');
+    ctx.fillStyle = '#ff6a1a';
+    ctx.fillRect(18, 16, 10, 6);
+    const before = hashPixels(ctx);
+    applyEffects(ctx, 32, 32, [effect('kaleidoscope', 1, { segments: 6, angle: 0 })], 0);
+    expect(hashPixels(ctx)).not.toBe(before);
+    // Reflected into another quadrant near the center radius
+    expect(pixelAt(ctx, 18, 13).r).toBeGreaterThan(20);
+  });
+
+  it('fisheye warps radial pixel coordinates deterministically', () => {
+    const ctx = new PixelCanvasContext(32, 32);
+    fillSolid(ctx, '#101820');
+    ctx.fillStyle = '#f3ede4';
+    ctx.fillRect(4, 4, 24, 24);
+    const before = hashPixels(ctx);
+    applyEffects(ctx, 32, 32, [effect('fisheye', 0.9, { curvature: 0.8 })], 0);
+    expect(hashPixels(ctx)).not.toBe(before);
+  });
+
+  it('directional-blur streaks edges along the chosen angle', () => {
+    const ctx = new PixelCanvasContext(32, 24);
+    fillSolid(ctx, '#0f0e0d');
+    ctx.fillStyle = '#f3ede4';
+    ctx.fillRect(14, 4, 4, 16);
+    const besideBefore = pixelAt(ctx, 12, 12);
+    applyEffects(ctx, 32, 24, [effect('directional-blur', 1, { distance: 20, angle: 0 })], 0);
+    const besideAfter = pixelAt(ctx, 12, 12);
+    expect(besideAfter.r).toBeGreaterThan(besideBefore.r);
   });
 });

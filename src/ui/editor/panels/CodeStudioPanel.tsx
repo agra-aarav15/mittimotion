@@ -16,9 +16,11 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { runMotionCompiler, validateMotionInstance } from '@/ai/motionCompiler';
 import type { MotionValidationIssue } from '@/ai/motionCompiler';
 import {
+  CUSTOM_COMPONENT_TEMPLATE_ID,
   CUSTOM_SCENE_TEMPLATE_ID,
   CUSTOM_SCRIPT_TEMPLATE_ID,
   type AddMotionOp,
+  type MotionComponentHtml,
   type MotionInstance,
   type MotionSceneSpec,
   type MotionScriptFile,
@@ -38,7 +40,16 @@ function aspectFor(width: number, height: number): '9:16' | '16:9' | '1:1' {
   return '16:9';
 }
 
-const STARTER_SCENE_MODULE: MotionScriptModule = {
+/**
+ * Starter Mode 2 module.
+ *
+ * Written in the sandbox's own CommonJS-lite dialect (`require` / `module.exports`)
+ * — an `import ... from` entry would never resolve inside the bundle, which is
+ * exactly the bug that used to make a freshly created code scene render blank.
+ * It also demonstrates the frozen `mm` SDK so the first thing a user sees is a
+ * finished-looking frame, not a rectangle.
+ */
+export const STARTER_SCENE_MODULE: MotionScriptModule = {
   version: 1,
   title: 'New code scene',
   entry: 'masterComposition.js',
@@ -46,26 +57,59 @@ const STARTER_SCENE_MODULE: MotionScriptModule = {
     {
       path: 'theme.js',
       role: 'theme',
-      code: ['export const theme = {', "  bgPrimary: '#0f0e0d',", "  textPrimary: '#f3ede4',", "  accent: '#e07a4f',", '};', ''].join('\n'),
+      code: [
+        '// Shared design tokens for this scene.',
+        'module.exports = {',
+        "  bgPrimary: '#0f0e0d',",
+        "  bgSecondary: '#12100e',",
+        "  surface: '#1b1816',",
+        "  textPrimary: '#f3ede4',",
+        "  textMuted: '#a89e93',",
+        "  accent: '#ff6a1a',",
+        "  accentBright: '#f0a077',",
+        '};',
+        '',
+      ].join('\n'),
     },
     {
       path: 'helpers.js',
       role: 'helpers',
-      code: ['export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));', ''].join('\n'),
+      code: [
+        '// Deterministic helpers: no Date.now, no Math.random.',
+        'function appear(progress, start, span) {',
+        '  const t = (progress - start) / Math.max(0.0001, span);',
+        '  return t < 0 ? 0 : t > 1 ? 1 : t;',
+        '}',
+        'module.exports = { appear };',
+        '',
+      ].join('\n'),
     },
     {
       path: 'scenes/scene1.js',
       role: 'scene',
       code: [
-        '/** One scene: draw the headline, then the accent rule. */',
-        'export function scene1(ctx, t, theme) {',
-        '  const progress = clamp(t / 1.2, 0, 1);',
-        '  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);',
-        '  ctx.fillStyle = theme.bgPrimary;',
-        '  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);',
-        '  ctx.fillStyle = theme.accent;',
-        '  ctx.fillRect(0, 0, ctx.canvas.width * progress, 6);',
+        "const theme = require('../theme.js');",
+        '',
+        'function render(api) {',
+        '  const { ctx, mm, t, progress, params } = api;',
+        '  const accent = params.accent || theme.accent;',
+        '',
+        '  // 1. Procedural background.',
+        '  mm.bg.aurora(ctx, { from: theme.bgPrimary, to: theme.bgSecondary, accent: accent, time: t });',
+        '',
+        '  // 2. Kinetic headline, centred on the stage.',
+        '  mm.text.blurReveal(ctx, params.headline || "New code scene", {',
+        '    x: mm.stage.cx, y: mm.stage.cy - 40, size: 128, align: "center",',
+        '    maxWidth: mm.stage.width * 0.82, progress: Math.min(1, progress * 1.6),',
+        '    color: theme.textPrimary, theme: theme',
+        '  });',
+        '',
+        '  // 3. Detail that carries the accent.',
+        '  mm.draw.lineWipe(ctx, { x: mm.stage.width * 0.18, y: mm.stage.cy + 70,',
+        '    width: mm.stage.width * 0.64 * Math.min(1, progress * 1.4), height: 6, color: accent });',
         '}',
+        '',
+        'module.exports = { render };',
         '',
       ].join('\n'),
     },
@@ -73,24 +117,29 @@ const STARTER_SCENE_MODULE: MotionScriptModule = {
       path: 'masterComposition.js',
       role: 'entry',
       code: [
-        "import { scene1 } from './scenes/scene1.js';",
+        "const scene1 = require('./scenes/scene1.js');",
+        "const theme = require('./theme.js');",
+        "const helpers = require('./helpers.js');",
         '',
-        'export const composition = {',
-        '  scenes: [{ id: "scene1", title: "New code scene", run: scene1 }],',
-        '};',
+        '// The entry owns the frame; scene files receive the resolved context.',
+        'function render(api) {',
+        '  return scene1.render(Object.assign({}, api, { theme: theme, helpers: helpers }));',
+        '}',
+        '',
+        'module.exports = { render };',
         '',
       ].join('\n'),
     },
   ],
   paramSchema: [
     { key: 'headline', label: 'Headline', type: 'text', default: 'New code scene' },
-    { key: 'accent', label: 'Accent colour', type: 'color', default: '#e07a4f' },
+    { key: 'accent', label: 'Accent colour', type: 'color', default: '#ff6a1a' },
     { key: 'speed', label: 'Speed', type: 'number', default: 1, min: 0.25, max: 4, step: 0.25 },
   ],
   scenes: [{ id: 'scene1', title: 'New code scene', start: 0, duration: 5 }],
 };
 
-const STARTER_SCENE_SPEC: MotionSceneSpec = {
+export const STARTER_SCENE_SPEC: MotionSceneSpec = {
   version: 1,
   title: 'New Scene DSL scene',
   theme: {
@@ -124,10 +173,43 @@ const STARTER_SCENE_SPEC: MotionSceneSpec = {
   ],
 };
 
+/**
+ * Starter Mode 3 SVG scene.
+ *
+ * A single self-contained `<svg>`: the render path has no browser, so this is
+ * rasterised by the deterministic SVG interpreter. `{{progress}}` is replaced
+ * every frame, which is where the motion comes from.
+ */
+export const STARTER_COMPONENT_SVG: MotionComponentHtml = {
+  version: 1,
+  title: 'New SVG scene',
+  html: [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920">',
+    '  <defs>',
+    '    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">',
+    '      <stop offset="0" stop-color="#0f0e0d"/>',
+    '      <stop offset="1" stop-color="#181614"/>',
+    '    </linearGradient>',
+    '  </defs>',
+    '  <rect x="0" y="0" width="1080" height="1920" fill="url(#bg)"/>',
+    '  <circle cx="540" cy="900" r="{{r}}" fill="none" stroke="{{accent}}" stroke-width="4" opacity="{{progress}}"/>',
+    '  <path d="M 300 1180 C 420 1080 660 1080 780 1180" fill="none" stroke="#f3ede4" stroke-width="6" opacity="{{progress}}"/>',
+    '  <text x="540" y="880" text-anchor="middle" font-family="\'Bricolage Grotesque\', sans-serif" font-size="96" font-weight="700" fill="#f3ede4" opacity="{{progress}}">New SVG scene</text>',
+    '  <text x="540" y="1280" text-anchor="middle" font-family="\'JetBrains Mono\', monospace" font-size="34" letter-spacing="6" fill="{{accent}}" opacity="{{progress}}">MITTIMOTION</text>',
+    '</svg>',
+  ].join('\n'),
+  width: 1080,
+  height: 1920,
+  paramSchema: [
+    { key: 'accent', label: 'Accent colour', type: 'color', default: '#ff6a1a' },
+    { key: 'r', label: 'Ring radius', type: 'number', default: 220, min: 40, max: 520, step: 10 },
+  ],
+};
+
 interface EditorFile {
   path: string;
   code: string;
-  /** Mode 1 files are JSON, Mode 2 files are JavaScript. */
+  /** Mode 1 files are JSON, Mode 2 files are JavaScript, Mode 3 files are SVG. */
   json: boolean;
 }
 
@@ -139,8 +221,77 @@ function filesFor(motion: MotionInstance | undefined): EditorFile[] {
   if (motion.sceneSpec) {
     return [{ path: 'sceneSpec.json', code: JSON.stringify(motion.sceneSpec, null, 2), json: true }];
   }
+  if (motion.componentHtml) {
+    return [{ path: 'scene.svg', code: motion.componentHtml.html, json: false }];
+  }
   return [];
 }
+
+/** One-click inserts for the active file's language. */
+type Snippet = { label: string; language: 'js' | 'svg'; code: string };
+
+const SNIPPETS: readonly Snippet[] = [
+  {
+    label: 'Aurora bg',
+    language: 'js',
+    code: 'mm.bg.aurora(ctx, { from: theme.bgPrimary, to: theme.bgSecondary, accent: params.accent, time: t });',
+  },
+  {
+    label: 'BlurText',
+    language: 'js',
+    code: 'mm.text.blurReveal(ctx, params.headline || "Headline", { x: mm.stage.cx, y: mm.stage.cy, size: 128, align: "center", progress: Math.min(1, progress * 1.5), color: theme.textPrimary, theme: theme });',
+  },
+  {
+    label: 'Split text',
+    language: 'js',
+    code: 'mm.text.splitPop(ctx, params.headline || "Headline", { x: mm.stage.cx, y: mm.stage.cy, size: 140, align: "center", progress: progress, mode: "word", theme: theme });',
+  },
+  {
+    label: 'Spotlight card',
+    language: 'js',
+    code: 'mm.ui.spotlightCard(ctx, { x: mm.stage.cx, y: mm.stage.cy, width: 760, height: 320, kicker: "KICKER", headline: "Card headline", subtitle: "Supporting line", progress: progress, theme: theme });',
+  },
+  {
+    label: 'Code window',
+    language: 'js',
+    code: 'mm.ui.codeWindow(ctx, { x: mm.stage.cx, y: mm.stage.cy, width: 980, height: 460, filename: "main.ts", language: "ts", code: "export const ship = true;", reveal: "chars", progress: progress, theme: theme });',
+  },
+  {
+    label: 'Ring chart',
+    language: 'js',
+    code: 'mm.chart.ringProgress(ctx, { x: mm.stage.cx, y: mm.stage.cy, radius: 180, progress: progress, color: params.accent, theme: theme });',
+  },
+  {
+    label: 'SVG path',
+    language: 'js',
+    code: 'mm.draw.svgPath(ctx, "M 200 600 C 420 380 660 380 880 600", { color: params.accent, width: 6, progress: progress });',
+  },
+  {
+    label: 'Counter',
+    language: 'js',
+    code: 'mm.text.counter(ctx, { x: mm.stage.cx, y: mm.stage.cy, from: 0, to: 12500, progress: progress, prefix: "$", label: "MRR", color: theme.textPrimary, theme: theme });',
+  },
+  {
+    label: 'Fade group',
+    language: 'svg',
+    code: '<g opacity="{{progress}}">\n  <circle cx="540" cy="960" r="180" fill="{{accent}}"/>\n</g>',
+  },
+  {
+    label: 'Headline',
+    language: 'svg',
+    code: '<text x="540" y="960" text-anchor="middle" font-family="\'Bricolage Grotesque\', sans-serif" font-size="104" font-weight="700" fill="#f3ede4" opacity="{{progress}}">Headline</text>',
+  },
+  {
+    label: 'Rule',
+    language: 'svg',
+    code: '<rect x="240" y="1040" width="600" height="6" rx="3" fill="{{accent}}" opacity="{{progress}}"/>',
+  },
+  {
+    label: 'Gradient',
+    language: 'svg',
+    code: '<defs>\n  <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">\n    <stop offset="0" stop-color="#ff6a1a"/>\n    <stop offset="1" stop-color="#f0a077"/>\n  </linearGradient>\n</defs>\n<rect x="0" y="0" width="1080" height="1920" fill="url(#g)"/>',
+  },
+];
 
 export interface CodeStudioPanelProps {
   playhead: number;
@@ -161,7 +312,7 @@ export function CodeStudioPanel({ playhead, fps, onOpenReelStudio }: CodeStudioP
     [project.clips, selectedClipId],
   );
   const motion = clip?.motion;
-  const programmatic = Boolean(motion?.scriptModule || motion?.sceneSpec);
+  const programmatic = Boolean(motion?.scriptModule || motion?.sceneSpec || motion?.componentHtml);
 
   const [activePath, setActivePath] = useState<string | null>(null);
   const [draft, setDraft] = useState<string>('');
@@ -185,7 +336,7 @@ export function CodeStudioPanel({ playhead, fps, onOpenReelStudio }: CodeStudioP
     setIssues([]);
     setDiagnostics('');
     setVerified(null);
-  }, [clip?.id, motion?.scriptModule, motion?.sceneSpec]); // eslint-disable-line react-hooks/exhaustive-deps -- payload identity is the reset key
+  }, [clip?.id, motion?.scriptModule, motion?.sceneSpec, motion?.componentHtml]); // eslint-disable-line react-hooks/exhaustive-deps -- payload identity is the reset key
 
   /** Write one edited file back into the clip: one undoable store update. */
   const commit = useCallback(
@@ -209,6 +360,15 @@ export function CodeStudioPanel({ playhead, fps, onOpenReelStudio }: CodeStudioP
           file.path === path ? { ...file, code } : file,
         );
         next = { ...instance, scriptModule: { ...instance.scriptModule, files: filesNext } };
+      } else if (instance.componentHtml) {
+        // Mode 3: the editor buffer IS the SVG document.
+        if (!code.trim()) {
+          setVerified(false);
+          setIssues([]);
+          setDiagnostics('scene.svg is empty — an empty document draws nothing.');
+          return false;
+        }
+        next = { ...instance, componentHtml: { ...instance.componentHtml, html: code } };
       }
 
       if (!next) return false;
@@ -295,23 +455,46 @@ export function CodeStudioPanel({ playhead, fps, onOpenReelStudio }: CodeStudioP
     }
   };
 
-  const createScene = (mode: 'code' | 'dsl') => {
+  /** Insert a snippet at the caret of the active file (never replaces content). */
+  const insertSnippet = (snippet: Snippet) => {
+    const target = textareaRef.current;
+    const start = target ? target.selectionStart : draft.length;
+    const end = target ? target.selectionEnd : draft.length;
+    const paddingBefore = draft.slice(0, start);
+    const needsNewline = paddingBefore.length > 0 && !paddingBefore.endsWith('\n');
+    const insertion = `${needsNewline ? '\n' : ''}${snippet.code}`;
+    const next = `${paddingBefore}${insertion}${draft.slice(end)}`;
+    onEdit(next);
+    const caret = start + insertion.length;
+    window.requestAnimationFrame(() => {
+      target?.focus();
+      target?.setSelectionRange(caret, caret);
+    });
+  };
+
+  const createScene = (mode: 'code' | 'dsl' | 'svg') => {
     const instance: MotionInstance =
       mode === 'code'
-        ? { templateId: CUSTOM_SCRIPT_TEMPLATE_ID, params: { headline: 'New code scene', accent: '#e07a4f', speed: 1 }, in: 'easeOut', out: 'easeIn', scriptModule: STARTER_SCENE_MODULE }
-        : { templateId: CUSTOM_SCENE_TEMPLATE_ID, params: { headline: 'New Scene DSL scene', accent: '#e07a4f', cornerRadius: 0.04 }, in: 'easeOut', out: 'easeIn', sceneSpec: STARTER_SCENE_SPEC };
+        ? { templateId: CUSTOM_SCRIPT_TEMPLATE_ID, params: { headline: 'New code scene', accent: '#ff6a1a', speed: 1 }, in: 'easeOut', out: 'easeIn', scriptModule: STARTER_SCENE_MODULE }
+        : mode === 'svg'
+          ? { templateId: CUSTOM_COMPONENT_TEMPLATE_ID, params: { accent: '#ff6a1a', r: 220 }, in: 'easeOut', out: 'easeIn', componentHtml: STARTER_COMPONENT_SVG }
+          : { templateId: CUSTOM_SCENE_TEMPLATE_ID, params: { headline: 'New Scene DSL scene', accent: '#e07a4f', cornerRadius: 0.04 }, in: 'easeOut', out: 'easeIn', sceneSpec: STARTER_SCENE_SPEC };
 
     const op: AddMotionOp = {
       op: 'add_motion',
       templateId: instance.templateId,
       start: Math.max(0, playhead),
-      duration: mode === 'code' ? 5 : 5,
+      duration: 5,
       params: instance.params,
       sceneSpec: instance.sceneSpec,
       scriptModule: instance.scriptModule,
-      label: mode === 'code' ? 'New code scene' : 'New Scene DSL scene',
+      componentHtml: instance.componentHtml,
+      label: mode === 'code' ? 'New code scene' : mode === 'svg' ? 'New SVG scene' : 'New Scene DSL scene',
     };
-    const applied = applyOps(mode === 'code' ? 'Add code scene' : 'Add Scene DSL scene', [op]);
+    const applied = applyOps(
+      mode === 'code' ? 'Add code scene' : mode === 'svg' ? 'Add SVG scene' : 'Add Scene DSL scene',
+      [op],
+    );
     if (!applied.changed) {
       toast({ message: 'Could not place the scene on the timeline.', tone: 'danger' });
       return;
@@ -326,22 +509,29 @@ export function CodeStudioPanel({ playhead, fps, onOpenReelStudio }: CodeStudioP
     if (!clip || !motion) return;
     setRepairing(true);
     try {
-      const sceneTitle = motion.scriptModule?.title ?? motion.sceneSpec?.title ?? clip.label ?? 'motion scene';
+      const sceneTitle = motion.scriptModule?.title ?? motion.sceneSpec?.title ?? motion.componentHtml?.title ?? clip.label ?? 'motion scene';
       const compiled = await runMotionCompiler({
         prompt: `${sceneTitle}. Repair this scene. Validator said: ${diagnostics || 'frame checks failed'}`,
         durationSec: Math.max(3, Math.min(30, clip.duration)),
         aspect: aspectFor(project.settings.width, project.settings.height),
-        engine: motion.scriptModule ? 'code-sdk' : 'scene-dsl',
+        engine: motion.scriptModule ? 'code-sdk' : motion.componentHtml ? 'component-svg' : 'scene-dsl',
       });
       const scene = compiled.scenes[0];
-      const repaired = scene?.scriptModule ?? scene?.sceneSpec;
-      if (!scene || !repaired) {
+      if (!scene) {
         toast({ message: 'The repair pass returned no usable scene.', tone: 'danger' });
         return;
       }
       const next: MotionInstance = scene.scriptModule
         ? { ...motion, templateId: CUSTOM_SCRIPT_TEMPLATE_ID, scriptModule: scene.scriptModule }
-        : { ...motion, templateId: CUSTOM_SCENE_TEMPLATE_ID, sceneSpec: scene.sceneSpec };
+        : scene.componentHtml
+          ? { ...motion, templateId: CUSTOM_COMPONENT_TEMPLATE_ID, componentHtml: scene.componentHtml }
+          : scene.sceneSpec
+            ? { ...motion, templateId: CUSTOM_SCENE_TEMPLATE_ID, sceneSpec: scene.sceneSpec }
+            : motion;
+      if (next === motion) {
+        toast({ message: 'The repair pass returned no usable scene.', tone: 'danger' });
+        return;
+      }
       if (!setClipProps(clip.id, { motion: next })) {
         toast({ message: 'The repaired scene was rejected by the store.', tone: 'danger' });
         return;
@@ -372,6 +562,9 @@ export function CodeStudioPanel({ playhead, fps, onOpenReelStudio }: CodeStudioP
           <Button variant="secondary" size="sm" iconLeft={<IconPlus size={14} />} onClick={() => createScene('dsl')}>
             New Scene DSL
           </Button>
+          <Button variant="secondary" size="sm" iconLeft={<IconPlus size={14} />} onClick={() => createScene('svg')}>
+            New SVG scene
+          </Button>
         </div>
         {onOpenReelStudio ? (
           <Button variant="ghost" size="sm" onClick={onOpenReelStudio}>
@@ -383,15 +576,40 @@ export function CodeStudioPanel({ playhead, fps, onOpenReelStudio }: CodeStudioP
   }
 
   const lines = draft.split('\n');
+  const snippetLanguage: Snippet['language'] | null = motion?.componentHtml
+    ? 'svg'
+    : motion?.scriptModule
+      ? 'js'
+      : null;
+  const snippets = snippetLanguage ? SNIPPETS.filter((snippet) => snippet.language === snippetLanguage) : [];
 
   return (
     <div className="panelstack">
       <div className="panel-blockhead">
-        <span className="t-eyebrow">{motion?.scriptModule ? 'Code SDK module' : 'Scene DSL'}</span>
+        <span className="t-eyebrow">{motion?.scriptModule ? 'Code SDK module' : motion?.componentHtml ? 'SVG scene' : 'Scene DSL'}</span>
         <span className="t-mono">
           {dirty ? 'unsaved' : 'synced'} · {files.length} file{files.length === 1 ? '' : 's'}
         </span>
       </div>
+
+      {snippets.length > 0 ? (
+        <div className="chips" role="group" aria-label="Insert a snippet">
+          <span className="t-meta" style={{ alignSelf: 'center', marginRight: 4 }}>
+            Insert
+          </span>
+          {snippets.map((snippet) => (
+            <button
+              key={snippet.label}
+              type="button"
+              className="chip"
+              title={snippet.code}
+              onClick={() => insertSnippet(snippet)}
+            >
+              + {snippet.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       <div className="chips" role="tablist" aria-label="Scene files">
         {files.map((file) => (

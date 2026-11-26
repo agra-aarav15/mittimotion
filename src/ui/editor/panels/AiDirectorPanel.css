@@ -423,3 +423,136 @@
 .aidirector__link:hover {
   color: var(--accent);
 }
+
+/* ---------------------------------------------------------------------------
+   Conversational co-pilot (AI Director -> Chat)
+   Quiet chrome: the thread is the content, the tool feed is evidence, and the
+   only accent is the draft's primary action.
+   --------------------------------------------------------------------------- */
+
+.agentchat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.agentchat__intro {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agentchat__thread {
+  list-style: none;
+  margin: 0;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 46dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.agentchat__turn {
+  display: flex;
+}
+
+.agentchat__turn--user {
+  justify-content: flex-end;
+}
+
+.agentchat__bubble {
+  max-width: 92%;
+  padding: 8px 10px;
+  border: 1px solid var(--line-faint);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.agentchat__turn--user .agentchat__bubble {
+  background: var(--accent-faint);
+  border-color: var(--accent-line);
+}
+
+.agentchat__bubble--pending {
+  color: var(--fg-muted);
+  font-style: normal;
+}
+
+.agentchat__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+
+.agentchat__tools {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--fg-muted);
+}
+
+.agentchat__tools li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.agentchat__tools .is-ok {
+  color: var(--fg-dim);
+}
+
+.agentchat__tools .is-bad {
+  color: var(--danger);
+}
+
+.agentchat__ms {
+  margin-left: auto;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.agentchat__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.agentchat__draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-sm);
+  background: var(--accent-faint);
+}
+
+.agentchat__draft-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-bright);
+}
+
+.agentchat__draft-title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.agentchat__draft-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}

@@ -1,14 +1,16 @@
 /* ---------------------------------------------------------------------------
- * Settings screen (providers) â€” Rounded Cinematic Pro-Tool
- * Full-bleed, like every other screen: no centred column.
+ * Settings screen (providers, theme switcher, MCP server)
+ * Calibrated 4px grid, quiet 1px hairlines, zero horizontal overflow.
  * ------------------------------------------------------------------------- */
 
 .settscreen {
   width: 100%;
-  padding: var(--space-6) 40px var(--space-8);
+  padding: var(--space-6) var(--space-6) var(--space-8);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .settscreen__head {
@@ -18,15 +20,17 @@
   gap: var(--space-4);
   border-bottom: var(--stroke) solid var(--line);
   padding-bottom: var(--space-4);
+  flex-wrap: wrap;
 }
 
 .settscreen__title {
-  font-size: 30px;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-medium);
   letter-spacing: var(--tracking-tight);
 }
 
 .settscreen__sub {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   max-width: 60ch;
 }
 
@@ -36,7 +40,6 @@
   flex: none;
 }
 
-/* The panel is layout-neutral; `--dialog` renders it inside the modal sheet. */
 .settpanel {
   display: flex;
   flex-direction: column;
@@ -59,19 +62,105 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 10px 14px;
-  font-size: 12px;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
   color: var(--warning);
   background: var(--surface-3);
   border: 1px solid var(--line);
   box-shadow: inset 2px 0 0 var(--warning);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
+/* ---- Theme Switcher ------------------------------------------------------ */
+
+.setttheme__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.setttheme__card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  text-align: left;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+.setttheme__card:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-4);
+}
+
+.setttheme__card.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-faint);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.setttheme__swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 3px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line);
+  background: var(--surface-0);
+}
+
+.setttheme__swatch {
+  width: 12px;
+  height: 18px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.setttheme__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.setttheme__name {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--fg);
+}
+
+.setttheme__sub {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  line-height: 1.35;
+}
+
+.setttheme__check {
+  color: var(--accent);
+  flex: none;
+}
+
+/* ---- MCP Server ---------------------------------------------------------- */
+
+.settmcp__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ---- Add provider -------------------------------------------------------- */
+
 .settadd {
-  background: var(--panel);
+  background: var(--surface-2);
   border: var(--stroke) solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   padding: var(--space-4);
   display: flex;
   flex-direction: column;
@@ -88,23 +177,26 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
+  gap: var(--space-1);
   text-align: left;
-  padding: 10px 12px;
-  background: var(--ink);
-  border: var(--stroke) solid var(--line-faint);
-  border-radius: var(--radius-xs);
+  padding: var(--space-3);
+  background: var(--surface-3);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
 }
 
 .settadd__item:hover {
   border-color: var(--line-strong);
-  background: var(--raised);
+  background: var(--surface-4);
 }
 
 .settadd__label {
-  font-size: 13px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
   color: var(--fg);
 }
 
@@ -120,20 +212,22 @@
 }
 
 .settcard {
-  background: var(--panel);
+  background: var(--surface-2);
   border: var(--stroke) solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   padding: var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
 }
 
 .settcard__title {
-  font-size: 12px;
-  letter-spacing: -0.005em;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
   text-transform: none;
-  color: var(--fg-muted);
+  color: var(--fg-dim);
 }
 
 .settcard__head {
@@ -141,15 +235,23 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.settcard__titles {
+  min-width: 0;
+  flex: 1 1 200px;
 }
 
 .settcard__name {
-  font-size: 17px;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
 }
 
 .settcard__meta {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
 }
 
 .settcard__flags {
@@ -168,23 +270,33 @@
 .settcard__key {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .settkey__row {
   display: flex;
-  gap: 6px;
+  gap: var(--space-2);
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .settkey__row > *:first-child {
-  flex: 1;
+  flex: 1 1 140px;
   min-width: 0;
+}
+
+.settcli__actions {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+}
+.settcli__actions > *:first-child {
+  flex: 0 0 auto;
 }
 
 .setttest {
   font-size: 11px;
   color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
 }
 .setttest.is-ok {
   color: var(--success);
@@ -218,14 +330,17 @@
 .settfree {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
 }
 
 .settfree__intro {
-  margin-bottom: 2px;
+  margin-bottom: var(--space-1);
 }
 
 .settfree__row {
@@ -233,13 +348,13 @@
   grid-template-columns: 160px 220px minmax(0, 1fr) auto;
   gap: var(--space-3);
   align-items: center;
-  padding: 6px 8px;
+  padding: var(--space-2);
   border-radius: var(--radius-xs);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .settfree__row:nth-child(odd) {
-  background: var(--ink);
+  background: var(--surface-2);
 }
 
 .settfree__provider {
@@ -269,13 +384,21 @@
 }
 
 @media (max-width: 900px) {
+  .setttheme__grid,
   .settcard__grid,
   .settrouting__grid,
   .settadd__grid,
   .settprefs__grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .settfree__row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+}
+
+@media (max-width: 720px) {
+  .settscreen {
+    padding: var(--space-4) var(--space-4) var(--space-7);
   }
 }

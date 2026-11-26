@@ -10,6 +10,9 @@
   /* The real visual viewport on Android Chrome, where 100% is the layout
      viewport and the URL bar eats the difference. */
   min-height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
   background: var(--surface-1);
@@ -48,12 +51,13 @@
 
 .launch__ver {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 9px;
   letter-spacing: 0.06em;
   color: var(--fg-subtle);
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
-  padding: 1px 4px;
+  padding: 2px 4px;
   line-height: 1.2;
 }
 
@@ -227,6 +231,7 @@
 
 .launch__aspectratio {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   letter-spacing: 0.02em;
 }
@@ -416,11 +421,12 @@
 
 .launch__recentcount {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
   color: var(--fg-subtle);
   border: 1px solid var(--line);
   border-radius: var(--radius-full);
-  padding: 1px 7px;
+  padding: 2px 8px;
 }
 
 .launch__empty {
@@ -475,8 +481,8 @@
     flex-wrap: wrap;
     height: auto;
     min-height: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
-    gap: 6px 8px;
-    padding: 6px 16px 8px;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
   }
   .launch__barspacer,
   .launch__runtime,
@@ -486,12 +492,12 @@
   .launch__barbtn,
   .launch__kbd {
     height: 28px;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
     font-size: 11px;
-    gap: 5px;
+    gap: var(--space-1);
   }
   .launch__main {
-    padding: var(--space-5) 16px calc(var(--space-7) + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-5) var(--space-4) calc(var(--space-7) + env(safe-area-inset-bottom, 0px));
     gap: var(--space-5);
   }
   .launch__hero,

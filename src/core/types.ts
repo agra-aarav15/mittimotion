@@ -89,6 +89,10 @@ export interface Grade {
   sharpen: number;
   /** look id from the look catalog, applied under the manual values */
   look?: string;
+  /** built-in or imported .cube LUT id */
+  lutId?: string;
+  /** 0..1 LUT mix intensity */
+  lutAmount?: number;
 }
 
 /** Filter / effect instances stacked on a clip, rendered in order. */
@@ -97,12 +101,16 @@ export type EffectId =
   | 'sharpen'
   | 'glow'
   | 'bloom'
+  | 'halation'
   | 'grain'
   | 'vhs'
   | 'chroma-split'
   | 'light-leak'
   | 'glitch'
   | 'mirror'
+  | 'kaleidoscope'
+  | 'fisheye'
+  | 'directional-blur'
   | 'pixelate'
   | 'halftone'
   | 'scanlines'
@@ -248,7 +256,7 @@ export interface CaptionCue {
   words?: CaptionWord[];
 }
 
-export type CaptionPresetId = 'clean' | 'bold' | 'boxed' | 'karaoke' | 'minimal';
+export type CaptionPresetId = 'clean' | 'bold' | 'boxed' | 'karaoke' | 'minimal' | 'hormozi' | 'bounce';
 
 export interface CaptionStyle {
   preset: CaptionPresetId;
@@ -270,6 +278,18 @@ export interface CaptionStyle {
 export const CUSTOM_SCENE_TEMPLATE_ID = 'custom-scene-dsl';
 /** Template id of the multi-file JavaScript code-script engine (Mode 2). */
 export const CUSTOM_SCRIPT_TEMPLATE_ID = 'custom-code-script';
+/** Template id of deterministic SVG/HTML component capture (Mode 3). */
+export const CUSTOM_COMPONENT_TEMPLATE_ID = 'custom-component-svg';
+
+export interface MotionComponentHtml {
+  version: 1;
+  title: string;
+  html: string;
+  css?: string;
+  width?: number;
+  height?: number;
+  paramSchema?: MotionParamSchema[];
+}
 
 export type MotionParamType = 'text' | 'number' | 'color' | 'boolean' | 'select';
 
@@ -444,6 +464,8 @@ export interface MotionInstance {
   sceneSpec?: MotionSceneSpec;
   /** Mode 2 payload (templateId 'custom-code-script'). */
   scriptModule?: MotionScriptModule;
+  /** Mode 3 payload (templateId 'custom-component-svg'). */
+  componentHtml?: MotionComponentHtml;
 }
 
 export type ClipKind = 'video' | 'image' | 'audio' | 'text' | 'shape' | 'caption' | 'motion';
@@ -808,6 +830,8 @@ export interface AddMotionOp {
   sceneSpec?: MotionSceneSpec;
   /** Mode 2 multi-file code module (templateId 'custom-code-script'). */
   scriptModule?: MotionScriptModule;
+  /** Mode 3 HTML/SVG component payload (templateId 'custom-component-svg'). */
+  componentHtml?: MotionComponentHtml;
   /** Optional clip label; falls back to the spec/module title, then templateId. */
   label?: string;
 }

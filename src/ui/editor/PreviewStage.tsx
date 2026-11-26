@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { DragEvent } from 'react';
 import { MonitorFrame, PreviewStill } from '@/ui/frames';
 import type { Ratio } from '@/ui/frames';
@@ -18,9 +18,11 @@ import {
 } from '@/ui/icons';
 import { VuMeter } from './VuMeter';
 import { PreviewCanvas } from './PreviewCanvas';
+import { PreviewOverlay } from './PreviewOverlay';
 import { importRawFiles, pickAndImportMedia } from '@/ui/media/pickAndImport';
+import { clipsAtTime } from '@/core/project';
 import { addMedia, seek, useEditorStore } from '@/core/store';
-import type { MediaAsset, Project } from '@/core/types';
+import type { MediaAsset, Project, Transform } from '@/core/types';
 import './editor.css';
 /* Loaded after editor.css on purpose: the empty-monitor drop card rules here
    win the cascade without touching the shared editor stylesheet. */
@@ -62,6 +64,10 @@ export interface PreviewStageProps {
   onQualityChange: (quality: PreviewQuality) => void;
   /** open the AI Director workspace from the empty-monitor drop card */
   onOpenAiDirector?: () => void;
+  /** optional override for the currently selected clip (defaults to store selection) */
+  selectedClipId?: string;
+  /** optional selection callback (defaults to store.selectClip) */
+  onSelectClip?: (clipId: string) => void;
 }
 
 /** Backing-store multiplier per quality step. */
@@ -103,10 +109,13 @@ export function PreviewStage({
   onToggleGuides,
   onQualityChange,
   onOpenAiDirector,
+  selectedClipId,
+  onSelectClip,
 }: PreviewStageProps) {
   const [showVu, setShowVu] = useState(true);
   const [dragOver, setDragOver] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [liveTransform, setLiveTransform] = useState<{ clipId: string; transform: Transform } | null>(null);
   const { toast } = useToast();
   const progress = durationSec > 0 ? Math.min(1, Math.max(0, timeSec / durationSec)) : 0;
 
@@ -116,6 +125,23 @@ export function PreviewStage({
   const backingHeight = Math.max(90, Math.round(renderHeight * qualityScale));
   const audioLabel = audioBlocked ? 'Audio blocked' : audioReady ? 'Audio live' : 'Audio idle';
   const isEmpty = !project || project.clips.length === 0;
+  const hasClipsAtTime = useMemo(
+    () => Boolean(project && clipsAtTime(project, timeSec).length > 0),
+    [project, timeSec],
+  );
+  const effectiveProject = useMemo(() => {
+    if (!project || !liveTransform) return project;
+    return {
+      ...project,
+      clips: project.clips.map((clip) =>
+        clip.id === liveTransform.clipId ? { ...clip, transform: liveTransform.transform } : clip,
+      ),
+    };
+  }, [project, liveTransform]);
+
+  const handleLiveTransformChange = useCallback((clipId: string, transform: Transform | null) => {
+    setLiveTransform(transform ? { clipId, transform } : null);
+  }, []);
 
   /** Add the assets to the bin, then lay them end-to-end from the playhead. */
   const insertImported = useCallback(
@@ -244,14 +270,25 @@ export function PreviewStage({
       <div className="edstage__canvas">
         <div className="edstage__ambient-wrap">
           <MonitorFrame ratio={ratio} className="edstage__frame">
-            {project ? (
-              <PreviewCanvas
-                project={project}
-                timeSec={timeSec}
-                width={backingWidth}
-                height={backingHeight}
-                showGuides={showGuides}
-              />
+            {effectiveProject ? (
+              <>
+                <PreviewCanvas
+                  project={effectiveProject}
+                  timeSec={timeSec}
+                  width={backingWidth}
+                  height={backingHeight}
+                  showGuides={showGuides}
+                />
+                {hasClipsAtTime ? (
+                  <PreviewOverlay
+                    project={effectiveProject}
+                    timeSec={timeSec}
+                    selectedClipId={selectedClipId}
+                    onSelectClip={onSelectClip}
+                    onLiveTransformChange={handleLiveTransformChange}
+                  />
+                ) : null}
+              </>
             ) : (
               <PreviewStill
                 timecode={`${formatTc(timeSec, fps)}`}

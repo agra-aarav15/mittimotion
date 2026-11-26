@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import {
   Button,
   EmptyState,
@@ -20,6 +20,8 @@ import type {
   ChromaKeyColor,
   Clip,
   EaseName,
+  EffectId,
+  EffectInstance,
   Grade,
   Keyframe,
   Mask,
@@ -35,14 +37,27 @@ import { useEditorStore } from '@/core/store';
 import { getMotionCatalog } from '@/motion/catalog';
 import { buildSpeedRampTable, integrateRate } from '@/core/render/speed';
 import { LOOKS } from '@/core/catalog/looks';
+import { EFFECTS, findEffect } from '@/core/catalog/effects';
 import {
+  listAvailableLuts,
+  parseCubeLut,
+  registerCustomLut,
+  type LutPreset,
+} from '@/core/render/lut';
+import { computeVideoScopes, type VideoScopesData } from '@/core/render/scopes';
+import {
+  IconArrowDown,
+  IconArrowUp,
   IconChevronDown,
   IconDuplicate,
+  IconEye,
+  IconEyeOff,
   IconKeyframe,
   IconPlus,
   IconRefresh,
   IconScissors,
   IconTrash,
+  IconUpload,
   IconWand,
 } from '@/ui/icons';
 import {
@@ -55,13 +70,14 @@ import {
   GRADE_LIMITS,
   MASK_SHAPES,
   RAMP_PRESETS,
+  clampTriple,
+  cssToken,
   defaultAnimValue,
   formatTriple,
   formatUnits,
   insertRampPoint,
   isChromaActive,
   isRenderedProp,
-  cssToken,
   localTimeFor,
   normaliseChroma,
   normaliseMask,
@@ -74,9 +90,277 @@ import {
   updateRampPoint,
   upsertKeyframe,
   wheelToTriple,
+  type WheelPosition,
 } from './inspectorMath';
 import './editor.css';
 import './Inspector.css';
+
+// ---------------------------------------------------------------------------
+// Pure helpers exported for unit testing (Color Wheels, Scopes, Effects)
+// ---------------------------------------------------------------------------
+
+/** Extract the master luminance offset (-0.5..0.5, 0 = neutral 1.0) from a wheel triple. */
+export function tripleToLumaOffset(triple: RgbTriple): number {
+  const r = Number.isFinite(triple.r) ? triple.r : 1;
+  const g = Number.isFinite(triple.g) ? triple.g : 1;
+  const b = Number.isFinite(triple.b) ? triple.b : 1;
+  const mean = (r + g + b) / 3;
+  return roundTo(Math.max(-0.5, Math.min(0.5, mean - 1)), 4);
+}
+
+/** Combine a 2D hue/saturation wheel position with a master luminance offset (-0.5..0.5). */
+export function wheelAndLumaToTriple(pos: WheelPosition, lumaOffset: number): RgbTriple {
+  const base = wheelToTriple(pos);
+  const offset = Number.isFinite(lumaOffset) ? Math.max(-0.5, Math.min(0.5, lumaOffset)) : 0;
+  return clampTriple({
+    r: base.r + offset,
+    g: base.g + offset,
+    b: base.b + offset,
+  });
+}
+
+export function formatLumaOffset(lumaOffset: number): string {
+  const val = Number.isFinite(lumaOffset) ? lumaOffset : 0;
+  const sign = val > 0.004 ? '+' : '';
+  return `${sign}${val.toFixed(2)}`;
+}
+
+export type ScopeMode = 'histogram' | 'parade' | 'waveform';
+
+export function findMonitorCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  return document.querySelector<HTMLCanvasElement>(
+    '.edmonitor canvas, .mm-monitor canvas, .edstage__frame canvas, .edstage__canvas canvas',
+  );
+}
+
+let scratchScopeCanvas: HTMLCanvasElement | null = null;
+
+export function sampleCanvasPixels(
+  source: HTMLCanvasElement,
+  targetW = 160,
+  targetH = 90,
+): { rgba: Uint8ClampedArray; width: number; height: number } | null {
+  if (!source || source.width <= 0 || source.height <= 0) return null;
+  try {
+    if (!scratchScopeCanvas && typeof document !== 'undefined') {
+      scratchScopeCanvas = document.createElement('canvas');
+    }
+    if (!scratchScopeCanvas) return null;
+    scratchScopeCanvas.width = targetW;
+    scratchScopeCanvas.height = targetH;
+    const ctx = scratchScopeCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+    const img = ctx.getImageData(0, 0, targetW, targetH);
+    return { rgba: img.data, width: targetW, height: targetH };
+  } catch {
+    return null;
+  }
+}
+
+export function drawVideoScope(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  data: VideoScopesData | null,
+  mode: ScopeMode,
+): void {
+  const bg = cssToken('--surface-0', '#0f0e0d');
+  const gridColor = cssToken('--line-faint', 'rgba(245, 236, 224, 0.06)');
+  const labelColor = cssToken('--fg-subtle', '#736a60');
+  const lumaStroke = cssToken('--fg', '#f3ede4');
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Calibrated IRE graticule (0, 25, 50, 75, 100%)
+  const padY = 6;
+  const plotH = Math.max(10, height - padY * 2);
+  ctx.strokeStyle = gridColor;
+  ctx.lineWidth = 1;
+  ctx.font = '8px monospace';
+  ctx.fillStyle = labelColor;
+  for (const pct of [0, 0.25, 0.5, 0.75, 1]) {
+    const y = Math.round(padY + plotH * (1 - pct)) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+    if (pct === 0.25 || pct === 0.5 || pct === 0.75) {
+      ctx.fillText(String(Math.round(pct * 100)), 3, y - 2);
+    }
+  }
+
+  if (!data || data.sampleCount === 0) {
+    ctx.fillStyle = labelColor;
+    ctx.font = '9.5px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Waiting for monitor frame', width / 2, height / 2 + 3);
+    ctx.textAlign = 'start';
+    return;
+  }
+
+  if (mode === 'histogram') {
+    const channels: Array<{ bins: Float32Array; stroke: string; fill: string }> = [
+      { bins: data.histogramR, stroke: 'rgba(235, 92, 82, 0.85)', fill: 'rgba(235, 92, 82, 0.18)' },
+      { bins: data.histogramG, stroke: 'rgba(95, 196, 134, 0.85)', fill: 'rgba(95, 196, 134, 0.16)' },
+      { bins: data.histogramB, stroke: 'rgba(96, 158, 238, 0.85)', fill: 'rgba(96, 158, 238, 0.18)' },
+      { bins: data.histogramLuma, stroke: lumaStroke, fill: 'rgba(243, 237, 228, 0.08)' },
+    ];
+    for (const ch of channels) {
+      ctx.beginPath();
+      ctx.moveTo(0, padY + plotH);
+      for (let i = 0; i < 256; i += 2) {
+        const x = (i / 255) * width;
+        const v = Math.min(1, Math.max(0, ch.bins[i]));
+        const y = padY + plotH * (1 - v);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(width, padY + plotH);
+      ctx.closePath();
+      ctx.fillStyle = ch.fill;
+      ctx.fill();
+
+      ctx.beginPath();
+      for (let i = 0; i < 256; i += 2) {
+        const x = (i / 255) * width;
+        const v = Math.min(1, Math.max(0, ch.bins[i]));
+        const y = padY + plotH * (1 - v);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = ch.stroke;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+    return;
+  }
+
+  const cols = data.columns;
+  const buckets = data.buckets;
+
+  if (mode === 'parade') {
+    const gap = 4;
+    const laneW = (width - gap * 2) / 3;
+    const lanes: Array<{ map: Float32Array; rgb: string; offset: number }> = [
+      { map: data.rgbParade.r, rgb: '235, 92, 82', offset: 0 },
+      { map: data.rgbParade.g, rgb: '95, 196, 134', offset: laneW + gap },
+      { map: data.rgbParade.b, rgb: '96, 158, 238', offset: (laneW + gap) * 2 },
+    ];
+
+    // Separators
+    ctx.strokeStyle = gridColor;
+    ctx.beginPath();
+    ctx.moveTo(laneW + gap / 2, 0);
+    ctx.lineTo(laneW + gap / 2, height);
+    ctx.moveTo(laneW * 2 + gap * 1.5, 0);
+    ctx.lineTo(laneW * 2 + gap * 1.5, height);
+    ctx.stroke();
+
+    const cellH = Math.max(1.5, plotH / buckets);
+    const cellW = Math.max(1.5, laneW / cols);
+    for (const lane of lanes) {
+      for (let c = 0; c < cols; c += 1) {
+        const x = lane.offset + (c / cols) * laneW;
+        const base = c * buckets;
+        for (let b = 0; b < buckets; b += 1) {
+          const density = lane.map[base + b];
+          if (density <= 0.02) continue;
+          const y = padY + plotH * (1 - (b + 1) / buckets);
+          const alpha = Math.min(0.95, 0.14 + density * 0.86);
+          ctx.fillStyle = `rgba(${lane.rgb}, ${alpha.toFixed(2)})`;
+          ctx.fillRect(x, y, cellW + 0.4, cellH + 0.4);
+        }
+      }
+    }
+    return;
+  }
+
+  // Luma Waveform
+  const cellW = Math.max(1.5, width / cols);
+  const cellH = Math.max(1.5, plotH / buckets);
+  for (let c = 0; c < cols; c += 1) {
+    const x = (c / cols) * width;
+    const base = c * buckets;
+    for (let b = 0; b < buckets; b += 1) {
+      const density = data.lumaWaveform[base + b];
+      if (density <= 0.02) continue;
+      const y = padY + plotH * (1 - (b + 1) / buckets);
+      const alpha = Math.min(0.95, 0.14 + density * 0.86);
+      ctx.fillStyle = `rgba(243, 237, 228, ${alpha.toFixed(2)})`;
+      ctx.fillRect(x, y, cellW + 0.4, cellH + 0.4);
+    }
+  }
+}
+
+// ---- Pure Effect Stack helpers --------------------------------------------
+
+export function toggleEffectAt(effects: EffectInstance[], index: number): EffectInstance[] {
+  return effects.map((item, i) => (i === index ? { ...item, enabled: !item.enabled } : item));
+}
+
+export function moveEffectAt(
+  effects: EffectInstance[],
+  index: number,
+  direction: -1 | 1,
+): EffectInstance[] {
+  const target = index + direction;
+  if (index < 0 || index >= effects.length || target < 0 || target >= effects.length) {
+    return effects;
+  }
+  const next = [...effects];
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item);
+  return next;
+}
+
+export function removeEffectAt(effects: EffectInstance[], index: number): EffectInstance[] {
+  return effects.filter((_, i) => i !== index);
+}
+
+export function updateEffectAmountAt(
+  effects: EffectInstance[],
+  index: number,
+  amount: number,
+): EffectInstance[] {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(amount) ? amount : 0.5));
+  return effects.map((item, i) => (i === index ? { ...item, amount: roundTo(clamped, 3) } : item));
+}
+
+export function updateEffectParamAt(
+  effects: EffectInstance[],
+  index: number,
+  key: string,
+  value: number | string | boolean,
+): EffectInstance[] {
+  return effects.map((item, i) =>
+    i === index ? { ...item, params: { ...(item.params ?? {}), [key]: value } } : item,
+  );
+}
+
+export function appendEffectToStack(
+  effects: EffectInstance[] | undefined,
+  effectId: EffectId,
+): EffectInstance[] {
+  const def = findEffect(effectId);
+  const defaults: Record<string, number | string | boolean> = {};
+  for (const p of def?.params ?? []) {
+    defaults[p.key] = p.default;
+  }
+  const current = effects ?? [];
+  const uniqueId = `${effectId}-${current.length + 1}-${Math.random().toString(36).slice(2, 6)}`;
+  const instance: EffectInstance = {
+    id: uniqueId,
+    effectId,
+    enabled: true,
+    amount: def?.defaultAmount ?? 0.5,
+    ...(Object.keys(defaults).length > 0 ? { params: defaults } : {}),
+  };
+  return [...current, instance];
+}
 
 // ---------------------------------------------------------------------------
 // looks catalog (the panel degrades to a local row when the catalog is absent)
@@ -88,11 +372,6 @@ interface LookEntry {
   grade: Partial<Grade>;
 }
 
-/**
- * Fallback looks. `src/core/catalog/looks.ts` is the real catalog (18 looks,
- * grouped cinematic/film/vintage/clean/bold); this local row keeps the chip row
- * honest if that module is ever missing or fails to load.
- */
 const FALLBACK_LOOKS: LookEntry[] = [
   {
     id: 'teal-ember',
@@ -126,9 +405,10 @@ let looksCatalog: LookEntry[] | null = null;
 function loadLooks(): LookEntry[] {
   if (looksCatalog) return looksCatalog;
   try {
-    looksCatalog = Array.isArray(LOOKS) && LOOKS.length > 0
-      ? LOOKS.map((look) => ({ id: look.id, name: look.name, grade: { ...look.grade } }))
-      : FALLBACK_LOOKS;
+    looksCatalog =
+      Array.isArray(LOOKS) && LOOKS.length > 0
+        ? LOOKS.map((look) => ({ id: look.id, name: look.name, grade: { ...look.grade } }))
+        : FALLBACK_LOOKS;
   } catch {
     looksCatalog = FALLBACK_LOOKS;
   }
@@ -228,7 +508,7 @@ export function Inspector({ clip, playhead, fps, onOpenCodeStudio }: InspectorPr
     (props: Partial<Clip>): boolean => {
       if (!clipId) return false;
       const ok = setClipProps(clipId, props);
-      if (!ok) toast('The edit was rejected — the status line has the warnings.');
+      if (!ok) toast('The edit was rejected — check the status warnings.');
       return ok;
     },
     [clipId, setClipProps, toast],
@@ -270,7 +550,7 @@ export function Inspector({ clip, playhead, fps, onOpenCodeStudio }: InspectorPr
               </div>
               <div className="edinspect__prop-item">
                 <span className="t-meta">Render engine</span>
-                <span className="t-mono">Canvas2D</span>
+                <span className="t-mono">WebGL2 / Canvas2D</span>
               </div>
             </div>
           </div>
@@ -301,7 +581,7 @@ export function Inspector({ clip, playhead, fps, onOpenCodeStudio }: InspectorPr
             variant="inline"
             kicker="Selection"
             title="No clip selected"
-            body="Click a clip on the timeline to edit its transform, colour, speed, keyframes, audio and mask here."
+            body="Click a clip on the timeline to edit its transform, colour, LUTs, effects, speed, keyframes, audio and mask."
           />
         </div>
       </aside>
@@ -394,7 +674,9 @@ export function Inspector({ clip, playhead, fps, onOpenCodeStudio }: InspectorPr
         {tab === 'video' ? (
           <VideoPanel clip={clip} commit={commit} setClipBlend={setClipBlend} />
         ) : null}
-        {tab === 'color' ? <ColorPanel clip={clip} commitGrade={commitGrade} /> : null}
+        {tab === 'color' ? (
+          <ColorPanel clip={clip} playhead={playhead} commitGrade={commitGrade} />
+        ) : null}
         {tab === 'speed' ? (
           <SpeedPanel clip={clip} commit={commit} setClipSpeedRamp={setClipSpeedRamp} />
         ) : null}
@@ -422,9 +704,9 @@ export function Inspector({ clip, playhead, fps, onOpenCodeStudio }: InspectorPr
         ) : null}
 
         {/* Motion clips carry their own parameter schema (template params,
-            Scene-DSL paramSchema or a Code-SDK module paramSchema). It stays
-            visible on every tab so a motion clip is never a dead end. */}
-        {clip.motion ? (
+            Scene-DSL paramSchema, Code-SDK module paramSchema, or Mode 3
+            SVG/HTML component paramSchema). */}
+        {clip.kind === 'motion' || clip.motion ? (
           <MotionParamsSection clip={clip} commit={commit} onOpenCodeStudio={onOpenCodeStudio} />
         ) : null}
       </div>
@@ -613,10 +895,13 @@ function NumberField({
 // ---------------------------------------------------------------------------
 
 /** Every parameter a motion clip exposes, from the most specific source first. */
-function motionParamSchema(clip: Clip): MotionParamSchema[] {
+export function motionParamSchema(clip: Clip): MotionParamSchema[] {
   const motion = clip.motion;
   if (!motion) return [];
-  const own = motion.scriptModule?.paramSchema ?? motion.sceneSpec?.paramSchema;
+  const own =
+    motion.scriptModule?.paramSchema ??
+    motion.sceneSpec?.paramSchema ??
+    motion.componentHtml?.paramSchema;
   if (own && own.length > 0) return own;
   const entry = getMotionCatalog().find((item) => item.id === motion.templateId);
   return entry?.params ?? [];
@@ -624,7 +909,7 @@ function motionParamSchema(clip: Clip): MotionParamSchema[] {
 
 /** `<input type="color">` only accepts `#rrggbb`; otherwise keep the swatch usable. */
 function safeHex(value: string): string {
-  return /^#[0-9a-f]{6}$/i.test(value) ? value : '#e07a4f';
+  return /^#[0-9a-f]{6}$/i.test(value) ? value : '#ff6a1a';
 }
 
 function ParamTextField({
@@ -660,8 +945,8 @@ function ParamTextField({
 
 /**
  * Dynamic controls for whatever a motion clip declares: its template's params,
- * a Scene-DSL `paramSchema`, or a Code-SDK module `paramSchema`. Every write is
- * one `commit` — so one undo step, exactly like the rest of the Inspector.
+ * a Scene-DSL `paramSchema`, a Code-SDK module `paramSchema`, or a Mode 3
+ * HTML/SVG `componentHtml.paramSchema`. Every write is one `commit`.
  */
 function MotionParamsSection({
   clip,
@@ -680,10 +965,35 @@ function MotionParamsSection({
     setDrafts({});
   }, [clip.id]);
 
-  if (!motion) return null;
+  if (!motion) {
+    return (
+      <InspectSection id="motion.params" title="Motion graphics & parameters" meta="motion">
+        <p className="isection__note">
+          This motion clip has no attached motion instance yet. Open Code Studio or Motion templates to configure it.
+        </p>
+        {onOpenCodeStudio ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            block
+            iconLeft={<IconWand size={13} />}
+            onClick={onOpenCodeStudio}
+          >
+            Edit in Code Studio
+          </Button>
+        ) : null}
+      </InspectSection>
+    );
+  }
 
-  const programmatic = Boolean(motion.sceneSpec || motion.scriptModule);
-  const engineLabel = motion.scriptModule ? 'Code SDK' : motion.sceneSpec ? 'Scene DSL' : motion.templateId;
+  const programmatic = Boolean(motion.sceneSpec || motion.scriptModule || motion.componentHtml);
+  const engineLabel = motion.scriptModule
+    ? 'Code SDK'
+    : motion.sceneSpec
+      ? 'Scene DSL'
+      : motion.componentHtml
+        ? 'SVG Component'
+        : motion.templateId;
 
   const setParam = (key: string, value: string | number | boolean) => {
     commit({ motion: { ...motion, params: { ...motion.params, [key]: value } } });
@@ -818,29 +1128,27 @@ function MotionParamsSection({
         {formatDuration(clip.start + clip.duration)}
       </p>
 
-      {programmatic ? (
-        onOpenCodeStudio ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            block
-            iconLeft={<IconWand size={13} />}
-            onClick={onOpenCodeStudio}
-          >
-            Edit in Code Studio
-          </Button>
-        ) : (
-          <p className="isection__note">
-            This scene is programmatic — open Motion → Code Studio to edit its source, or edit its parameters here.
-          </p>
-        )
+      {onOpenCodeStudio ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          block
+          iconLeft={<IconWand size={13} />}
+          onClick={onOpenCodeStudio}
+        >
+          Edit in Code Studio
+        </Button>
+      ) : programmatic ? (
+        <p className="isection__note">
+          This scene is programmatic — open Motion → Code Studio to edit its source, or edit its parameters here.
+        </p>
       ) : null}
     </InspectSection>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Video
+// Video & Effect Stack
 // ---------------------------------------------------------------------------
 
 const VIDEO_PRESETS: Array<{ id: string; label: string; x: number; y: number }> = [
@@ -861,6 +1169,7 @@ function VideoPanel({
   setClipBlend: (clipId: string, blend: BlendMode) => boolean;
 }) {
   const frame = useEditorStore((s) => s.project.settings);
+  const liveClip = useEditorStore((s) => s.project.clips.find((item) => item.id === clip.id)) ?? clip;
 
   const [x, setX] = useState(() => Math.round(clip.transform.x));
   const [y, setY] = useState(() => Math.round(clip.transform.y));
@@ -879,7 +1188,7 @@ function VideoPanel({
   const commitTransform = (patch: Partial<{ x: number; y: number; scale: number; rotation: number }>) =>
     commit({ transform: { x, y, scale: scale / 100, rotation, ...patch } });
 
-  const blend: BlendMode = clip.blend ?? 'normal';
+  const blend: BlendMode = liveClip.blend ?? 'normal';
 
   return (
     <>
@@ -974,6 +1283,8 @@ function VideoPanel({
         </Button>
       </InspectSection>
 
+      <EffectStackSection clip={liveClip} commit={commit} />
+
       <InspectSection id="video.blend" title="Blend" meta={blend === 'normal' ? 'off' : blend}>
         <Field label="Blend mode" hint="How this clip composites over the layers beneath it.">
           <SelectInput
@@ -1022,8 +1333,165 @@ function VideoPanel({
   );
 }
 
+function EffectStackSection({
+  clip,
+  commit,
+}: {
+  clip: Clip;
+  commit: (props: Partial<Clip>) => boolean;
+}) {
+  const effects = clip.effects ?? [];
+  const [draftEffects, setDraftEffects] = useState<EffectInstance[]>(effects);
+  const [addId, setAddId] = useState<EffectId>(EFFECTS[0]?.id ?? 'blur');
+
+  useEffect(() => {
+    setDraftEffects(clip.effects ?? []);
+  }, [clip.id, clip.effects]);
+
+  const activeCount = draftEffects.filter((e) => e.enabled).length;
+
+  const commitEffects = (next: EffectInstance[]) => {
+    setDraftEffects(next);
+    commit({ effects: next });
+  };
+
+  return (
+    <InspectSection
+      id="video.effects"
+      title="Effect stack"
+      meta={draftEffects.length > 0 ? `${activeCount}/${draftEffects.length} active` : 'empty'}
+    >
+      <div className="edinsp__inline">
+        <SelectInput
+          value={addId}
+          aria-label="Add effect to stack"
+          onChange={(event) => setAddId(event.target.value as EffectId)}
+        >
+          {EFFECTS.map((def) => (
+            <option key={def.id} value={def.id}>
+              {def.name} ({def.family})
+            </option>
+          ))}
+        </SelectInput>
+        <Button
+          variant="secondary"
+          size="sm"
+          iconLeft={<IconPlus size={13} />}
+          onClick={() => commitEffects(appendEffectToStack(draftEffects, addId))}
+        >
+          Add
+        </Button>
+      </div>
+
+      {draftEffects.length === 0 ? (
+        <p className="isection__note">
+          No effects on this clip. Add an effect above or from the Effects panel to stack passes in order.
+        </p>
+      ) : (
+        <ul className="edinsp__fxlist">
+          {draftEffects.map((instance, index) => {
+            const def = findEffect(instance.effectId);
+            const label = def?.name ?? instance.effectId;
+            return (
+              <li
+                key={instance.id}
+                className={`edinsp__fxitem ${instance.enabled ? '' : 'is-bypassed'}`.trim()}
+              >
+                <div className="edinsp__fxhead">
+                  <IconButton
+                    size="sm"
+                    label={instance.enabled ? `Bypass ${label}` : `Enable ${label}`}
+                    active={instance.enabled}
+                    icon={instance.enabled ? <IconEye size={13} /> : <IconEyeOff size={13} />}
+                    onClick={() => commitEffects(toggleEffectAt(draftEffects, index))}
+                  />
+                  <span className="edinsp__fxname">{label}</span>
+                  <span className="edinsp__fxorder t-mono">#{index + 1}</span>
+                  <div className="edinsp__fxactions">
+                    <IconButton
+                      size="sm"
+                      label={`Move ${label} up`}
+                      disabled={index === 0}
+                      icon={<IconArrowUp size={12} />}
+                      onClick={() => commitEffects(moveEffectAt(draftEffects, index, -1))}
+                    />
+                    <IconButton
+                      size="sm"
+                      label={`Move ${label} down`}
+                      disabled={index === draftEffects.length - 1}
+                      icon={<IconArrowDown size={12} />}
+                      onClick={() => commitEffects(moveEffectAt(draftEffects, index, 1))}
+                    />
+                    <IconButton
+                      size="sm"
+                      label={`Remove ${label}`}
+                      icon={<IconTrash size={12} />}
+                      onClick={() => commitEffects(removeEffectAt(draftEffects, index))}
+                    />
+                  </div>
+                </div>
+
+                {instance.enabled ? (
+                  <div className="edinsp__fxbody">
+                    <ControlRow label="Amount" value={`${Math.round(instance.amount * 100)}%`}>
+                      <Slider
+                        ariaLabel={`${label} amount`}
+                        value={Math.round(instance.amount * 100)}
+                        min={0}
+                        max={100}
+                        onChange={(val) =>
+                          setDraftEffects((curr) => updateEffectAmountAt(curr, index, val / 100))
+                        }
+                        onCommit={(val) =>
+                          commitEffects(updateEffectAmountAt(draftEffects, index, val / 100))
+                        }
+                        hideValue
+                      />
+                    </ControlRow>
+
+                    {(def?.params ?? []).map((param) => {
+                      const raw = instance.params?.[param.key];
+                      const numeric = typeof raw === 'number' ? raw : param.default;
+                      const formatted =
+                        param.unit === 'px' || param.unit === 'deg' || param.unit === 'hz'
+                          ? `${roundTo(numeric, 2)} ${param.unit}`
+                          : String(roundTo(numeric, 2));
+                      return (
+                        <ControlRow key={param.key} label={param.label} value={formatted}>
+                          <Slider
+                            ariaLabel={`${label} ${param.label}`}
+                            value={numeric}
+                            min={param.min}
+                            max={param.max}
+                            step={param.step}
+                            onChange={(val) =>
+                              setDraftEffects((curr) =>
+                                updateEffectParamAt(curr, index, param.key, val),
+                              )
+                            }
+                            onCommit={(val) =>
+                              commitEffects(
+                                updateEffectParamAt(draftEffects, index, param.key, val),
+                              )
+                            }
+                            hideValue
+                          />
+                        </ControlRow>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </InspectSection>
+  );
+}
+
 // ---------------------------------------------------------------------------
-// Color
+// Color: Scopes, 3-Way Wheels (with master luma), LUTs & .cube importer, Looks
 // ---------------------------------------------------------------------------
 
 const SLIDER_MAX: Record<string, number> = {
@@ -1114,24 +1582,27 @@ function GradeSlider({
 
 function ColorPanel({
   clip,
+  playhead,
   commitGrade,
 }: {
   clip: Clip;
+  playhead: number;
   commitGrade: (patch: Partial<Grade> | null) => void;
 }) {
+  const { toast } = useToast();
   const project = useEditorStore((s) => s.project);
   const storedClip = useEditorStore((s) => s.project.clips.find((item) => item.id === clip.id));
   const liveClip = storedClip ?? clip;
   const grade = resolveGrade(liveClip.grade);
   const legacyColor = liveClip.color;
   const looks = useMemo(loadLooks, []);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [draft, setDraft] = useState<Grade>(grade);
+  const [availableLuts, setAvailableLuts] = useState<LutPreset[]>(() => listAvailableLuts());
   const folded = useRef<string | null>(null);
 
-  // Seed the controls from the clip; a clip that only has the legacy
-  // `clip.color` triple is folded into the grade once, so the old Brightness /
-  // Contrast / Saturation values keep working through one set of controls.
+  // Seed the controls from the clip; fold legacy `clip.color` once.
   useEffect(() => {
     if (storedClip?.grade === undefined && legacyColor && folded.current !== clip.id) {
       folded.current = clip.id;
@@ -1149,8 +1620,7 @@ function ColorPanel({
     commitGrade({ [key]: value } as Partial<Grade>);
   };
 
-  // Wheels keep their own draft while a gesture is in flight so the readout
-  // tracks the pointer, and land exactly one store write per gesture.
+  // Wheels keep their own draft while a gesture is in flight.
   const [wheels, setWheels] = useState(() => ({
     lift: grade.lift,
     gamma: grade.gamma,
@@ -1162,24 +1632,35 @@ function ColorPanel({
   }, [grade.lift, grade.gamma, grade.gain]);
 
   const activeLook = grade.look ?? null;
+  const activeLutId = draft.lutId ?? '';
+  const activeLutAmount = typeof draft.lutAmount === 'number' ? draft.lutAmount : 1;
+
+  const handleCubeFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseCubeLut(text);
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'Custom LUT';
+      const slug = baseName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lut';
+      const id = `custom-${slug}-${Date.now().toString(36)}`;
+      const preset = registerCustomLut(id, parsed.title ?? baseName, parsed, `${parsed.size}³ .cube LUT`);
+      setAvailableLuts(listAvailableLuts());
+      setDraft((curr) => ({ ...curr, lutId: preset.id, lutAmount: activeLutAmount }));
+      commitGrade({ lutId: preset.id, lutAmount: activeLutAmount });
+      toast({ message: `Imported ${preset.name} (${parsed.size}³)`, tone: 'success' });
+    } catch (error) {
+      toast({
+        message: error instanceof Error ? error.message : 'Could not parse .cube LUT file.',
+        tone: 'danger',
+      });
+    }
+  };
 
   return (
     <>
-      <InspectSection id="color.basic" title="Basic grade" meta="neutral 1.00">
-        {GRADE_SLIDERS.map((entry) => (
-          <GradeSlider
-            key={entry.key}
-            entry={entry}
-            value={draft[entry.key]}
-            onChange={(value) => setDraft((current) => ({ ...current, [entry.key]: value }))}
-            onCommit={(value) => commitKey(entry.key, value)}
-          />
-        ))}
-        <p className="isection__note t-mono">
-          temperature {formatUnits(draft.temperature, 2)} · tint {formatUnits(draft.tint, 2)} · hue{' '}
-          {Math.round(draft.hue)}°
-        </p>
-      </InspectSection>
+      <VideoScopesSection playhead={playhead} gradeSignatureKey={JSON.stringify(grade)} />
 
       <InspectSection id="color.wheels" title="3-way wheels" meta="lift / gamma / gain">
         <div className="edinsp__wheels">
@@ -1197,7 +1678,102 @@ function ColorPanel({
           ))}
         </div>
         <p className="isection__note t-mono">
-          Drag to push a hue, further from the centre is stronger. Arrow keys nudge, double-click resets to neutral.
+          Drag puck for hue/sat, slider below for master luma. Double-click resets to neutral.
+        </p>
+      </InspectSection>
+
+      <InspectSection
+        id="color.lut"
+        title="3D LUTs"
+        meta={activeLutId ? `${Math.round(activeLutAmount * 100)}%` : 'off'}
+      >
+        <div className="edinsp__inline">
+          <SelectInput
+            value={activeLutId}
+            aria-label="3D LUT preset"
+            onChange={(event) => {
+              const nextId = event.target.value || undefined;
+              setDraft((curr) => ({ ...curr, lutId: nextId, lutAmount: activeLutAmount }));
+              commitGrade({ lutId: nextId, lutAmount: nextId ? activeLutAmount : undefined });
+            }}
+          >
+            <option value="">None (bypass)</option>
+            {availableLuts.map((lut) => (
+              <option key={lut.id} value={lut.id}>
+                {lut.name}
+                {lut.builtin ? '' : ' (custom)'}
+              </option>
+            ))}
+          </SelectInput>
+          <Button
+            variant="secondary"
+            size="sm"
+            iconLeft={<IconUpload size={13} />}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Import .cube
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".cube,.txt"
+            className="u-sr-only"
+            aria-label="Import .cube LUT file"
+            onChange={(e) => void handleCubeFile(e)}
+          />
+        </div>
+
+        <div className="edinsp__chips" role="group" aria-label="Cinema LUT presets">
+          <GridButton
+            active={!activeLutId}
+            onClick={() => {
+              setDraft((curr) => ({ ...curr, lutId: undefined }));
+              commitGrade({ lutId: undefined });
+            }}
+          >
+            Bypass
+          </GridButton>
+          {availableLuts.map((lut) => (
+            <GridButton
+              key={lut.id}
+              active={activeLutId === lut.id}
+              onClick={() => {
+                setDraft((curr) => ({ ...curr, lutId: lut.id, lutAmount: activeLutAmount }));
+                commitGrade({ lutId: lut.id, lutAmount: activeLutAmount });
+              }}
+            >
+              {lut.name}
+            </GridButton>
+          ))}
+        </div>
+
+        <ControlRow label="LUT intensity" value={`${Math.round(activeLutAmount * 100)}%`}>
+          <Slider
+            ariaLabel="LUT intensity"
+            disabled={!activeLutId}
+            value={Math.round(activeLutAmount * 100)}
+            min={0}
+            max={100}
+            onChange={(val) => setDraft((curr) => ({ ...curr, lutAmount: val / 100 }))}
+            onCommit={(val) => commitGrade({ lutAmount: val / 100 })}
+            hideValue
+          />
+        </ControlRow>
+      </InspectSection>
+
+      <InspectSection id="color.basic" title="Basic grade" meta="neutral 1.00">
+        {GRADE_SLIDERS.map((entry) => (
+          <GradeSlider
+            key={entry.key}
+            entry={entry}
+            value={draft[entry.key]}
+            onChange={(value) => setDraft((current) => ({ ...current, [entry.key]: value }))}
+            onCommit={(value) => commitKey(entry.key, value)}
+          />
+        ))}
+        <p className="isection__note t-mono">
+          temperature {formatUnits(draft.temperature, 2)} · tint {formatUnits(draft.tint, 2)} · hue{' '}
+          {Math.round(draft.hue)}°
         </p>
       </InspectSection>
 
@@ -1250,9 +1826,102 @@ function ColorPanel({
   );
 }
 
+function VideoScopesSection({
+  playhead,
+  gradeSignatureKey,
+}: {
+  playhead: number;
+  gradeSignatureKey: string;
+}) {
+  const [mode, setMode] = useState<ScopeMode>('histogram');
+  const [stats, setStats] = useState<VideoScopesData['stats'] | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playing = useEditorStore((s) => s.playback.playing);
+
+  const renderScopeFrame = useCallback(() => {
+    const scopeCanvas = canvasRef.current;
+    if (!scopeCanvas) return;
+    const ctx = prepareCanvas(scopeCanvas, 268, 112);
+    if (!ctx) return;
+
+    const monitor = findMonitorCanvas();
+    const sampled = monitor ? sampleCanvasPixels(monitor, 160, 90) : null;
+    if (!sampled) {
+      drawVideoScope(ctx, 268, 112, null, mode);
+      setStats(null);
+      return;
+    }
+
+    const data = computeVideoScopes(sampled.rgba, sampled.width, sampled.height, {
+      columns: 72,
+      buckets: 56,
+    });
+    drawVideoScope(ctx, 268, 112, data, mode);
+    setStats(data.stats);
+  }, [mode]);
+
+  useEffect(() => {
+    renderScopeFrame();
+  }, [renderScopeFrame, playhead, gradeSignatureKey]);
+
+  useEffect(() => {
+    if (!playing) return;
+    const timer = window.setInterval(renderScopeFrame, 90);
+    return () => window.clearInterval(timer);
+  }, [playing, renderScopeFrame]);
+
+  return (
+    <InspectSection id="color.scopes" title="Video scopes" meta={mode}>
+      <div className="edinsp__scopemodes" role="group" aria-label="Scope mode">
+        {(
+          [
+            { id: 'histogram', label: 'Histogram' },
+            { id: 'parade', label: 'Parade' },
+            { id: 'waveform', label: 'Waveform' },
+          ] as const
+        ).map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            className={`edinsp__scopebtn ${mode === entry.id ? 'is-active' : ''}`.trim()}
+            aria-pressed={mode === entry.id}
+            onClick={() => setMode(entry.id)}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+      <canvas
+        ref={canvasRef}
+        className="edinsp__scope-canvas"
+        width={268}
+        height={112}
+        role="img"
+        aria-label={`Live ${mode} video scope`}
+      />
+      <div className="edinsp__scopestats t-mono">
+        {stats ? (
+          <>
+            <span>Mean {Math.round(stats.meanLuma * 100)}%</span>
+            <span>Min {Math.round(stats.minLuma * 100)}%</span>
+            <span>Max {Math.round(stats.maxLuma * 100)}%</span>
+            <span>
+              Clip {stats.clippedLowPct.toFixed(1)}% / {stats.clippedHighPct.toFixed(1)}%
+            </span>
+          </>
+        ) : (
+          <span>Sampling live monitor canvas</span>
+        )}
+      </div>
+    </InspectSection>
+  );
+}
+
 /**
- * One 3-way wheel. The disc is painted on a canvas (hue by angle, saturation by
- * radius, luma by the vertical axis) and the marker follows the stored triple.
+ * One 3-way DaVinci-style wheel:
+ *  - Circular hue/saturation canvas + interactive SVG puck
+ *  - Master luminance offset slider below each wheel
+ *  - Double-click on the wheel resets both hue/sat and master luminance
  */
 function ColorWheel({
   label,
@@ -1268,13 +1937,15 @@ function ColorWheel({
   onCommit: (triple: RgbTriple) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [pos, setPos] = useState(() => tripleToWheel(triple));
+  const [pos, setPos] = useState<WheelPosition>(() => tripleToWheel(triple));
+  const [lumaOffset, setLumaOffset] = useState<number>(() => tripleToLumaOffset(triple));
   const dragging = useRef(false);
   const wheelId = useId();
 
   useEffect(() => {
     if (dragging.current) return;
     setPos(tripleToWheel(triple));
+    setLumaOffset(tripleToLumaOffset(triple));
   }, [triple.r, triple.g, triple.b]); // eslint-disable-line react-hooks/exhaustive-deps -- follow the store
 
   useEffect(() => {
@@ -1286,18 +1957,20 @@ function ColorWheel({
     const radius = size / 2 - 4;
     const cx = size / 2;
     const cy = size / 2;
-    const ink = cssToken('--surface-1', '#0b0b0c');
-    const paper = cssToken('--fg', '#f2f0ea');
+    const ink = cssToken('--surface-1', '#141210');
+    const rimStroke = cssToken('--line-strong', 'rgba(245, 236, 224, 0.16)');
     ctx.clearRect(0, 0, size, size);
-    // Ring: the usable rim. Colour lives inside it.
-    ctx.fillStyle = cssToken('--surface-2', 'rgba(242, 240, 234, 0.04)');
+
+    // Outer calibrated rim
+    ctx.fillStyle = cssToken('--surface-2', '#1b1816');
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = cssToken('--line', 'rgba(242, 240, 234, 0.16)');
+    ctx.strokeStyle = rimStroke;
     ctx.lineWidth = 1;
     ctx.stroke();
-    // Hue/saturation disc, painted per pixel so the neutral centre is真实 grey.
+
+    // Hue/saturation disc
     const step = 2;
     for (let py = 0; py < size; py += step) {
       for (let px = 0; px < size; px += step) {
@@ -1308,14 +1981,19 @@ function ColorWheel({
         const angle = Math.atan2(dy, dx);
         const hue = (angle * 180) / Math.PI;
         const saturation = Math.min(1, distance * 1.15);
-        const luma = 0.5 + 0.16 * (1 - distance);
-        ctx.fillStyle = `hsl(${hue.toFixed(1)} ${(saturation * 92).toFixed(1)}% ${(luma * 100).toFixed(1)}%)`;
+        const luma = 0.48 + 0.16 * (1 - distance);
+        ctx.fillStyle = `hsl(${hue.toFixed(1)} ${(saturation * 90).toFixed(1)}% ${(luma * 100).toFixed(1)}%)`;
         ctx.fillRect(px, py, step, step);
       }
     }
-    // Crosshair for the neutral centre (equal R, G and B).
+
+    // Concentric calibration ring + crosshair
     ctx.strokeStyle = ink;
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 0.5;
     ctx.beginPath();
     ctx.moveTo(cx - radius, cy);
     ctx.lineTo(cx + radius, cy);
@@ -1323,23 +2001,10 @@ function ColorWheel({
     ctx.lineTo(cx, cy + radius);
     ctx.stroke();
     ctx.globalAlpha = 1;
-    // Marker.
-    const mx = cx + (pos.cx - 0.5) * 2 * radius;
-    const my = cy + (pos.cy - 0.5) * 2 * radius;
-    ctx.beginPath();
-    ctx.arc(mx, my, 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = ink;
-    ctx.globalAlpha = 0.85;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = paper;
-    ctx.stroke();
-  }, [pos.cx, pos.cy]);
+  }, []);
 
-  const applyFromPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = event.currentTarget;
-    const rect = canvas.getBoundingClientRect();
+  const applyFromPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
     const cx = (event.clientX - rect.left) / rect.width;
     const cy = (event.clientY - rect.top) / rect.height;
     const dx = cx - 0.5;
@@ -1352,11 +2017,11 @@ function ColorWheel({
     return next;
   };
 
-  const angleOf = (position: { cx: number; cy: number }) => {
+  const angleOf = (position: WheelPosition) => {
     const degrees = (Math.atan2(position.cy - 0.5, position.cx - 0.5) * 180) / Math.PI;
     return (degrees + 360) % 360;
   };
-  const distanceOf = (position: { cx: number; cy: number }) =>
+  const distanceOf = (position: WheelPosition) =>
     Math.min(Math.hypot(position.cx - 0.5, position.cy - 0.5), 0.5);
 
   const atAngle = (degrees: number, distance = Math.max(distanceOf(pos), 0.12)) => {
@@ -1367,19 +2032,31 @@ function ColorWheel({
     };
   };
 
+  const setAndPush = (nextPos: WheelPosition, nextLuma = lumaOffset) => {
+    setPos(nextPos);
+    setLumaOffset(nextLuma);
+    const value = wheelAndLumaToTriple(nextPos, nextLuma);
+    onChange(value);
+    return value;
+  };
+
   const nudge = (degrees: number, distanceDelta: number) => {
-    const next = atAngle(angleOf(pos) + degrees, Math.min(0.5, Math.max(0, distanceOf(pos) + distanceDelta)));
+    const next = atAngle(
+      angleOf(pos) + degrees,
+      Math.min(0.5, Math.max(0, distanceOf(pos) + distanceDelta)),
+    );
     const value = setAndPush(next);
     onCommit(value);
   };
 
-  const reset = () => {
+  const resetAll = () => {
     setPos({ cx: 0.5, cy: 0.5 });
+    setLumaOffset(0);
     onChange({ r: 1, g: 1, b: 1 });
     onCommit({ r: 1, g: 1, b: 1 });
   };
 
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 15 : 5;
     switch (event.key) {
       case 'ArrowLeft':
@@ -1401,23 +2078,18 @@ function ColorWheel({
       case 'Enter':
       case ' ':
         event.preventDefault();
-        reset();
+        resetAll();
         break;
       default:
         break;
     }
   };
 
-  const setAndPush = (next: { cx: number; cy: number }) => {
-    setPos(next);
-    const value = wheelToTriple(next);
-    onChange(value);
-    return value;
-  };
-
   const hue = Math.round(angleOf(pos));
   const strength = Math.round((distanceOf(pos) / 0.5) * 100);
   const readout = `${formatTriple(triple)} · hue ${hue}° · strength ${strength}%`;
+  const puckX = 48 + (pos.cx - 0.5) * 2 * 44;
+  const puckY = 48 + (pos.cy - 0.5) * 2 * 44;
 
   return (
     <div className="edinsp__wheel">
@@ -1425,11 +2097,8 @@ function ColorWheel({
         <span className="edinsp__wheel-label">{label}</span>
         <span className="edinsp__wheel-note t-mono">{note}</span>
       </div>
-      <canvas
-        ref={canvasRef}
-        className="edinsp__wheel-canvas"
-        width={96}
-        height={96}
+      <div
+        className="edinsp__wheel-stage"
         tabIndex={0}
         role="slider"
         aria-label={`${label} colour wheel: ${note}`}
@@ -1450,38 +2119,77 @@ function ColorWheel({
           if (!dragging.current) return;
           dragging.current = false;
           const next = applyFromPointer(event);
-          setPos(next);
-          onCommit(wheelToTriple(next));
+          onCommit(setAndPush(next));
         }}
         onPointerCancel={() => {
           dragging.current = false;
         }}
-        onDoubleClick={reset}
+        onDoubleClick={resetAll}
         onKeyDown={onKeyDown}
-      />
-      {/* The visible slider is the wheel's second accessible handle: it rotates
-          the hue while the wheel itself also accepts drag and arrow keys. */}
+      >
+        <canvas
+          ref={canvasRef}
+          className="edinsp__wheel-canvas"
+          width={96}
+          height={96}
+          aria-hidden="true"
+        />
+        <svg className="edinsp__wheel-pucksvg" viewBox="0 0 96 96" aria-hidden="true">
+          <line
+            x1="48"
+            y1="48"
+            x2={puckX}
+            y2={puckY}
+            stroke="rgba(243, 237, 228, 0.55)"
+            strokeWidth="1.1"
+          />
+          <circle
+            cx={puckX}
+            cy={puckY}
+            r="6"
+            fill="rgba(15, 14, 13, 0.85)"
+            stroke="#f3ede4"
+            strokeWidth="1.6"
+          />
+          <circle
+            cx={puckX}
+            cy={puckY}
+            r="2"
+            fill={strength > 2 ? `hsl(${hue} 85% 62%)` : '#f3ede4'}
+          />
+        </svg>
+      </div>
+
+      {/* Master luminance slider below each wheel (double-click resets luminance) */}
       <input
-        id={`edinsp-wheel-${wheelId}`}
+        id={`edinsp-wheel-luma-${wheelId}`}
         className="edinsp__wheel-slider"
         type="range"
-        min={0}
-        max={359}
-        step={1}
-        value={hue}
-        aria-label={`${label} wheel hue`}
-        aria-valuenow={hue}
-        aria-valuetext={`${hue} degrees, strength ${strength} percent`}
+        min={-0.5}
+        max={0.5}
+        step={0.01}
+        value={lumaOffset}
+        aria-label={`${label} master luminance`}
+        aria-valuetext={`Luminance ${formatLumaOffset(lumaOffset)}`}
+        title="Master luminance (double-click to reset)"
         onChange={(event) => {
-          const next = atAngle(Number(event.target.value));
-          const value = setAndPush(next);
-          onCommit(value);
+          const nextLuma = Number(event.target.value);
+          setAndPush(pos, nextLuma);
         }}
+        onPointerUp={(event) => {
+          const nextLuma = Number(event.currentTarget.value);
+          onCommit(setAndPush(pos, nextLuma));
+        }}
+        onKeyUp={(event) => {
+          const nextLuma = Number(event.currentTarget.value);
+          onCommit(setAndPush(pos, nextLuma));
+        }}
+        onDoubleClick={() => onCommit(setAndPush(pos, 0))}
       />
       <span className="edinsp__wheel-readout t-mono">
         {formatTriple(triple)}
         <br />
-        {strength}% strength
+        Y {formatLumaOffset(lumaOffset)} · {strength}%
       </span>
     </div>
   );
@@ -1700,7 +2408,6 @@ function RampCurve({ points, duration }: { points: SpeedPoint[]; duration: numbe
       x: (Math.min(t, span) / span) * width,
       y: height - (Math.min(v, maxRate) / maxRate) * height,
     });
-    // 1x reference line.
     const one = toXY(0, 1);
     ctx.strokeStyle = cssToken('--line', 'rgba(242, 240, 234, 0.18)');
     ctx.setLineDash([3, 3]);
@@ -1719,7 +2426,7 @@ function RampCurve({ points, duration }: { points: SpeedPoint[]; duration: numbe
 
     const table = buildSpeedRampTable({ points });
     const samples = 96;
-    ctx.strokeStyle = cssToken('--accent', '#e07a4f');
+    ctx.strokeStyle = cssToken('--accent', '#ff6a1a');
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     for (let i = 0; i <= samples; i += 1) {
@@ -1784,7 +2491,6 @@ function AnimationPanel({
 }) {
   const live = useEditorStore((s) => s.project.clips.find((item) => item.id === clip.id)) ?? clip;
   const keys: KeyMap = live.keyframes ?? {};
-  // Only properties a render path samples get offered (see RENDERED_PROPS).
   const usedProps = ANIMATABLE_PROPS.filter(
     (entry) => isRenderedProp(entry.id) && (keys[entry.id]?.length ?? 0) > 0,
   );
@@ -1802,7 +2508,6 @@ function AnimationPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keep the row valid
   }, [clip.id, usedProps.map((entry) => entry.id).join(',')]);
 
-  // Keep the "add property" picker on a property that is still unkeyed.
   useEffect(() => {
     if (available.length > 0 && !available.some((entry) => entry.id === addProp)) {
       setAddProp(available[0].id);
@@ -1820,8 +2525,6 @@ function AnimationPanel({
 
   const addKeyAtPlayhead = (prop: AnimatableProp) => {
     const time = localTimeFor(live, playhead, fps);
-    // Key what the property actually shows at the playhead: a sampled value on
-    // an animated track, the static value otherwise.
     const value = sampleKeyframes(keys[prop], time) ?? defaultAnimValue(live, prop);
     const list = upsertKeyframe(keys[prop], time, value, 'linear');
     if (writeKeys({ ...keys, [prop]: list })) setActiveProp(prop);
@@ -1983,8 +2686,6 @@ function KeyCurve({ keysByProp, duration, localTime }: { keysByProp: KeyMap; dur
   const ref = useRef<HTMLCanvasElement | null>(null);
   const width = 240;
   const height = 96;
-  // A stable key so the canvas repaints when the tracks change, not on every
-  // parent render (the parent builds a new object each time).
   const signature = JSON.stringify(keysByProp);
 
   useEffect(() => {
@@ -2035,7 +2736,7 @@ function KeyCurve({ keysByProp, duration, localTime }: { keysByProp: KeyMap; dur
     for (const [prop, list] of tracks) {
       const sorted = [...list].sort((a, b) => a.t - b.t);
       const accent = prop === tracks[0][0];
-      ctx.strokeStyle = accent ? cssToken('--accent', '#e07a4f') : cssToken('--line-strong', 'rgba(242, 240, 234, 0.3)');
+      ctx.strokeStyle = accent ? cssToken('--accent', '#ff6a1a') : cssToken('--line-strong', 'rgba(242, 240, 234, 0.3)');
       ctx.lineWidth = accent ? 1.6 : 1;
       ctx.beginPath();
       ctx.moveTo(0, toY(sorted[0].v));
@@ -2066,7 +2767,6 @@ function KeyCurve({ keysByProp, duration, localTime }: { keysByProp: KeyMap; dur
       }
     }
 
-    // Playhead.
     const px = (Math.min(localTime, span) / span) * width;
     ctx.strokeStyle = cssToken('--fg', '#f2f0ea');
     ctx.lineWidth = 1;
@@ -2125,8 +2825,6 @@ function AudioPanel({
   const audio: TrackAudio = resolveTrackAudio(track?.audio);
   const hasAudioTrack = track?.kind === 'audio';
 
-  // Every mixer slider writes state on drag and lands a single undo step on
-  // release, so a whole gesture is one step in the history.
   const patch = useMemo(
     () => (next: Partial<TrackAudio>) => {
       if (track) updateTrackAudio(track.id, next);
@@ -2416,8 +3114,6 @@ function MaskPanel({
   const storedMask = live.mask ? normaliseMask(live.mask) : null;
   const storedChroma = live.chroma ? normaliseChroma(live.chroma) : null;
 
-  // Local drafts: a slider drag updates them on every move and lands exactly one
-  // store write per gesture, so the mask/chroma sections are one undo step each.
   const [mask, setMaskDraft] = useState<Mask | null>(storedMask);
   const [chroma, setChromaDraft] = useState<ChromaKey | null>(storedChroma);
 

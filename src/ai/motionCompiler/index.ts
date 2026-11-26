@@ -11,15 +11,28 @@
  * deterministic Scene-DSL scene, so "generate a reel" can never dead-end on a
  * weak local model, a missing CLI or a flaky network.
  */
-import { CUSTOM_SCENE_TEMPLATE_ID, CUSTOM_SCRIPT_TEMPLATE_ID, type AddMotionOp, type MotionInstance } from '../../core/types';
+import {
+  CUSTOM_COMPONENT_TEMPLATE_ID,
+  CUSTOM_SCENE_TEMPLATE_ID,
+  CUSTOM_SCRIPT_TEMPLATE_ID,
+  type AddMotionOp,
+  type MotionInstance,
+} from '../../core/types';
 import { paramSchemaDefaults } from '../../core/programmatic';
 import { motionDrawer } from '../../motion/drawer';
 import { AiError, isAiError } from '../errors';
 import { planBeats } from './beatPlanner';
 import { createAnyProviderCompletion } from './completion';
-import { synthesiseSceneSpec } from './fallbackScenes';
+import { synthesiseComponentHtml, synthesiseSceneSpec } from './fallbackScenes';
 import { designSpaceFor } from './prompts';
-import { generateCodeScene, generateDslScene, repairScene, type GeneratedScene, type SceneGenerationInput } from './sceneGenerator';
+import {
+  generateCodeScene,
+  generateComponentScene,
+  generateDslScene,
+  repairScene,
+  type GeneratedScene,
+  type SceneGenerationInput,
+} from './sceneGenerator';
 import { generateTheme, helpersSourceFor } from './themeGenerator';
 import { runValidationWithRepair, validateMotionInstance } from './validator';
 import type {
@@ -33,15 +46,18 @@ import type {
 } from './types';
 
 export * from './types';
+export * from './blueprints';
 export { planBeats, normaliseBeatSheet } from './beatPlanner';
 export { generateTheme, themeSourceFor, helpersSourceFor } from './themeGenerator';
 export {
   generateCodeScene,
+  generateComponentScene,
   generateDslScene,
   repairScene,
   ensureScriptScaffold,
   parseScriptAnswer,
   parseSpecAnswer,
+  parseComponentAnswer,
   scenePathFor,
 } from './sceneGenerator';
 export { validateMotionInstance, runValidationWithRepair, summariseIssues, defaultMotionFrameRenderer } from './validator';
@@ -59,6 +75,7 @@ export {
   synthesiseBeatSheet,
   synthesiseTheme,
   synthesiseSceneSpec,
+  synthesiseComponentHtml,
   inferArchetypes,
   planSceneDurations,
   reelTitleFrom,
@@ -74,6 +91,8 @@ export {
   sceneScriptUserPrompt,
   sceneSpecSystemPrompt,
   sceneSpecUserPrompt,
+  sceneComponentSystemPrompt,
+  sceneComponentUserPrompt,
   repairSystemPrompt,
   repairUserPrompt,
   designSpaceFor,
@@ -82,6 +101,7 @@ export {
   SCENE_SPEC_CONTRACT,
   SCENE_LAYER_CONTRACT,
   SCRIPT_MODULE_CONTRACT,
+  COMPONENT_HTML_CONTRACT,
 } from './prompts';
 
 /** Duration bounds for a compiled reel. */
@@ -115,6 +135,15 @@ function instanceFor(candidate: GeneratedScene, title: string): MotionInstance |
       scriptModule: candidate.scriptModule,
     };
   }
+  if (candidate.engine === 'component-svg' && candidate.componentHtml) {
+    return {
+      templateId: CUSTOM_COMPONENT_TEMPLATE_ID,
+      params: { ...paramSchemaDefaults(candidate.componentHtml.paramSchema), title },
+      in: 'easeOut',
+      out: 'easeIn',
+      componentHtml: candidate.componentHtml,
+    };
+  }
   if (candidate.sceneSpec) {
     return {
       templateId: CUSTOM_SCENE_TEMPLATE_ID,
@@ -137,6 +166,17 @@ function opFor(candidate: GeneratedScene, scene: { start: number; duration: numb
       label: candidate.title || scene.title,
       params: { ...paramSchemaDefaults(candidate.scriptModule.paramSchema), title: scene.title },
       scriptModule: candidate.scriptModule,
+    };
+  }
+  if (candidate.engine === 'component-svg' && candidate.componentHtml) {
+    return {
+      op: 'add_motion',
+      templateId: CUSTOM_COMPONENT_TEMPLATE_ID,
+      start: scene.start,
+      duration: scene.duration,
+      label: candidate.title || scene.title,
+      params: { ...paramSchemaDefaults(candidate.componentHtml.paramSchema), title: scene.title },
+      componentHtml: candidate.componentHtml,
     };
   }
   if (candidate.sceneSpec) {
@@ -203,7 +243,18 @@ export async function runMotionCompiler(
 
   // ---- engine choice -----------------------------------------------------
   const requestedEngine = request.engine ?? 'auto';
-  let primaryEngine: MotionEngineUsed = requestedEngine === 'scene-dsl' ? 'scene-dsl' : 'code-sdk';
+  const supportsComponentSvg = motionDrawer.has(CUSTOM_COMPONENT_TEMPLATE_ID);
+  let primaryEngine: MotionEngineUsed =
+    requestedEngine === 'scene-dsl'
+      ? 'scene-dsl'
+      : requestedEngine === 'component-svg'
+        ? supportsComponentSvg
+          ? 'component-svg'
+          : 'scene-dsl'
+        : 'code-sdk';
+  if (requestedEngine === 'component-svg' && !supportsComponentSvg) {
+    warnings.push('The Mode 3 SVG/HTML capture engine is not registered in this build; used Scene DSL instead.');
+  }
   if (primaryEngine === 'code-sdk' && !motionDrawer.has(CUSTOM_SCRIPT_TEMPLATE_ID)) {
     warnings.push('The Code-SDK engine is not registered in this build; used the Scene DSL engine instead.');
     primaryEngine = 'scene-dsl';
@@ -243,7 +294,20 @@ export async function runMotionCompiler(
     };
 
     let candidate: GeneratedScene | null = null;
-    if (primaryEngine === 'code-sdk') {
+    const useComponentForScene =
+      primaryEngine === 'component-svg' ||
+      (requestedEngine === 'auto' &&
+        scene.preferredEngine === 'component-svg' &&
+        supportsComponentSvg &&
+        !beats.usedFallback);
+    if (useComponentForScene) {
+      try {
+        candidate = await generateComponentScene(input, complete, signal);
+      } catch (error) {
+        if (isAiError(error) && error.kind === 'aborted') throw error;
+        warnings.push(`Scene ${index + 1} (Mode 3): ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } else if (primaryEngine === 'code-sdk') {
       try {
         candidate = await generateCodeScene(input, complete, signal);
       } catch (error) {
@@ -251,7 +315,7 @@ export async function runMotionCompiler(
         warnings.push(`Scene ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    if (!candidate) {
+    if (!candidate && requestedEngine !== 'component-svg') {
       // The DSL engine always gets a turn before the local fallback: it is the
       // most reliable thing a small model can produce.
       try {
@@ -266,7 +330,35 @@ export async function runMotionCompiler(
     let resolved: MotionCompilerScene;
 
     if (!candidate) {
-      const fallbackSpec = synthesiseSceneSpec({ scene, theme, aspect, index });
+      if (requestedEngine === 'component-svg' && supportsComponentSvg) {
+        const componentHtml = synthesiseComponentHtml({
+          scene,
+          theme,
+          aspect,
+          blueprintId: beats.beatSheet.blueprintId,
+        });
+        compiled.push({
+          id: scene.id,
+          title: componentHtml.title,
+          start: scene.start,
+          duration: scene.duration,
+          engine: 'component-svg',
+          archetype: scene.sceneArchetype,
+          componentHtml,
+          verified: true,
+          repairAttempts: 0,
+          diagnostics: ['Generated locally with Mode 3 SVG/HTML fallback.'],
+          fallback: true,
+        });
+        continue;
+      }
+      const fallbackSpec = synthesiseSceneSpec({
+        scene,
+        theme,
+        aspect,
+        index,
+        blueprintId: beats.beatSheet.blueprintId,
+      });
       const fallbackCandidate: GeneratedScene = { engine: 'scene-dsl', title: fallbackSpec.title, sceneSpec: fallbackSpec };
       const instance = instanceFor(fallbackCandidate, scene.title);
       const report = instance
@@ -350,6 +442,7 @@ export async function runMotionCompiler(
         archetype: scene.sceneArchetype,
         ...(value.sceneSpec ? { sceneSpec: value.sceneSpec } : {}),
         ...(value.scriptModule ? { scriptModule: value.scriptModule } : {}),
+        ...(value.componentHtml ? { componentHtml: value.componentHtml } : {}),
         verified: true,
         repairAttempts: outcome.attempts,
         diagnostics,
@@ -359,7 +452,13 @@ export async function runMotionCompiler(
     }
 
     // Deterministic last resort: the user still gets a working scene.
-    const fallbackSpec = synthesiseSceneSpec({ scene, theme, aspect, index });
+    const fallbackSpec = synthesiseSceneSpec({
+      scene,
+      theme,
+      aspect,
+      index,
+      blueprintId: beats.beatSheet.blueprintId,
+    });
     const fallbackCandidate: GeneratedScene = { engine: 'scene-dsl', title: fallbackSpec.title, sceneSpec: fallbackSpec };
     const fallbackInstance = instanceFor(fallbackCandidate, scene.title);
     const fallbackReport = fallbackInstance
@@ -388,7 +487,9 @@ export async function runMotionCompiler(
     const candidate: GeneratedScene =
       scene.engine === 'code-sdk' && scene.scriptModule
         ? { engine: 'code-sdk', title: scene.title, scriptModule: scene.scriptModule }
-        : { engine: 'scene-dsl', title: scene.title, sceneSpec: scene.sceneSpec };
+        : scene.engine === 'component-svg' && scene.componentHtml
+          ? { engine: 'component-svg', title: scene.title, componentHtml: scene.componentHtml }
+          : { engine: 'scene-dsl', title: scene.title, sceneSpec: scene.sceneSpec };
     const op = opFor(candidate, { start: scene.start, duration: scene.duration, title: scene.title });
     if (op) ops.push(op);
   }

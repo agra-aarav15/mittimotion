@@ -109,3 +109,181 @@
     margin-top: 0;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Direct on-canvas transform gizmos & inline text editor
+ * ------------------------------------------------------------------------- */
+
+/* Keep canvas pixels clipped to the monitor aspect box while letting the
+   selection gizmo handles and rotation stem breathe into the 24px stage pad. */
+.edstage__frame.mm-monitor {
+  overflow: visible;
+}
+
+.edstage__frame > canvas,
+.edstage__frame > .mm-previewstill {
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.edstage__overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.edstage__overlay.is-dragging {
+  cursor: grabbing;
+}
+
+/* Magnetic center & rule-of-thirds snap guides (#ff6a1a dashed hairlines). */
+.edgizmo__snap {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.edgizmo__snap--x {
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed #ff6a1a;
+  opacity: 0.9;
+}
+
+.edgizmo__snap--y {
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed #ff6a1a;
+  opacity: 0.9;
+}
+
+.edgizmo {
+  position: absolute;
+  border: 1.5px solid #ff6a1a;
+  box-shadow: 0 0 0 1px rgba(10, 10, 10, 0.55);
+  cursor: grab;
+  z-index: 3;
+  box-sizing: border-box;
+}
+
+.edstage__overlay.is-dragging .edgizmo {
+  cursor: grabbing;
+}
+
+.edgizmo__rotstem {
+  position: absolute;
+  left: 50%;
+  top: -20px;
+  width: 1.5px;
+  height: 20px;
+  transform: translateX(-50%);
+  background: #ff6a1a;
+  pointer-events: none;
+}
+
+.edgizmo__handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid #ff6a1a;
+  border-radius: 1.5px;
+  background: #f2f0ea;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  z-index: 4;
+  transition: transform 80ms ease-out, background-color 80ms ease-out;
+}
+
+.edgizmo__handle:hover {
+  transform: translate(-50%, -50%) scale(1.22);
+  background: #ff6a1a;
+  border-color: #f2f0ea;
+}
+
+.edgizmo__handle--n,
+.edgizmo__handle--s {
+  width: 13px;
+  height: 6px;
+}
+
+.edgizmo__handle--e,
+.edgizmo__handle--w {
+  width: 6px;
+  height: 13px;
+}
+
+.edgizmo__handle--rotate {
+  left: 50%;
+  top: -22px;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  cursor: grab;
+}
+
+.edgizmo__readout {
+  position: absolute;
+  left: 50%;
+  bottom: -24px;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 106, 26, 0.65);
+  border-radius: 3px;
+  background: rgba(12, 12, 13, 0.9);
+  color: #f2f0ea;
+  font-size: 9.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Inline floating text editor */
+.edgizmo__textedit {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  min-width: 160px;
+  max-width: min(88%, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1.5px solid #ff6a1a;
+  border-radius: 4px;
+  background: rgba(14, 14, 15, 0.92);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+}
+
+.edgizmo__textarea {
+  width: 100%;
+  min-width: 148px;
+  resize: both;
+  padding: 6px 8px;
+  border: 1px solid rgba(242, 240, 234, 0.16);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #f2f0ea;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.3;
+  text-align: center;
+  outline: none;
+}
+
+.edgizmo__textarea:focus {
+  border-color: #ff6a1a;
+}
+
+.edgizmo__texthint {
+  font-size: 8.5px;
+  color: rgba(242, 240, 234, 0.65);
+  text-align: center;
+  letter-spacing: 0.03em;
+}
+

@@ -1,27 +1,17 @@
 /**
- * Audio tab: music library, voiceover, per-track mixer and beat markers.
+ * Audio tab: music library, live microphone voiceover studio, per-track mixer
+ * (volume, pan, mute, solo, auto-ducking, 3-band EQ, denoise) and beat markers.
  *
- * Capability notes (what is real, what is not):
- *  - Waveforms: `MediaAsset.peaks` when the importer packed them; otherwise the
- *    asset is decoded once through media/audio/waveform and cached locally. When
- *    decoding is unavailable here (no media handle resolver, no decoder) the
- *    canvas draws a neutral placeholder bar and the row says why.
- *  - Beat/silence detection: the real energy-onset analysis in ai/analysis/audio,
- *    labelled approximate. When decoding is unavailable the panel says exactly
- *    that and offers manual marker placement at the playhead instead.
- *  - Mixer + duck writes go through `applyOps` with the contract's
- *    `set_track_audio` op, one undo step per drag. core/commands.ts does not
- *    implement that op yet, so the store answers `unsupported edit operation`;
- *    the panel surfaces that reply verbatim instead of pretending it landed.
- *  - Markers need a store action that does not exist yet, so writing them is
- *    delegated to `onWriteMarkers` (same callback pattern as MediaPanel).
+ * Waveforms use `MediaAsset.peaks` when packed or decode once via
+ * `media/audio/waveform`. Mixer + ducking writes commit atomically through
+ * `set_track_audio` (`applyOps` / `updateTrackAudio`) so every fader drag is
+ * one undoable step.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Slider, Tag, formatDuration, useToast } from '@/ui/primitives';
 import { IconAudio, IconMic, IconPlus, IconRecord, IconWaveform } from '@/ui/icons';
 import { useEditorStore } from '@/core/store';
 import {
-  DEFAULT_TRACK_AUDIO,
   resolveTrackAudio,
   type Clip,
   type Marker,
@@ -32,6 +22,12 @@ import {
 import { decodeAndAnalyzeAudio } from '@/ai/analysis/audio';
 import type { AudioAnalysis } from '@/ai/types';
 import { computeAssetWaveform } from '@/media/audio/waveform';
+import {
+  createVoiceoverRecorder,
+  isMicrophoneSupported,
+  type VoiceoverRecorder,
+  type VoiceoverRecorderState,
+} from '@/media/audio/recorder';
 import { readSourceBytes, sourceForAsset } from '@/media/source';
 import {
   METER_SEGMENTS,
@@ -72,6 +68,13 @@ const MARKER_MERGE_SECONDS = 0.08;
 /** neutral waveform colour (no token: canvas cannot read CSS variables) */
 const WAVE_INK = 'rgba(242, 240, 234, 0.45)';
 
+function formatRecTime(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const mins = Math.floor(safe / 60);
+  const secs = safe - mins * 60;
+  return `${String(mins).padStart(2, '0')}:${secs.toFixed(1).padStart(4, '0')}`;
+}
+
 /** Peaks on a canvas. `peaks === null` means "not decoded", not "silent". */
 function Waveform({ peaks, label }: { peaks: number[] | null; label: string }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -89,8 +92,6 @@ function Waveform({ peaks, label }: { peaks: number[] | null; label: string }) {
     ctx.clearRect(0, 0, width, height);
     const mid = height / 2;
     if (!peaks || peaks.length === 0) {
-      // No packed peaks and decoding was unavailable: one neutral hairline,
-      // never a synthesized shape pretending to be audio.
       ctx.fillStyle = 'rgba(242, 240, 234, 0.16)';
       ctx.fillRect(0, mid - 0.5, width, 1);
       return;
@@ -109,11 +110,18 @@ function Waveform({ peaks, label }: { peaks: number[] | null; label: string }) {
   return <canvas ref={ref} className="audiopanel__wave" role="img" aria-label={`Waveform for ${label}`} />;
 }
 
-/** Static level readout: clip volumes x track volume, pulled down by ducking. */
+/** Segmented level meter: live microphone RMS or static track gain readout. */
 function Meter({ name, level }: { name: string; level: number }) {
   const lit = meterSegmentCount(level);
   return (
-    <div className="audiopanel__meter" role="meter" aria-label={`${name} level`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((lit / METER_SEGMENTS) * 100)}>
+    <div
+      className="audiopanel__meter"
+      role="meter"
+      aria-label={`${name} level`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round((lit / METER_SEGMENTS) * 100)}
+    >
       {Array.from({ length: METER_SEGMENTS }, (_, segment) => (
         <span key={segment} className={`audiopanel__seg ${lit > segment ? 'is-lit' : ''}`.trim()} />
       ))}
@@ -124,7 +132,14 @@ function Meter({ name, level }: { name: string; level: number }) {
 /** Two-state switch with the panel's own styling; native button, so keyboard-reachable. */
 function Switch({ on, label, ariaLabel, onClick }: { on: boolean; label: string; ariaLabel: string; onClick: () => void }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={ariaLabel} className={`audiopanel__switch ${on ? 'is-on' : ''}`.trim()} onClick={onClick}>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={ariaLabel}
+      className={`audiopanel__switch ${on ? 'is-on' : ''}`.trim()}
+      onClick={onClick}
+    >
       {label}
     </button>
   );
@@ -152,7 +167,11 @@ function AssetList(props: {
         const selected = clip ? selectedIds.includes(clip.id) : false;
         const note = notes[asset.id] ?? (assetPeaks ? '' : 'waveform not decoded yet');
         const spec = `${asset.sampleRate ? `${asset.sampleRate} Hz` : 'rate unknown'} · ${asset.channels ?? '?'} ch · ${asset.audioCodec ?? asset.kind}`;
-        const state = selected ? 'Selected on the timeline.' : clip ? `On the timeline as "${clipLabel(clip, project)}".` : 'Not on the timeline yet.';
+        const state = selected
+          ? 'Selected on the timeline.'
+          : clip
+            ? `On the timeline as "${clipLabel(clip, project)}".`
+            : 'Not on the timeline yet.';
         return (
           <li key={asset.id} className={`audiopanel__item ${selected ? 'is-selected' : ''}`.trim()}>
             <div className="audiopanel__itemhead">
@@ -164,15 +183,33 @@ function AssetList(props: {
             <p className="audiopanel__units t-mono">{`${spec}${note ? ` · ${note}` : ''}`}</p>
             <div className="audiopanel__grp">
               {music ? (
-                <Button variant="secondary" size="sm" iconLeft={<IconPlus size={13} />} onClick={() => { props.onEnsurePeaks(asset); props.onInsert(asset, 'Music'); }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  iconLeft={<IconPlus size={13} />}
+                  onClick={() => {
+                    props.onEnsurePeaks(asset);
+                    props.onInsert(asset, 'Music');
+                  }}
+                >
                   Insert at playhead
                 </Button>
               ) : (
                 <>
-                  <Button variant="secondary" size="sm" iconLeft={<IconMic size={13} />} onClick={() => props.onInsert(asset, 'Voiceover')}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    iconLeft={<IconMic size={13} />}
+                    onClick={() => props.onInsert(asset, 'Voiceover')}
+                  >
                     Insert voiceover
                   </Button>
-                  <Button variant="ghost" size="sm" iconLeft={<IconRecord size={13} />} onClick={() => props.onBed(asset)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconLeft={<IconRecord size={13} />}
+                    onClick={() => props.onBed(asset)}
+                  >
                     Voiceover bed
                   </Button>
                 </>
@@ -191,12 +228,15 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
   const project = useEditorStore((s) => s.project);
   const playhead = useEditorStore((s) => s.playback.time);
   const selectedIds = useEditorStore((s) => s.selection.clipIds);
+  const addMedia = useEditorStore((s) => s.addMedia);
   const addClip = useEditorStore((s) => s.addClip);
+  const addTrack = useEditorStore((s) => s.addTrack);
   const applyOps = useEditorStore((s) => s.applyOps);
   const setTrackState = useEditorStore((s) => s.setTrackState);
+  const setMarkersStore = useEditorStore((s) => s.setMarkers);
 
   const [section, setSection] = useState<SectionId>('music');
-  /** In-progress mixer state for one track; the store stays the source of truth. */
+  /** In-progress mixer state while dragging a slider; cleared on commit. */
   const [draft, setDraft] = useState<{ trackId: string; audio: TrackAudio } | null>(null);
   const [peaks, setPeaks] = useState<Record<string, number[] | null>>({});
   const [peakNotes, setPeakNotes] = useState<Record<string, string>>({});
@@ -205,34 +245,56 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
   const [analysing, setAnalysing] = useState(false);
   const [manualMarkers, setManualMarkers] = useState<MarkerDraft[]>([]);
 
+  // Solo state memory: remembers prior mute flags before soloing a track.
+  const preSoloMutedRef = useRef<Record<string, boolean> | null>(null);
+
+  // Voiceover studio bar state
+  const [countdownEnabled, setCountdownEnabled] = useState(true);
+  const [countdownLeft, setCountdownLeft] = useState<number | null>(null);
+  const [recState, setRecState] = useState<VoiceoverRecorderState>('idle');
+  const [micLevel, setMicLevel] = useState(0);
+  const [recElapsed, setRecElapsed] = useState(0);
+  const [recError, setRecError] = useState<string | null>(null);
+
+  const recorderRef = useRef<VoiceoverRecorder | null>(null);
+  const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   const assets = useMemo(() => audioAssetsOf(project), [project]);
   const clips = useMemo(() => project.clips.filter((clip) => clip.kind === 'audio'), [project]);
   const trackIds = useMemo(() => audioTrackIds(project), [project]);
   const beatClip = pickBeatClip(clips, beatClipId);
   const beatAsset = project.media.find((asset) => asset.id === beatClip?.mediaId);
   const beats = analysis?.result.beats ?? [];
+  const micSupported = isMicrophoneSupported();
 
-  /** One fader change: one `set_track_audio` op, so the store turn is one undo step. */
-  function mix(trackId: string, patch: Partial<TrackAudio>, label: string) {
-    const track = project.tracks.find((item) => item.id === trackId);
-    if (!track) return;
-    const next = {
-      ...resolveTrackAudio(track.audio),
-      ...(draft?.trackId === trackId ? draft.audio : null),
-      ...patch,
+  // Clean up countdown / recorder on unmount
+  useEffect(() => {
+    return () => {
+      if (countdownTimerRef.current !== null) {
+        clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
+      }
+      recorderRef.current?.dispose();
+      recorderRef.current = null;
     };
-    setDraft({ trackId, audio: next });
-    const result = applyOps(label, [{ op: 'set_track_audio', trackId, audio: next }]);
-    if (result.warnings.length > 0) {
-      // core/commands.ts does not apply this op yet; report what the store said.
-      toast({ message: result.warnings[0], tone: 'danger' });
-    }
+  }, []);
+
+  function resolveVoiceoverTrackId(): string {
+    const latest = useEditorStore.getState().project;
+    const voiceTrack = latest.tracks.find(
+      (t) => t.kind === 'audio' && /voice|mic|narration/i.test(t.name),
+    );
+    if (voiceTrack) return voiceTrack.id;
+    const anyAudio = duckTargetTrackId(latest);
+    if (anyAudio) return anyAudio;
+    return addTrack('audio', 'Voiceover') ?? 'audio';
   }
 
-  function insertAudio(asset: MediaAsset, label: string): string | null {
+  function insertAudio(asset: MediaAsset, label: string, preferredTrackId?: string): string | null {
+    const targetTrack = preferredTrackId ?? duckTargetTrackId(useEditorStore.getState().project) ?? 'audio';
     const clipId = addClip({
       op: 'add_clip',
-      trackId: duckTargetTrackId(project) ?? 'audio',
+      trackId: targetTrack,
       kind: 'audio',
       mediaId: asset.id,
       start: Math.max(0, playhead),
@@ -245,8 +307,169 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
       return null;
     }
     setBeatClipId(clipId);
+    useEditorStore.getState().selectClip(clipId);
     onSelectClip?.(clipId);
     return clipId;
+  }
+
+  async function beginCaptureNow() {
+    setRecError(null);
+    setRecElapsed(0);
+    setMicLevel(0);
+
+    const recorder = createVoiceoverRecorder({
+      onLevel: (lvl) => setMicLevel(lvl),
+      onElapsed: (sec) => setRecElapsed(sec),
+      onStateChange: (next) => setRecState(next),
+    });
+    recorderRef.current = recorder;
+
+    try {
+      await recorder.start();
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Microphone access denied.';
+      setRecError(msg);
+      setRecState('idle');
+      recorderRef.current = null;
+      toast({ message: msg, tone: 'danger' });
+    }
+  }
+
+  function handleStartRecording() {
+    if (recState === 'recording' || recState === 'requesting' || recState === 'processing') return;
+    setRecError(null);
+
+    if (!countdownEnabled) {
+      void beginCaptureNow();
+      return;
+    }
+
+    setCountdownLeft(3);
+    let remaining = 3;
+    if (countdownTimerRef.current !== null) clearInterval(countdownTimerRef.current);
+    countdownTimerRef.current = setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        setCountdownLeft(remaining);
+        return;
+      }
+      if (countdownTimerRef.current !== null) {
+        clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
+      }
+      setCountdownLeft(null);
+      void beginCaptureNow();
+    }, 1000);
+  }
+
+  function handleCancelCountdown() {
+    if (countdownTimerRef.current !== null) {
+      clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+    setCountdownLeft(null);
+  }
+
+  async function handleStopRecording() {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    try {
+      const result = await recorder.stop();
+      recorderRef.current = null;
+      setMicLevel(0);
+      setRecElapsed(0);
+
+      addMedia(result.asset);
+      const trackId = resolveVoiceoverTrackId();
+      const clipId = insertAudio(result.asset, result.asset.name, trackId);
+      if (clipId) {
+        toast({
+          message: `Recorded voiceover (${result.duration.toFixed(1)}s) inserted at playhead.`,
+          tone: 'success',
+        });
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Could not finish recording.';
+      setRecError(msg);
+      setRecState('idle');
+      recorderRef.current = null;
+      toast({ message: msg, tone: 'danger' });
+    }
+  }
+
+  function handleCancelRecording() {
+    handleCancelCountdown();
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    setMicLevel(0);
+    setRecElapsed(0);
+    setRecState('idle');
+  }
+
+  /** Update smooth local slider draft during drag without creating undo spam. */
+  function mixDraft(trackId: string, patch: Partial<TrackAudio>) {
+    const track = project.tracks.find((item) => item.id === trackId);
+    if (!track) return;
+    const next = {
+      ...resolveTrackAudio(track.audio),
+      ...(draft?.trackId === trackId ? draft.audio : null),
+      ...patch,
+    };
+    setDraft({ trackId, audio: next });
+  }
+
+  /** Commit one atomic `set_track_audio` op to the store (one undo step). */
+  function mixCommit(trackId: string, patch: Partial<TrackAudio>, label: string) {
+    const track = project.tracks.find((item) => item.id === trackId);
+    if (!track) return;
+    const next = {
+      ...resolveTrackAudio(track.audio),
+      ...(draft?.trackId === trackId ? draft.audio : null),
+      ...patch,
+    };
+    setDraft(null);
+    const result = applyOps(label, [{ op: 'set_track_audio', trackId, audio: next }]);
+    if (result.warnings.length > 0) {
+      toast({ message: result.warnings[0], tone: 'danger' });
+    }
+  }
+
+  function isTrackSoloed(trackId: string): boolean {
+    if (trackIds.length <= 1) return false;
+    const target = project.tracks.find((t) => t.id === trackId);
+    if (!target || target.muted) return false;
+    return trackIds
+      .filter((id) => id !== trackId)
+      .every((id) => Boolean(project.tracks.find((t) => t.id === id)?.muted));
+  }
+
+  function toggleSolo(trackId: string) {
+    if (trackIds.length <= 1) {
+      const track = project.tracks.find((t) => t.id === trackId);
+      if (track?.muted) setTrackState(trackId, { muted: false });
+      return;
+    }
+
+    if (isTrackSoloed(trackId)) {
+      const prev = preSoloMutedRef.current;
+      preSoloMutedRef.current = null;
+      for (const id of trackIds) {
+        const restoreMuted = prev?.[id] ?? false;
+        setTrackState(id, { muted: restoreMuted });
+      }
+      return;
+    }
+
+    const snapshot: Record<string, boolean> = {};
+    for (const id of trackIds) {
+      const t = project.tracks.find((item) => item.id === id);
+      snapshot[id] = Boolean(t?.muted);
+    }
+    preSoloMutedRef.current = snapshot;
+
+    for (const id of trackIds) {
+      setTrackState(id, { muted: id !== trackId });
+    }
   }
 
   async function ensurePeaks(asset: MediaAsset) {
@@ -257,7 +480,10 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
       if (!waveform) setPeakNotes((current) => ({ ...current, [asset.id]: 'no decodable audio track' }));
     } catch (error) {
       setPeaks((current) => ({ ...current, [asset.id]: null }));
-      setPeakNotes((current) => ({ ...current, [asset.id]: `waveform unavailable: ${error instanceof Error ? error.message : String(error)}` }));
+      setPeakNotes((current) => ({
+        ...current,
+        [asset.id]: `waveform unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      }));
     }
   }
 
@@ -272,10 +498,16 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
       const bytes = await readSourceBytes(sourceForAsset(asset));
       const result = await decodeAndAnalyzeAudio(bytes, {});
       setAnalysis({ clipId: clip.id, result });
-      toast({ message: `Detected ${result.beats.length} onsets and ${result.silence.length} silence ranges in ${asset.name}.`, tone: 'success' });
+      toast({
+        message: `Detected ${result.beats.length} onsets and ${result.silence.length} silence ranges in ${asset.name}.`,
+        tone: 'success',
+      });
     } catch (error) {
       setAnalysis(null);
-      toast({ message: `Beat detection unavailable: ${error instanceof Error ? error.message : String(error)} Use manual markers.`, tone: 'danger' });
+      toast({
+        message: `Beat detection unavailable: ${error instanceof Error ? error.message : String(error)} Use manual markers.`,
+        tone: 'danger',
+      });
     } finally {
       setAnalysing(false);
     }
@@ -288,11 +520,11 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
       time: item.time,
       label: item.label,
     }));
-    if (!onWriteMarkers) {
-      toast({ message: `Marker write is not wired: the store exposes no marker action yet. ${markers.length} markers are ready for the host.`, tone: 'danger' });
-      return;
+    if (onWriteMarkers) {
+      onWriteMarkers(markers, mode);
+    } else {
+      setMarkersStore(markers, mode);
     }
-    onWriteMarkers(markers, mode);
     toast({ message: `Wrote ${markers.length} markers.`, tone: 'success' });
   }
 
@@ -307,19 +539,106 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
     <div className="panelstack audiopanel">
       <div className="audiopanel__tabs" role="tablist" aria-label="Audio sections">
         {SECTIONS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={section === id} className={`audiopanel__tab ${section === id ? 'is-on' : ''}`.trim()} onClick={() => setSection(id)}>
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={section === id}
+            className={`audiopanel__tab ${section === id ? 'is-on' : ''}`.trim()}
+            onClick={() => setSection(id)}
+          >
             {label}
           </button>
         ))}
       </div>
 
+      {section === 'voice' && (
+        <div className="audiopanel__strip" aria-label="Record voiceover studio">
+          <div className="audiopanel__striphead">
+            <span className="audiopanel__stripname" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <IconMic size={14} />
+              Record Voiceover
+            </span>
+            <Tag tone={recState === 'recording' ? 'warning' : countdownLeft !== null ? 'accent' : 'neutral'}>
+              {recState === 'recording'
+                ? `REC ${formatRecTime(recElapsed)}`
+                : countdownLeft !== null
+                  ? `Starting in ${countdownLeft}`
+                  : recState === 'processing'
+                    ? 'Saving…'
+                    : 'Ready'}
+            </Tag>
+          </div>
+
+          <Meter name="Microphone" level={micLevel} />
+
+          <div className="audiopanel__grp" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+            <Switch
+              on={countdownEnabled}
+              label={countdownEnabled ? '3-2-1 On' : '3-2-1 Off'}
+              ariaLabel="Toggle 3-2-1 recording countdown"
+              onClick={() => setCountdownEnabled((v) => !v)}
+            />
+            <span className="audiopanel__units t-mono">
+              {`Lands at ${formatDuration(playhead)}`}
+            </span>
+          </div>
+
+          <div className="audiopanel__grp">
+            {countdownLeft !== null ? (
+              <Button variant="secondary" size="sm" onClick={handleCancelCountdown}>
+                {`Cancel (${countdownLeft})`}
+              </Button>
+            ) : recState === 'recording' ? (
+              <>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  iconLeft={<IconRecord size={13} />}
+                  onClick={() => void handleStopRecording()}
+                >
+                  Stop & Insert
+                </Button>
+                <Button variant="ghost" size="sm" onClick={handleCancelRecording}>
+                  Discard
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!micSupported || recState === 'requesting' || recState === 'processing'}
+                iconLeft={<IconMic size={13} />}
+                onClick={handleStartRecording}
+              >
+                {recState === 'requesting'
+                  ? 'Requesting mic…'
+                  : recState === 'processing'
+                    ? 'Encoding…'
+                    : 'Start recording'}
+              </Button>
+            )}
+          </div>
+
+          {!micSupported ? (
+            <p className="audiopanel__units">Microphone capture is unavailable in this environment.</p>
+          ) : recError ? (
+            <p className="audiopanel__units">{recError}</p>
+          ) : null}
+        </div>
+      )}
+
       {(section === 'music' || section === 'voice') && (
         <>
-          {head(section === 'music' ? 'Music' : 'Voiceover', `${assets.length} audio assets`)}
+          {head(section === 'music' ? 'Music' : 'Voiceover Library', `${assets.length} audio assets`)}
           {assets.length === 0 ? (
             <div className="panelvoid">
               <p className="panelvoid__title">No audio in the library</p>
-              <p className="panelvoid__body">Import a music bed or a mic recording in the Media tab; it appears here with its waveform.</p>
+              <p className="panelvoid__body">
+                {section === 'voice'
+                  ? 'Record a voiceover above or import audio in the Media tab; it appears here with its waveform.'
+                  : 'Import a music bed or a mic recording in the Media tab; it appears here with its waveform.'}
+              </p>
             </div>
           ) : (
             <AssetList
@@ -331,18 +650,18 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
               selectedIds={selectedIds}
               music={section === 'music'}
               onEnsurePeaks={(asset) => void ensurePeaks(asset)}
-              onInsert={insertAudio}
+              onInsert={(asset, label) => insertAudio(asset, label)}
               onBed={(asset) => {
                 if (!insertAudio(asset, 'Voiceover')) return;
                 const target = duckTargetTrackId(project);
-                if (target) mix(target, { duck: true }, 'Duck music under voiceover');
+                if (target) mixCommit(target, { duck: true }, 'Duck music under voiceover');
               }}
             />
           )}
           <p className="panelnote">
             {section === 'music'
               ? 'Inserting adds a real audio clip on the audio track at the playhead.'
-              : 'Voiceover inserts on the audio track too. "Voiceover bed" also turns the music track duck on, through the same set_track_audio op.'}
+              : 'Recorded voiceovers save as PCM WAV with real peaks and land on the voiceover track at the playhead.'}
           </p>
         </>
       )}
@@ -358,21 +677,44 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
           ) : (
             trackIds.map((trackId) => {
               const track = project.tracks.find((item) => item.id === trackId)!;
-              const value = { ...resolveTrackAudio(track.audio), ...(draft?.trackId === trackId ? draft.audio : null) };
+              const value = {
+                ...resolveTrackAudio(track.audio),
+                ...(draft?.trackId === trackId ? draft.audio : null),
+              };
               const gains = clipVolumesOnTrack(project, trackId);
-              const patch = (next: Partial<TrackAudio>) => mix(trackId, next, `Mix ${track.name}`);
+              const soloed = isTrackSoloed(trackId);
               return (
                 <div key={trackId} className="audiopanel__strip">
                   <div className="audiopanel__striphead">
                     <span className="audiopanel__stripname">{track.name}</span>
-                    <Tag tone={track.muted ? 'warning' : 'neutral'}>{track.muted ? 'muted' : 'live'}</Tag>
+                    <Tag tone={track.muted ? 'warning' : soloed ? 'accent' : 'neutral'}>
+                      {track.muted ? 'muted' : soloed ? 'solo' : 'live'}
+                    </Tag>
                   </div>
-                  <Meter name={track.name} level={meterLevel(gains, value)} />
+                  <Meter name={track.name} level={track.muted ? 0 : meterLevel(gains, value)} />
                   <p className="audiopanel__units t-mono">
                     {`${formatGainDb(value.volume)} · pan ${formatPan(value.pan)} · clip gain ${gains.length > 0 ? formatGainDb(gains.reduce((a, b) => a * b, 1)) : 'none'}`}
                   </p>
-                  <Switch on={track.muted} label={track.muted ? 'Muted' : 'Mute'} ariaLabel={`Mute ${track.name}`} onClick={() => setTrackState(trackId, { muted: !track.muted })} />
-                  <Switch on={value.duck} label={value.duck ? 'Duck on' : 'Duck off'} ariaLabel={`Duck ${track.name} under speech`} onClick={() => patch({ duck: !value.duck })} />
+                  <div className="audiopanel__grp" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                    <Switch
+                      on={track.muted}
+                      label={track.muted ? 'Muted' : 'Mute'}
+                      ariaLabel={`Mute ${track.name}`}
+                      onClick={() => setTrackState(trackId, { muted: !track.muted })}
+                    />
+                    <Switch
+                      on={soloed}
+                      label={soloed ? 'Soloed' : 'Solo'}
+                      ariaLabel={`Solo ${track.name}`}
+                      onClick={() => toggleSolo(trackId)}
+                    />
+                  </div>
+                  <Switch
+                    on={value.duck}
+                    label={value.duck ? 'Auto-duck on' : 'Auto-duck off'}
+                    ariaLabel={`Duck ${track.name} under speech`}
+                    onClick={() => mixCommit(trackId, { duck: !value.duck }, `Toggle ducking on ${track.name}`)}
+                  />
                   {MIX_ROWS.map((row) => (
                     <Slider
                       key={row.key}
@@ -383,8 +725,8 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
                       value={value[row.key]}
                       format={() => row.readout(value)}
                       disabled={row.needsDuck === true && !value.duck}
-                      onChange={(next) => patch({ [row.key]: next === 0 ? 0 : next })}
-                      onCommit={(next) => patch({ [row.key]: next === 0 ? 0 : next })}
+                      onChange={(next) => mixDraft(trackId, { [row.key]: next === 0 ? 0 : next })}
+                      onCommit={(next) => mixCommit(trackId, { [row.key]: next === 0 ? 0 : next }, `Mix ${track.name}`)}
                     />
                   ))}
                 </div>
@@ -392,8 +734,8 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
             })
           )}
           <p className="panelnote">
-            Every fader is one `set_track_audio` op through applyOps, so a drag is one undo step. The meter reads clip and
-            track gain state, not live metering; mute is the track flag.
+            Every fader drag commits one `set_track_audio` op through `applyOps` for clean single-step undo; mute and
+            solo update the track flags consumed by the audio mix graph.
           </p>
         </>
       )}
@@ -426,14 +768,25 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
                 ))}
               </div>
               <div className="audiopanel__grp">
-                <Button variant="secondary" size="sm" disabled={analysing} iconLeft={<IconWaveform size={13} />} onClick={() => beatClip && void runAnalysis(beatClip)}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={analysing}
+                  iconLeft={<IconWaveform size={13} />}
+                  onClick={() => beatClip && void runAnalysis(beatClip)}
+                >
                   {analysing ? 'Analysing...' : 'Detect beats'}
                 </Button>
                 <Button
                   variant="ghost"
                   size="sm"
                   iconLeft={<IconPlus size={13} />}
-                  onClick={() => setManualMarkers((current) => [...current, { time: playhead, label: `Manual marker ${current.length + 1}` }])}
+                  onClick={() =>
+                    setManualMarkers((current) => [
+                      ...current,
+                      { time: playhead, label: `Manual marker ${current.length + 1}` },
+                    ])
+                  }
                 >
                   {`Place marker at ${formatDuration(playhead)}`}
                 </Button>
@@ -447,17 +800,25 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
                     {`${beats.slice(0, 12).map((time) => time.toFixed(2)).join(' ')}${beats.length > 12 ? ' ...' : ''}`}
                   </p>
                   <div className="audiopanel__grp">
-                    <Button variant="secondary" size="sm" onClick={() => writeMarkers(beatMarkers(beats, MARKER_MERGE_SECONDS, project.markers.length), 'append')}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => writeMarkers(beatMarkers(beats, MARKER_MERGE_SECONDS, project.markers.length), 'append')}
+                    >
                       Append beat markers
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => writeMarkers(beatMarkers(beats, MARKER_MERGE_SECONDS, 0), 'replace')}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => writeMarkers(beatMarkers(beats, MARKER_MERGE_SECONDS, 0), 'replace')}
+                    >
                       Replace markers
                     </Button>
                   </div>
                 </>
               ) : (
                 <p className="audiopanel__units">
-                  {`Detection reads ${beatAsset ? beatAsset.name : 'the chosen clip'} from disk and finds energy onsets, not a tempo map.`}
+                  {`Detection reads ${beatAsset ? beatAsset.name : 'the chosen clip'} and finds energy onsets, not a tempo map.`}
                 </p>
               )}
               {manualMarkers.length > 0 && (
@@ -467,12 +828,6 @@ export function AudioPanel({ onWriteMarkers, onSelectClip }: AudioPanelProps) {
                     Write manual markers
                   </Button>
                 </>
-              )}
-              {!onWriteMarkers && (
-                <p className="panelnote">
-                  Marker writing is not wired: the store exposes no marker action yet, so this panel hands the list to
-                  `onWriteMarkers` and changes nothing else.
-                </p>
               )}
             </>
           )}

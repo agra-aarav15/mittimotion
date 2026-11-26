@@ -277,6 +277,13 @@
   border-color: var(--warning-line);
   color: var(--warning);
 }
+/* Live/active state that is worth noticing but is not a warning: the one
+   accent, used as ink rather than as a fill so it stays quiet. */
+.mm-tag--accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-bright);
+}
 
 .mm-kbd {
   display: inline-flex;

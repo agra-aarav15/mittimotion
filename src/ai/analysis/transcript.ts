@@ -12,6 +12,7 @@
  * Transcription is honest about transport limits: no fake segments, no guessing
  * when the upload path is unavailable.
  */
+import type { CaptionCue, CaptionWord } from '../../core/types';
 import type { ProviderConfig, ProviderStore, TranscriptionSegment } from '../types';
 import { AiError, extractProviderMessage, isAiError } from '../errors';
 import { httpMultipart, httpRequest } from '../http';
@@ -20,6 +21,13 @@ import { getProviderKey } from '../keys';
 import { providerStore } from '../store';
 import { extractJsonObject } from '../../core/schema';
 import { endpointUrl, requireBaseUrl } from '../providers/util';
+import {
+  PAUSE_SEGMENTED_TAG,
+  decodeWavPcm,
+  segmentSpeechRegionsFromPcm,
+  transcribeWithLocalWhisper,
+  type LocalWhisperOptions,
+} from './localWhisper';
 
 export interface SttRequest {
   /** compressed audio bytes or WAV from `encodeWavPcm` */
@@ -386,5 +394,151 @@ export function createTranscriber(deps: Partial<TranscriptionDeps> = {}): Transc
   };
 }
 
+/**
+ * Interpolate per-word timestamps across `[start, end]` weighted by word length
+ * when a provider (or manual text) lacks native word alignment.
+ */
+function interpolateWords(segment: TranscriptionSegment): CaptionWord[] {
+  if (segment.words && segment.words.length > 0) {
+    return segment.words
+      .filter((w) => w.end > w.start && w.text.trim().length > 0)
+      .map((w) => ({
+        start: round3(Math.max(0, w.start)),
+        end: round3(w.end),
+        text: w.text.trim(),
+      }));
+  }
+  const tokens = segment.text.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+  const totalSpan = Math.max(0.05, segment.end - segment.start);
+  const weights = tokens.map((tok) => Math.max(1, tok.replace(/[^\w]/g, '').length) + 1.5);
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  const words: CaptionWord[] = [];
+  let cursor = segment.start;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const share = (weights[i] / totalWeight) * totalSpan;
+    const end = i === tokens.length - 1 ? segment.end : Math.min(segment.end, cursor + share);
+    words.push({
+      start: round3(Math.max(0, cursor)),
+      end: round3(Math.max(cursor + 0.01, end)),
+      text: tokens[i],
+    });
+    cursor = end;
+  }
+  return words;
+}
+
+/**
+ * Split transcription segments into crisp 2–4 word viral `CaptionCue[]` chunks
+ * with per-word timestamps for Hormozi / Bounce / Karaoke caption animations.
+ * Passing `maxWords <= 0` or `Infinity` preserves one cue per segment while still
+ * populating per-word timestamps.
+ */
+export function splitSegmentsIntoViralChunks(
+  segments: TranscriptionSegment[],
+  maxWords = 3,
+): CaptionCue[] {
+  const cues: CaptionCue[] = [];
+  const limit = Number.isFinite(maxWords) && maxWords > 0 ? Math.max(1, Math.floor(maxWords)) : Infinity;
+
+  for (const seg of segments) {
+    const clean = seg.text.trim();
+    if (!clean || seg.end <= seg.start) continue;
+
+    // Keep acoustic placeholder tags intact as a single editable cue.
+    if (clean.includes(PAUSE_SEGMENTED_TAG)) {
+      cues.push({
+        start: round3(Math.max(0, seg.start)),
+        end: round3(seg.end),
+        text: clean,
+      });
+      continue;
+    }
+
+    const words = interpolateWords(seg);
+    if (words.length === 0) continue;
+
+    if (!Number.isFinite(limit) || words.length <= limit) {
+      cues.push({
+        start: words[0].start,
+        end: words[words.length - 1].end,
+        text: words.map((w) => w.text).join(' '),
+        words,
+      });
+      continue;
+    }
+
+    let bucket: CaptionWord[] = [];
+    for (let i = 0; i < words.length; i += 1) {
+      const word = words[i];
+      bucket.push(word);
+      const endsSentence = /[.!?]$/.test(word.text);
+      const reachedLimit = bucket.length >= limit;
+      const shouldFlush = reachedLimit || (endsSentence && bucket.length >= 2) || i === words.length - 1;
+      if (shouldFlush) {
+        cues.push({
+          start: bucket[0].start,
+          end: bucket[bucket.length - 1].end,
+          text: bucket.map((w) => w.text).join(' '),
+          words: bucket,
+        });
+        bucket = [];
+      }
+    }
+  }
+
+  return cues;
+}
+
+/**
+ * Multi-provider STT helper: tries configured cloud Whisper/Gemini providers first,
+ * and falls back seamlessly to local Whisper / acoustic pause-segmentation when
+ * no cloud provider is configured or reachable.
+ */
+export async function transcribeAudioWithFallback(
+  request: SttRequest,
+  deps: Partial<TranscriptionDeps> & {
+    localOptions?: LocalWhisperOptions;
+    allowLocalFallback?: boolean;
+  } = {},
+): Promise<TranscriptionResult> {
+  const store = deps.store ?? providerStore;
+  const candidates = resolveTaskRouting(store.ordered(), 'transcription', { requireAudio: true });
+  const cloudWarnings: string[] = [];
+
+  if (candidates.length > 0) {
+    try {
+      return await createTranscriber(deps)(request);
+    } catch (error) {
+      if (isAiError(error) && error.kind === 'aborted') throw error;
+      if (deps.allowLocalFallback === false) throw error;
+      cloudWarnings.push(
+        error instanceof Error ? error.message : 'Cloud transcription failed; falling back to local Whisper.',
+      );
+    }
+  }
+
+  if (deps.allowLocalFallback === false) {
+    throw new AiError(
+      'config',
+      'No speech-to-text model is configured. Add a Whisper-capable provider (OpenAI/Groq) or a Gemini key.',
+    );
+  }
+
+  const local = await transcribeWithLocalWhisper(request, deps.localOptions);
+  return {
+    segments: local.segments,
+    providerId: local.providerId,
+    model: local.model,
+    warnings: [...cloudWarnings, ...local.warnings],
+  };
+}
+
 /** Analyze free-form provider JSON segments (exported for tests). */
-export { parseWhisperResponse };
+export {
+  parseWhisperResponse,
+  transcribeWithLocalWhisper,
+  segmentSpeechRegionsFromPcm,
+  decodeWavPcm,
+  PAUSE_SEGMENTED_TAG,
+};

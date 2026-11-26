@@ -22,6 +22,8 @@
      safe-area padding keeps the bar and the bottom dock clear of the status and
      navigation bars (all four insets are 0 on desktop, so layout is unchanged). */
   height: 100dvh;
+  width: 100%;
+  max-width: 100vw;
   min-width: 0;
   overflow: hidden;
   padding-top: env(safe-area-inset-top, 0px);
@@ -843,8 +845,9 @@
 .edstage__metadim {
   font-size: 9.5px;
   color: var(--fg-muted);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .edstage__canvas {
   flex: 1;
@@ -987,11 +990,13 @@
   font-size: 8.5px;
   letter-spacing: 0.03em;
   color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
 }
 .edinspect__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .edinspect__section {
@@ -1125,6 +1130,7 @@
   margin-left: auto;
   font-size: 9px;
   color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
 }
 .ifields {
   display: grid;
@@ -1223,8 +1229,9 @@
 .edtl__info {
   font-size: 9.5px;
   color: var(--fg-muted);
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .edtl__right {
@@ -1247,6 +1254,7 @@
   min-width: 44px;
   text-align: right;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .edtl__addtrack {
   display: inline-flex;
@@ -1789,6 +1797,9 @@
   .edstage__audiostat {
     display: none;
   }
+  .vumeter {
+    display: none;
+  }
   /* Keep current timecode + centered transport + compact quality selector on
      360-430px phones so nothing collides with the play button. */
   .edtransport {
@@ -1857,6 +1868,9 @@
     height: 30px;
   }
   .edstage__note {
+    display: none;
+  }
+  .vumeter {
     display: none;
   }
 }
@@ -2068,12 +2082,14 @@
 .aestyle-mini {
   display: flex;
   flex-direction: column;
-  padding: 10px 12px;
+  padding: var(--space-3);
   background: var(--panel);
   border: 1px solid var(--line-faint);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
 }
 
 .aestyle-mini:hover {

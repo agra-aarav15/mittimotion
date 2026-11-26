@@ -728,7 +728,10 @@ export class PixelCanvasContext {
   /** Fill the current path (used by mask building). */
   private fillPath(style: unknown): void {
     if (this.path.length < 3) return;
-    const color = parseCssColor(style) ?? { r: 255, g: 255, b: 255, a: 1 };
+    // `fill()` honours a gradient fillStyle exactly like `fillRect()` does, so a
+    // renderer that draws through a path keeps the same paint here.
+    const gradient = style instanceof PixelGradient ? style : null;
+    const color = gradient ? null : parseCssColor(style) ?? { r: 255, g: 255, b: 255, a: 1 };
     const minX = Math.max(0, Math.floor(Math.min(...this.path.map((point) => point[0]))));
     const maxX = Math.min(this.canvas.width - 1, Math.ceil(Math.max(...this.path.map((point) => point[0]))));
     const minY = Math.max(0, Math.floor(Math.min(...this.path.map((point) => point[1]))));
@@ -737,14 +740,16 @@ export class PixelCanvasContext {
       for (let px = minX; px <= maxX; px += 1) {
         if (!pointInPolygon(this.path, px + 0.5, py + 0.5)) continue;
         if (!this.insideClip(px + 0.5, py + 0.5)) continue;
+        const rgba = gradient ? this.gradientAt(gradient, px + 0.5, py + 0.5) : color;
+        if (!rgba) continue;
         const index = (py * this.canvas.width + px) * 4;
         compositePixel(
           this.pixelData,
           index,
-          color.r,
-          color.g,
-          color.b,
-          clamped01(color.a * this.globalAlpha),
+          rgba.r,
+          rgba.g,
+          rgba.b,
+          clamped01(rgba.a * this.globalAlpha),
           this.globalCompositeOperation,
         );
       }

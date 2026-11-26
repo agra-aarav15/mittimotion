@@ -35,7 +35,7 @@ import {
   MIN_SPEED,
   roundTime,
 } from './util';
-import { sanitiseSceneSpec, sanitiseScriptModule } from './programmatic';
+import { sanitiseComponentHtml, sanitiseSceneSpec, sanitiseScriptModule } from './programmatic';
 
 export { DEFAULT_CAPTION_STYLE, DEFAULT_FONT_FAMILY, DEFAULT_TEXT_STYLE } from './types';
 
@@ -160,12 +160,14 @@ export function createClip(input: NewClipInput): Clip {
         }
       : undefined;
   const motionInput = input.motion;
-  // The programmatic payloads (Mode 1 scene graph, Mode 2 code module) are part
-  // of the instance. They are rebuilt through the same total sanitisers the
-  // command layer uses, so a clip created here carries a drawable payload — a
-  // whitelist that forgot them would silently store a clip that renders nothing.
+  // The programmatic payloads (Mode 1 scene graph, Mode 2 code module, Mode 3 SVG
+  // component) are part of the instance. They are rebuilt through the same total
+  // sanitisers the command layer uses, so a clip created here carries a drawable
+  // payload — a whitelist that forgot them would silently store a clip that
+  // renders nothing.
   const sceneSpec = motionInput?.sceneSpec ? sanitiseSceneSpec(motionInput.sceneSpec) : undefined;
   const scriptModule = motionInput?.scriptModule ? sanitiseScriptModule(motionInput.scriptModule) : undefined;
+  const componentHtml = motionInput?.componentHtml ? sanitiseComponentHtml(motionInput.componentHtml) : undefined;
   const motion: MotionInstance | undefined =
     motionInput && typeof motionInput.templateId === 'string' && motionInput.templateId.length > 0
       ? {
@@ -176,6 +178,7 @@ export function createClip(input: NewClipInput): Clip {
           ...(motionInput.style ? { style: deepClone(motionInput.style) } : {}),
           ...(sceneSpec ? { sceneSpec } : {}),
           ...(scriptModule ? { scriptModule } : {}),
+          ...(componentHtml ? { componentHtml } : {}),
         }
       : undefined;
 

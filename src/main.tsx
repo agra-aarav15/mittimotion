@@ -11,6 +11,7 @@ import { useEditorStore } from './core/store';
 import { platform } from './platform';
 import { setAiPlatform, toAiPlatform } from './ai/platform';
 import { setMediaHandleResolver } from './media/source';
+import { installMcpRendererBridge } from './ai/agent/mcpBridge';
 
 // Inject the platform-backed media handle resolver (resolves local paths in Electron & Web)
 setMediaHandleResolver(platform);
@@ -19,6 +20,12 @@ setMediaHandleResolver(platform);
 // on desktop — the local-CLI spawn capability. Without this line every provider
 // key would fall back to browser storage and CLI providers could never run.
 setAiPlatform(toAiPlatform(platform));
+
+// Desktop only: answer the built-in MCP server's tool calls. External agents
+// (Claude Code, Codex, Antigravity) then edit this window's live project through
+// the same validated, undoable command layer the UI uses. A no-op on Web/Android
+// where `window.mitti` does not exist.
+installMcpRendererBridge();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('missing #root');

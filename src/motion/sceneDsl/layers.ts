@@ -18,6 +18,32 @@
 import type { MotionSceneLayer, MotionSceneLayerKind, MotionSceneTheme } from '../../core/types';
 import { clamp, clamp01, ease, formatNumber, maskReveal } from '../anim';
 import { FONT_MONO, FONT_UI, setFont, withAlpha } from '../draw';
+import {
+  drawAuroraBg,
+  drawBeamsBg,
+  drawBlurReveal,
+  drawCrosshair,
+  drawCrtWarpBg,
+  drawCurvedLoop,
+  drawDecryptedText,
+  drawDotGridBg,
+  drawGlassSurface,
+  drawGlitchText,
+  drawGradientText,
+  drawGridDistortionBg,
+  drawIridescenceBg,
+  drawShinyText,
+  drawSilkBg,
+  drawSparkBurst,
+  drawSplitFlapText,
+  drawSplitPop,
+  drawSpotlightCard,
+  drawSvgPath,
+  drawTiltedCard,
+  drawTrueFocusText,
+  drawWavesBg,
+  type ReactBitsStage,
+} from '../reactBits';
 import { createRng, hashSeed, solveSpring } from './spring';
 
 // ---------------------------------------------------------------------------
@@ -561,8 +587,36 @@ function codeTokenColor(kind: CodeTokenKind, theme: MotionSceneTheme): string {
 // 1 + 2. backgrounds
 // ---------------------------------------------------------------------------
 
-const renderBackground: SceneLayerRenderer = ({ ctx, box, theme, time, accent, progress, props }) => {
+const renderBackground: SceneLayerRenderer = ({ ctx, box, frameWidth, frameHeight, theme, time, accent, progress, props }) => {
   const kind = strProp(props, 'variant', 'linear');
+  const stage: ReactBitsStage = {
+    width: frameWidth,
+    height: frameHeight,
+    cx: frameWidth / 2,
+    cy: frameHeight / 2,
+    safe: Math.min(frameWidth, frameHeight) * 0.03,
+  };
+  if (kind === 'aurora') {
+    drawAuroraBg(ctx, stage, { time, progress, theme, colors: stringList(props, 'colors'), baseColor: theme.bgPrimary });
+    return;
+  }
+  if (kind === 'silk') {
+    drawSilkBg(ctx, stage, { time, progress, theme, secondaryColor: accent });
+    return;
+  }
+  if (kind === 'beams') {
+    drawBeamsBg(ctx, stage, { time, progress, theme, color: accent });
+    return;
+  }
+  if (kind === 'waves') {
+    fillPlate(ctx, box.x, box.y, box.width, box.height, theme.bgPrimary);
+    drawWavesBg(ctx, stage, { time, progress, theme, color: accent });
+    return;
+  }
+  if (kind === 'iridescence') {
+    drawIridescenceBg(ctx, stage, { time, progress, theme });
+    return;
+  }
   const angle = numProp(props, 'angle', 118, -720, 720) * (Math.PI / 180);
   const x = box.x;
   const y = box.y;
@@ -641,7 +695,27 @@ const renderBackground: SceneLayerRenderer = ({ ctx, box, theme, time, accent, p
   void time;
 };
 
-const renderGridBackground: SceneLayerRenderer = ({ ctx, box, theme, accent, time, progress, props }) => {
+const renderGridBackground: SceneLayerRenderer = ({ ctx, box, frameWidth, frameHeight, theme, accent, time, progress, props }) => {
+  const variant = strProp(props, 'variant', '');
+  const stage: ReactBitsStage = {
+    width: frameWidth,
+    height: frameHeight,
+    cx: frameWidth / 2,
+    cy: frameHeight / 2,
+    safe: Math.min(frameWidth, frameHeight) * 0.03,
+  };
+  if (variant === 'dotGrid') {
+    drawDotGridBg(ctx, stage, { time, progress, spacing: numProp(props, 'spacing', 56, 12, 400), activeColor: accent, theme });
+    return;
+  }
+  if (variant === 'gridDistortion') {
+    drawGridDistortionBg(ctx, stage, { time, progress, spacing: numProp(props, 'spacing', 84, 16, 400), theme });
+    return;
+  }
+  if (variant === 'crtWarp') {
+    drawCrtWarpBg(ctx, stage, { time, progress, color: accent, theme });
+    return;
+  }
   const spacing = numProp(props, 'spacing', 64, 8, 400);
   const perspective = strProp(props, 'perspective', 'flat') === 'perspective';
   const scrollSpeed = numProp(props, 'scrollSpeed', 0.4, -8, 8);
@@ -781,21 +855,68 @@ const renderParticleField: SceneLayerRenderer = ({ ctx, box, theme, accent, time
 // ---------------------------------------------------------------------------
 
 const renderKineticText: SceneLayerRenderer = (input) => {
-  const { ctx, box, theme, accent, props, reveal, progress, layer } = input;
+  const { ctx, box, frameWidth, frameHeight, theme, accent, props, reveal, progress, time, layer, seed } = input;
   const text = strProp(props, 'text', '');
   if (!text.trim()) return;
 
   const mode = strProp(props, 'mode', 'word');
-  const revealMode = strProp(props, 'reveal', 'slideUp');
+  const revealMode = strProp(props, 'reveal', strProp(props, 'effect', 'slideUp'));
   const align = ((): 'left' | 'center' | 'right' => {
     const value = strProp(props, 'align', 'center');
     return value === 'left' || value === 'right' ? value : 'center';
   })();
+  const size = numProp(props, 'size', 72, 8, 420);
+  const stage: ReactBitsStage = {
+    width: frameWidth,
+    height: frameHeight,
+    cx: box.x + box.width / 2,
+    cy: box.y + box.height / 2,
+    safe: Math.min(frameWidth, frameHeight) * 0.03,
+  };
+  const anchorX = align === 'center' ? box.x + box.width / 2 : align === 'right' ? box.x + box.width : box.x;
+  const anchorY = box.y + box.height / 2;
+  const rbProgress = clamp01(Math.max(progress, reveal));
+
+  if (revealMode === 'blurReveal') {
+    drawBlurReveal(ctx, stage, text, { x: anchorX, y: anchorY, size, align, maxWidth: box.width, progress: rbProgress, mode: mode === 'char' ? 'char' : 'word', theme });
+    return;
+  }
+  if (revealMode === 'splitPop') {
+    drawSplitPop(ctx, stage, text, { x: anchorX, y: anchorY, size, align, maxWidth: box.width, progress: rbProgress, mode: mode === 'word' ? 'word' : 'char', theme });
+    return;
+  }
+  if (revealMode === 'decrypted') {
+    drawDecryptedText(ctx, stage, text, { x: anchorX, y: anchorY, size, align, progress: rbProgress, seed, accentColor: accent, theme });
+    return;
+  }
+  if (revealMode === 'shiny') {
+    drawShinyText(ctx, stage, text, { x: anchorX, y: anchorY, size, align, progress: rbProgress, time, shineColor: theme.textPrimary, theme });
+    return;
+  }
+  if (revealMode === 'gradient') {
+    drawGradientText(ctx, stage, text, { x: anchorX, y: anchorY, size, align, progress: rbProgress, time, theme });
+    return;
+  }
+  if (revealMode === 'glitch') {
+    drawGlitchText(ctx, stage, text, { x: anchorX, y: anchorY, size, align, progress: rbProgress, time, seed, colorA: accent, theme });
+    return;
+  }
+  if (revealMode === 'curvedLoop') {
+    drawCurvedLoop(ctx, stage, text, { x: anchorX, y: anchorY, size, maxWidth: box.width, progress: rbProgress, time, theme });
+    return;
+  }
+  if (revealMode === 'splitFlap') {
+    drawSplitFlapText(ctx, stage, text, { x: anchorX, y: anchorY, size, progress: rbProgress, seed, accentColor: accent, theme });
+    return;
+  }
+  if (revealMode === 'trueFocus') {
+    drawTrueFocusText(ctx, stage, text, { x: anchorX, y: anchorY, size, progress: rbProgress, time, focusColor: accent, theme });
+    return;
+  }
   const karaoke = boolProp(props, 'karaoke', false);
   const letterSpacing = numProp(props, 'letterSpacing', 0, -6, 24);
   const requestedWidth = numProp(props, 'maxWidth', box.width, 0, 100000);
   const maxWidth = requestedWidth > 1.5 ? Math.min(requestedWidth, box.width) : box.width * Math.max(0.2, requestedWidth);
-  const size = numProp(props, 'size', 72, 8, 420);
   const family = theme.fontDisplay ?? FONT_UI;
   const weight = 600;
   const run: TextRun = {
@@ -907,7 +1028,60 @@ const renderKineticText: SceneLayerRenderer = (input) => {
 // 5. bento card
 // ---------------------------------------------------------------------------
 
-const renderBentoCard: SceneLayerRenderer = ({ ctx, box, theme, accent, props, progress, reveal }) => {
+const renderBentoCard: SceneLayerRenderer = ({ ctx, box, frameWidth, frameHeight, theme, accent, props, progress, reveal, time }) => {
+  const variant = strProp(props, 'variant', '');
+  const stage: ReactBitsStage = {
+    width: frameWidth,
+    height: frameHeight,
+    cx: frameWidth / 2,
+    cy: frameHeight / 2,
+    safe: Math.min(frameWidth, frameHeight) * 0.03,
+  };
+  if (variant === 'spotlightCard') {
+    drawSpotlightCard(ctx, stage, {
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      kicker: strProp(props, 'kicker', ''),
+      headline: strProp(props, 'metric', strProp(props, 'headline', '')),
+      subtitle: strProp(props, 'subtitle', ''),
+      spotlightColor: accent,
+      progress,
+      time,
+      theme,
+    });
+    return;
+  }
+  if (variant === 'tiltedCard') {
+    drawTiltedCard(ctx, stage, {
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      kicker: strProp(props, 'kicker', ''),
+      headline: strProp(props, 'metric', strProp(props, 'headline', '')),
+      subtitle: strProp(props, 'subtitle', ''),
+      badge: strProp(props, 'badge', ''),
+      progress,
+      time,
+      theme,
+    });
+    return;
+  }
+  if (variant === 'glassSurface') {
+    drawGlassSurface(ctx, stage, {
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      title: strProp(props, 'metric', strProp(props, 'headline', '')),
+      subtitle: strProp(props, 'subtitle', ''),
+      sheenProgress: progress,
+      theme,
+    });
+    return;
+  }
   const x = box.x;
   const y = box.y;
   const w = box.width;
@@ -1472,8 +1646,52 @@ const renderBadge: SceneLayerRenderer = ({ ctx, box, theme, accent, props, revea
 // 12. vector shape
 // ---------------------------------------------------------------------------
 
-const renderVectorShape: SceneLayerRenderer = ({ ctx, box, theme, accent, props, seed }) => {
+const renderVectorShape: SceneLayerRenderer = ({ ctx, box, frameWidth, frameHeight, theme, accent, props, seed, progress, reveal }) => {
   const shape = strProp(props, 'shape', 'rect');
+  const stage: ReactBitsStage = {
+    width: frameWidth,
+    height: frameHeight,
+    cx: frameWidth / 2,
+    cy: frameHeight / 2,
+    safe: Math.min(frameWidth, frameHeight) * 0.03,
+  };
+  if (shape === 'svgPath') {
+    const d = strProp(props, 'd', 'M 0 0 L 100 0 L 100 100 Z', 4000);
+    drawSvgPath(ctx, stage, d, {
+      x: box.x,
+      y: box.y,
+      scale: numProp(props, 'scale', Math.min(box.width, box.height) / 100, 0.01, 100),
+      progress: clamp01(Math.max(progress, reveal)),
+      stroke: props.stroke === null ? null : resolveColor(props.stroke, theme, accent),
+      fill: typeof props.fill === 'string' ? resolveColor(props.fill, theme, accent) : null,
+      lineWidth: numProp(props, 'lineWidth', 4, 0.5, 64),
+      theme,
+    });
+    return;
+  }
+  if (shape === 'crosshair') {
+    drawCrosshair(ctx, stage, {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      radius: Math.min(box.width, box.height) * 0.45,
+      progress: clamp01(Math.max(progress, reveal)),
+      color: accent,
+      theme,
+    });
+    return;
+  }
+  if (shape === 'sparkBurst') {
+    drawSparkBurst(ctx, stage, {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      radius: Math.min(box.width, box.height) * 0.48,
+      progress,
+      seed,
+      color: accent,
+      theme,
+    });
+    return;
+  }
   const fill = resolveColor(props.fill, theme, withAlpha(accent, 0.95));
   const strokeValue = props.stroke;
   const hasStroke = strokeValue === true || (typeof strokeValue === 'string' && strokeValue.trim().length > 0);

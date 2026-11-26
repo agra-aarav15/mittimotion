@@ -39,6 +39,72 @@ import {
   type FontSpec,
 } from '../draw';
 import type { MotionSize } from '../types';
+import {
+  drawAuroraBg,
+  drawBeamsBg,
+  drawBlob,
+  drawBlurReveal,
+  drawCrosshair,
+  drawCrtWarpBg,
+  drawCurvedLoop,
+  drawDecryptedText,
+  drawDock,
+  drawDotGridBg,
+  drawGlassSurface,
+  drawGlitchText,
+  drawGradientText,
+  drawGridDistortionBg,
+  drawIridescenceBg,
+  drawLightningBg,
+  drawMagicBento,
+  drawMarquee,
+  drawRibbons,
+  drawRotatingText,
+  drawShinyText,
+  drawSilkBg,
+  drawSparkBurst,
+  drawSplitFlapText,
+  drawSplitPop,
+  drawSpotlightCard,
+  drawStarfieldBg,
+  drawStepper,
+  drawSvgPath,
+  drawTiltedCard,
+  drawTrueFocusText,
+  drawWavesBg,
+  type RbAuroraOptions,
+  type RbBeamsOptions,
+  type RbBlobOptions,
+  type RbBlurRevealOptions,
+  type RbCrosshairOptions,
+  type RbCrtWarpOptions,
+  type RbCurvedLoopOptions,
+  type RbDecryptedTextOptions,
+  type RbDockOptions,
+  type RbDotGridOptions,
+  type RbGlassSurfaceOptions,
+  type RbGlitchTextOptions,
+  type RbGradientTextOptions,
+  type RbGridDistortionOptions,
+  type RbIridescenceOptions,
+  type RbLightningOptions,
+  type RbMagicBentoOptions,
+  type RbMarqueeOptions,
+  type RbRibbonsOptions,
+  type RbRotatingTextOptions,
+  type RbShinyTextOptions,
+  type RbSilkOptions,
+  type RbSparkBurstOptions,
+  type RbSplitFlapOptions,
+  type RbSplitPopOptions,
+  type RbSpotlightCardOptions,
+  type RbStarfieldOptions,
+  type RbStepperOptions,
+  type RbSvgPathOptions,
+  type RbTiltedCardOptions,
+  type RbTrueFocusOptions,
+  type RbWavesOptions,
+} from '../reactBits';
 
 export type { MotionSceneTheme, MotionParamSchema };
 
@@ -375,6 +441,16 @@ export interface MotionSdk {
       ctx: CanvasRenderingContext2D,
       options?: { count?: number; seed?: number; speed?: number; style?: 'dust' | 'sparks' | 'confetti'; color?: string; time?: number; alpha?: number },
     ): void;
+    aurora(ctx: CanvasRenderingContext2D, options?: RbAuroraOptions): void;
+    silk(ctx: CanvasRenderingContext2D, options?: RbSilkOptions): void;
+    beams(ctx: CanvasRenderingContext2D, options?: RbBeamsOptions): void;
+    dotGrid(ctx: CanvasRenderingContext2D, options?: RbDotGridOptions): void;
+    waves(ctx: CanvasRenderingContext2D, options?: RbWavesOptions): void;
+    gridDistortion(ctx: CanvasRenderingContext2D, options?: RbGridDistortionOptions): void;
+    crtWarp(ctx: CanvasRenderingContext2D, options?: RbCrtWarpOptions): void;
+    iridescence(ctx: CanvasRenderingContext2D, options?: RbIridescenceOptions): void;
+    lightning(ctx: CanvasRenderingContext2D, options?: RbLightningOptions): void;
+    starfield(ctx: CanvasRenderingContext2D, options?: RbStarfieldOptions): void;
   };
   text: {
     title(ctx: CanvasRenderingContext2D, text: string, options?: MotionSdkTextOptions): void;
@@ -382,6 +458,16 @@ export interface MotionSdk {
     paragraph(ctx: CanvasRenderingContext2D, text: string, options?: MotionSdkParagraphOptions): void;
     badge(ctx: CanvasRenderingContext2D, text: string, options?: MotionSdkBadgeOptions): void;
     counter(ctx: CanvasRenderingContext2D, options?: MotionSdkCounterOptions): void;
+    blurReveal(ctx: CanvasRenderingContext2D, text: string, options?: RbBlurRevealOptions): void;
+    splitPop(ctx: CanvasRenderingContext2D, text: string, options?: RbSplitPopOptions): void;
+    decrypted(ctx: CanvasRenderingContext2D, text: string, options?: RbDecryptedTextOptions): void;
+    shiny(ctx: CanvasRenderingContext2D, text: string, options?: RbShinyTextOptions): void;
+    gradient(ctx: CanvasRenderingContext2D, text: string, options?: RbGradientTextOptions): void;
+    glitch(ctx: CanvasRenderingContext2D, text: string, options?: RbGlitchTextOptions): void;
+    curvedLoop(ctx: CanvasRenderingContext2D, text: string, options?: RbCurvedLoopOptions): void;
+    splitFlap(ctx: CanvasRenderingContext2D, text: string, options?: RbSplitFlapOptions): void;
+    rotating(ctx: CanvasRenderingContext2D, options?: RbRotatingTextOptions): void;
+    trueFocus(ctx: CanvasRenderingContext2D, text: string, options?: RbTrueFocusOptions): void;
   };
   ui: {
     card(ctx: CanvasRenderingContext2D, options?: MotionSdkCardOptions): void;
@@ -391,6 +477,13 @@ export interface MotionSdk {
     browserFrame(ctx: CanvasRenderingContext2D, options?: MotionSdkWindowOptions): void;
     phoneFrame(ctx: CanvasRenderingContext2D, options?: MotionSdkWindowOptions): void;
     cursor(ctx: CanvasRenderingContext2D, options?: MotionSdkCursorOptions): void;
+    spotlightCard(ctx: CanvasRenderingContext2D, options?: RbSpotlightCardOptions): void;
+    tiltedCard(ctx: CanvasRenderingContext2D, options?: RbTiltedCardOptions): void;
+    glassSurface(ctx: CanvasRenderingContext2D, options?: RbGlassSurfaceOptions): void;
+    magicBento(ctx: CanvasRenderingContext2D, options?: RbMagicBentoOptions): void;
+    dock(ctx: CanvasRenderingContext2D, options?: RbDockOptions): void;
+    marquee(ctx: CanvasRenderingContext2D, options?: RbMarqueeOptions): void;
+    stepper(ctx: CanvasRenderingContext2D, options?: RbStepperOptions): void;
   };
   chart: {
     bars(ctx: CanvasRenderingContext2D, options?: MotionSdkBarsOptions): void;
@@ -410,6 +503,11 @@ export interface MotionSdk {
       progress?: number,
       color?: string,
     ): void;
+    svgPath(ctx: CanvasRenderingContext2D, d: string, options?: RbSvgPathOptions): void;
+    blob(ctx: CanvasRenderingContext2D, options?: RbBlobOptions): void;
+    ribbons(ctx: CanvasRenderingContext2D, options?: RbRibbonsOptions): void;
+    crosshair(ctx: CanvasRenderingContext2D, options?: RbCrosshairOptions): void;
+    sparkBurst(ctx: CanvasRenderingContext2D, options?: RbSparkBurstOptions): void;
   };
 }
 
@@ -827,6 +925,37 @@ export function createMotionSdk(options: MotionSdkOptions): MotionSdk {
         }
       }
     },
+
+    aurora(ctx: CanvasRenderingContext2D, options?: RbAuroraOptions): void {
+      drawAuroraBg(ctx, stage, options);
+    },
+    silk(ctx: CanvasRenderingContext2D, options?: RbSilkOptions): void {
+      drawSilkBg(ctx, stage, options);
+    },
+    beams(ctx: CanvasRenderingContext2D, options?: RbBeamsOptions): void {
+      drawBeamsBg(ctx, stage, options);
+    },
+    dotGrid(ctx: CanvasRenderingContext2D, options?: RbDotGridOptions): void {
+      drawDotGridBg(ctx, stage, options);
+    },
+    waves(ctx: CanvasRenderingContext2D, options?: RbWavesOptions): void {
+      drawWavesBg(ctx, stage, options);
+    },
+    gridDistortion(ctx: CanvasRenderingContext2D, options?: RbGridDistortionOptions): void {
+      drawGridDistortionBg(ctx, stage, options);
+    },
+    crtWarp(ctx: CanvasRenderingContext2D, options?: RbCrtWarpOptions): void {
+      drawCrtWarpBg(ctx, stage, options);
+    },
+    iridescence(ctx: CanvasRenderingContext2D, options?: RbIridescenceOptions): void {
+      drawIridescenceBg(ctx, stage, options);
+    },
+    lightning(ctx: CanvasRenderingContext2D, options?: RbLightningOptions): void {
+      drawLightningBg(ctx, stage, options);
+    },
+    starfield(ctx: CanvasRenderingContext2D, options?: RbStarfieldOptions): void {
+      drawStarfieldBg(ctx, stage, options);
+    },
   };
 
   const text = {
@@ -1017,6 +1146,37 @@ export function createMotionSdk(options: MotionSdkOptions): MotionSdk {
           maxWidth: stage.width * 0.7,
         });
       }
+    },
+
+    blurReveal(ctx: CanvasRenderingContext2D, value: string, options?: RbBlurRevealOptions): void {
+      drawBlurReveal(ctx, stage, value, options);
+    },
+    splitPop(ctx: CanvasRenderingContext2D, value: string, options?: RbSplitPopOptions): void {
+      drawSplitPop(ctx, stage, value, options);
+    },
+    decrypted(ctx: CanvasRenderingContext2D, value: string, options?: RbDecryptedTextOptions): void {
+      drawDecryptedText(ctx, stage, value, options);
+    },
+    shiny(ctx: CanvasRenderingContext2D, value: string, options?: RbShinyTextOptions): void {
+      drawShinyText(ctx, stage, value, options);
+    },
+    gradient(ctx: CanvasRenderingContext2D, value: string, options?: RbGradientTextOptions): void {
+      drawGradientText(ctx, stage, value, options);
+    },
+    glitch(ctx: CanvasRenderingContext2D, value: string, options?: RbGlitchTextOptions): void {
+      drawGlitchText(ctx, stage, value, options);
+    },
+    curvedLoop(ctx: CanvasRenderingContext2D, value: string, options?: RbCurvedLoopOptions): void {
+      drawCurvedLoop(ctx, stage, value, options);
+    },
+    splitFlap(ctx: CanvasRenderingContext2D, value: string, options?: RbSplitFlapOptions): void {
+      drawSplitFlapText(ctx, stage, value, options);
+    },
+    rotating(ctx: CanvasRenderingContext2D, options?: RbRotatingTextOptions): void {
+      drawRotatingText(ctx, stage, options);
+    },
+    trueFocus(ctx: CanvasRenderingContext2D, value: string, options?: RbTrueFocusOptions): void {
+      drawTrueFocusText(ctx, stage, value, options);
     },
   };
 
@@ -1402,6 +1562,28 @@ export function createMotionSdk(options: MotionSdkOptions): MotionSdk {
         });
       }
     },
+
+    spotlightCard(ctx: CanvasRenderingContext2D, options?: RbSpotlightCardOptions): void {
+      drawSpotlightCard(ctx, stage, options);
+    },
+    tiltedCard(ctx: CanvasRenderingContext2D, options?: RbTiltedCardOptions): void {
+      drawTiltedCard(ctx, stage, options);
+    },
+    glassSurface(ctx: CanvasRenderingContext2D, options?: RbGlassSurfaceOptions): void {
+      drawGlassSurface(ctx, stage, options);
+    },
+    magicBento(ctx: CanvasRenderingContext2D, options?: RbMagicBentoOptions): void {
+      drawMagicBento(ctx, stage, options);
+    },
+    dock(ctx: CanvasRenderingContext2D, options?: RbDockOptions): void {
+      drawDock(ctx, stage, options);
+    },
+    marquee(ctx: CanvasRenderingContext2D, options?: RbMarqueeOptions): void {
+      drawMarquee(ctx, stage, options);
+    },
+    stepper(ctx: CanvasRenderingContext2D, options?: RbStepperOptions): void {
+      drawStepper(ctx, stage, options);
+    },
   };
 
   const chart = {
@@ -1675,6 +1857,22 @@ export function createMotionSdk(options: MotionSdkOptions): MotionSdk {
         clamp01(num(options.alpha, 1)),
       );
     },
+
+    svgPath(ctx: CanvasRenderingContext2D, d: string, options?: RbSvgPathOptions): void {
+      drawSvgPath(ctx, stage, d, options);
+    },
+    blob(ctx: CanvasRenderingContext2D, options?: RbBlobOptions): void {
+      drawBlob(ctx, stage, options);
+    },
+    ribbons(ctx: CanvasRenderingContext2D, options?: RbRibbonsOptions): void {
+      drawRibbons(ctx, stage, options);
+    },
+    crosshair(ctx: CanvasRenderingContext2D, options?: RbCrosshairOptions): void {
+      drawCrosshair(ctx, stage, options);
+    },
+    sparkBurst(ctx: CanvasRenderingContext2D, options?: RbSparkBurstOptions): void {
+      drawSparkBurst(ctx, stage, options);
+    },
   };
 
   const sdk: MotionSdk = {
@@ -1800,6 +1998,16 @@ BACKGROUNDS  (fill the whole stage unless noted)
   mm.bg.gradient(ctx,{from,to,angle})
   mm.bg.grid(ctx,{spacing,scroll,alpha,color,dot})
   mm.bg.particles(ctx,{count,seed,speed,style:'dust'|'sparks'|'confetti',time})
+  mm.bg.aurora(ctx,{time,progress,speed,amplitude,colors,baseColor,alpha,theme})
+  mm.bg.silk(ctx,{time,progress,speed,layers,color,secondaryColor,alpha,theme})
+  mm.bg.beams(ctx,{time,progress,count,angle,color,alpha,speed,theme})
+  mm.bg.dotGrid(ctx,{time,progress,spacing,dotRadius,color,activeColor,originX,originY,alpha})
+  mm.bg.waves(ctx,{time,progress,lines,amplitude,frequency,color,alpha,theme})
+  mm.bg.gridDistortion(ctx,{time,progress,spacing,strength,color,alpha})
+  mm.bg.crtWarp(ctx,{time,progress,scanlineSpacing,curvature,rollSpeed,color,alpha})
+  mm.bg.iridescence(ctx,{time,progress,speed,colors,alpha})
+  mm.bg.lightning(ctx,{time,progress,seed,branches,color,alpha,x})
+  mm.bg.starfield(ctx,{time,progress,count,speed,seed,color,alpha})
 
 TEXT  ((x,y) is the ANCHOR; align defaults to 'center', baseline is middle)
   mm.text.title(ctx,text,{x,y,size,color,align,weight,maxWidth,maxLines,lineHeight,alpha,uppercase})
@@ -1807,6 +2015,16 @@ TEXT  ((x,y) is the ANCHOR; align defaults to 'center', baseline is middle)
   mm.text.paragraph(ctx,text,{x,y,size,color,width,lineHeight,align,weight,alpha})
   mm.text.badge(ctx,text,{x,y,size,color,bg,align,alpha})
   mm.text.counter(ctx,{x,y,from,to,progress,decimals,prefix,suffix,size,color,label})
+  mm.text.blurReveal(ctx,text,{x,y,size,color,align,progress,mode:'word'|'char',stagger,direction:'up'|'down',blurAmount})
+  mm.text.splitPop(ctx,text,{x,y,size,color,align,progress,mode:'char'|'word',stagger,stiffness,damping,tiltDeg})
+  mm.text.decrypted(ctx,text,{x,y,size,color,accentColor,align,progress,seed,revealMode:'sequential'|'random'})
+  mm.text.shiny(ctx,text,{x,y,size,color,shineColor,align,progress,time,speed,shineWidth})
+  mm.text.gradient(ctx,text,{x,y,size,colors,align,progress,time})
+  mm.text.glitch(ctx,text,{x,y,size,color,colorA,colorB,align,time,progress,intensity,seed})
+  mm.text.curvedLoop(ctx,text,{x,y,size,color,progress,time,curve:'wave'|'arc',amplitude,frequency,radius})
+  mm.text.splitFlap(ctx,text,{x,y,size,color,tileColor,accentColor,progress,seed})
+  mm.text.rotating(ctx,{words,x,y,size,color,pillColor,progress})
+  mm.text.trueFocus(ctx,text,{x,y,size,color,focusColor,dimAlpha,progress})
 
 UI  ((x,y) is the TOP-LEFT of the box)
   mm.ui.card(ctx,{x,y,width,height,kicker,headline,subtitle,icon,progress,theme})
@@ -1816,6 +2034,13 @@ UI  ((x,y) is the TOP-LEFT of the box)
   mm.ui.browserFrame(ctx,{x,y,width,height,url,lines,reveal,theme})
   mm.ui.phoneFrame(ctx,{x,y,width,height,title,lines,reveal,theme})
   mm.ui.cursor(ctx,{x,y,size,progress,click,label,color})
+  mm.ui.spotlightCard(ctx,{x,y,width,height,kicker,headline,subtitle,spotlightColor,spotX,spotY,progress,time,theme})
+  mm.ui.tiltedCard(ctx,{x,y,width,height,kicker,headline,subtitle,badge,tiltX,tiltY,progress,time,theme})
+  mm.ui.glassSurface(ctx,{x,y,width,height,radius,tint,borderColor,sheenProgress,title,subtitle,alpha,theme})
+  mm.ui.magicBento(ctx,{x,y,width,height,cells,columns,gap,progress,time,spotlightColor,theme})
+  mm.ui.dock(ctx,{x,y,width,height,items,activeIndex,progress,theme})
+  mm.ui.marquee(ctx,{x,y,width,height,items,progress,time,speed,theme})
+  mm.ui.stepper(ctx,{x,y,width,steps,progress,activeStep,theme})
 
 CHARTS  ((x,y) is the TOP-LEFT of the plot box)
   mm.chart.bars(ctx,{x,y,width,height,labels,values,progress,max,unit,highlight,theme})
@@ -1828,6 +2053,11 @@ DRAW
   mm.draw.arrow(ctx,{x,y},{x,y},{color,lineWidth,headSize,progress})
   mm.draw.glowCircle(ctx,x,y,r,color,{alpha,core})
   mm.draw.lineWipe(ctx,{x,y,width,progress,color,thickness})
+  mm.draw.svgPath(ctx,d,{x,y,scale,rotation,progress,stroke,fill,lineWidth,alpha})
+  mm.draw.blob(ctx,{x,y,radius,time,progress,seed,color,stroke,alpha})
+  mm.draw.ribbons(ctx,{time,progress,count,color,secondaryColor,alpha})
+  mm.draw.crosshair(ctx,{x,y,radius,progress,color,alpha})
+  mm.draw.sparkBurst(ctx,{x,y,radius,count,progress,seed,color,alpha})
 
 MODULES
 Each file is CommonJS-lite: require('./theme.js') / require('./helpers.js') resolve inside the bundle and

@@ -29,6 +29,7 @@ import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { authorizeProjectMedia, createPathRegistry } from './path-allowlist.mjs';
+import { startMcpServer, MCP_TOOLS } from './mcpServer.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = !app.isPackaged;
@@ -1050,6 +1051,22 @@ function registerIpc() {
     return true;
   });
 
+  // --- built-in MCP bridge ------------------------------------------------
+  // The MCP server lives in the main process; the editor lives in the renderer.
+  // These two channels are the whole bridge: a command out, a reply back.
+  ipcMain.handle('mcp:reply', (_event, payload = {}) => {
+    const { requestId, ok, result, error } = payload;
+    if (typeof requestId !== 'string' || !requestId) return false;
+    const pending = mcpPending.get(requestId);
+    if (!pending) return false; // already timed out or answered
+    mcpPending.delete(requestId);
+    clearTimeout(pending.timer);
+    if (ok) pending.resolve(result ?? null);
+    else pending.reject(new Error(typeof error === 'string' && error ? error : 'MCP tool call failed.'));
+    return true;
+  });
+  ipcMain.handle('mcp:status', () => mcpStatus());
+
   // --- network -----------------------------------------------------------
   ipcMain.handle('http:request', (_event, request = {}) => handleHttpRequest(request));
   ipcMain.handle('http:abort', (_event, requestId) => {
@@ -1316,6 +1333,91 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 // ---------------------------------------------------------------------------
+// Built-in MCP server (external agents: Claude Code, Codex, Antigravity, ...)
+//
+// The server is transport only. Every tool call is forwarded to the focused
+// renderer, which executes it against the live project through the same
+// validated, undoable command layer the UI uses — so an external agent can never
+// write something the editor itself could not do.
+// ---------------------------------------------------------------------------
+
+/** @type {{ url: string, port: number, close: () => Promise<void>, state: () => object } | null} */
+let mcpServer = null;
+let mcpStartError = '';
+
+/** requestId -> { resolve, reject, timer } for in-flight renderer tool calls. */
+const mcpPending = new Map();
+
+function mcpTargetWindow() {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && !focused.isDestroyed()) return focused;
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  const [first] = BrowserWindow.getAllWindows();
+  return first && !first.isDestroyed() ? first : null;
+}
+
+/** Forward one tool call into the renderer and await its reply. */
+function callRendererTool(tool, args) {
+  const win = mcpTargetWindow();
+  if (!win) return Promise.reject(new Error('No MittiMotion window is open.'));
+  const requestId = `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      mcpPending.delete(requestId);
+      reject(new Error(`The editor did not answer "${tool}" within 120s.`));
+    }, 120_000);
+    mcpPending.set(requestId, { resolve, reject, timer });
+    win.webContents.send('mcp:command', { requestId, tool, args: args ?? {} });
+  });
+}
+
+function mcpStatus() {
+  const state = mcpServer ? mcpServer.state() : null;
+  const token = process.env.MITTI_MCP_TOKEN ?? '';
+  return {
+    running: Boolean(mcpServer),
+    url: mcpServer?.url ?? '',
+    host: '127.0.0.1',
+    port: mcpServer?.port ?? 0,
+    // Tool names come from the server so the Settings panel can never advertise
+    // a tool the running endpoint does not expose.
+    tools: mcpServer ? MCP_TOOLS.map((tool) => tool.name) : [],
+    toolCount: state?.toolCount ?? 0,
+    calls: state?.calls ?? 0,
+    uptimeSec: state?.uptimeSec ?? 0,
+    tokenRequired: Boolean(token),
+    // Only echoed when the user set MITTI_MCP_TOKEN themselves, so the copied
+    // client config is copy-paste correct. The endpoint is loopback-only.
+    ...(token ? { token } : {}),
+    ...(mcpStartError ? { error: mcpStartError } : {}),
+  };
+}
+
+async function startBuiltInMcpServer() {
+  if (process.env.MITTI_MCP_DISABLE === '1') return;
+  try {
+    mcpServer = await startMcpServer({
+      callTool: (tool, args) => callRendererTool(tool, args),
+      status: () => mcpStatus(),
+    });
+    logLine('info', `MCP server listening on ${mcpServer.url}`);
+  } catch (error) {
+    mcpStartError = error instanceof Error ? error.message : String(error);
+    logLine('error', `MCP server failed to start: ${mcpStartError}`);
+  }
+}
+
+app.on('will-quit', () => {
+  for (const [, pending] of mcpPending) {
+    clearTimeout(pending.timer);
+    pending.reject(new Error('MittiMotion is shutting down.'));
+  }
+  mcpPending.clear();
+  void mcpServer?.close();
+  mcpServer = null;
+});
+
+// ---------------------------------------------------------------------------
 // App lifecycle
 // ---------------------------------------------------------------------------
 
@@ -1359,6 +1461,10 @@ if (!app.requestSingleInstanceLock()) {
       registerIpc();
       buildMenu();
       createWindow();
+
+      // Start the local MCP endpoint for external agents. Failure is logged and
+      // reported through mcp:status rather than blocking the app.
+      void startBuiltInMcpServer();
 
       if (isDev && process.env.MITTI_SMOKE === '1') {
         const win = mainWindow;

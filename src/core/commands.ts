@@ -38,7 +38,7 @@ import {
 } from './project';
 import { normaliseKeyframes, splitKeyframes } from './keyframes';
 import { clampTransition } from './transitions';
-import { sanitiseSceneSpec, sanitiseScriptModule } from './programmatic';
+import { sanitiseComponentHtml, sanitiseSceneSpec, sanitiseScriptModule } from './programmatic';
 import { findLayout } from './catalog/layouts';
 import { VIBES } from './catalog/vibes';
 import { findTitle } from './catalog/titles';
@@ -102,12 +102,16 @@ const EFFECT_IDS: EffectId[] = [
   'sharpen',
   'glow',
   'bloom',
+  'halation',
   'grain',
   'vhs',
   'chroma-split',
   'light-leak',
   'glitch',
   'mirror',
+  'kaleidoscope',
+  'fisheye',
+  'directional-blur',
   'pixelate',
   'halftone',
   'scanlines',
@@ -424,7 +428,7 @@ function normaliseTextStyle(input: Partial<TextStyle> | undefined, base: TextSty
 
 function normaliseCaptionStyle(input: Partial<CaptionStyle> | undefined, base: CaptionStyle): CaptionStyle {
   const merged: CaptionStyle = { ...base, ...(input ?? {}) };
-  const presets = ['clean', 'bold', 'boxed', 'karaoke', 'minimal'] as const;
+  const presets = ['clean', 'bold', 'boxed', 'karaoke', 'minimal', 'hormozi', 'bounce'] as const;
   const preset = (presets as readonly string[]).includes(merged.preset) ? merged.preset : base.preset;
   return {
     preset,
@@ -493,6 +497,12 @@ function normaliseMotion(
         : motion?.scriptModule !== undefined
           ? sanitiseScriptModule(motion.scriptModule)
           : base?.scriptModule,
+    componentHtml:
+      motion?.componentHtml === null
+        ? undefined
+        : motion?.componentHtml !== undefined
+          ? sanitiseComponentHtml(motion.componentHtml)
+          : base?.componentHtml,
   };
   if (!merged.templateId) return undefined;
   const cleanParams: MotionInstance['params'] = {};
@@ -509,6 +519,7 @@ function normaliseMotion(
     ...(merged.style ? { style: { ...merged.style } } : {}),
     ...(merged.sceneSpec ? { sceneSpec: merged.sceneSpec } : {}),
     ...(merged.scriptModule ? { scriptModule: merged.scriptModule } : {}),
+    ...(merged.componentHtml ? { componentHtml: merged.componentHtml } : {}),
   };
 }
 
@@ -554,6 +565,10 @@ export function normaliseGrade(partial?: Partial<Grade> | null): Partial<Grade> 
     else out.gain = clean;
   }
   if (typeof partial.look === 'string' && partial.look.length > 0) out.look = partial.look;
+  if (typeof partial.lutId === 'string' && partial.lutId.length > 0) out.lutId = partial.lutId;
+  if (typeof partial.lutAmount === 'number' && Number.isFinite(partial.lutAmount)) {
+    out.lutAmount = clamp(partial.lutAmount, 0, 1);
+  }
   return Object.keys(out).length > 0 ? (out as unknown as Partial<Grade>) : undefined;
 }
 
@@ -1422,6 +1437,7 @@ function applyAddMotion(project: Project, op: Extract<EditOp, { op: 'add_motion'
     out: 'easeIn',
     ...(op.sceneSpec !== undefined ? { sceneSpec: op.sceneSpec } : {}),
     ...(op.scriptModule !== undefined ? { scriptModule: op.scriptModule } : {}),
+    ...(op.componentHtml !== undefined ? { componentHtml: op.componentHtml } : {}),
   });
   if (!motionInstance) return noChange(project, [...warnings, 'add_motion rejected: invalid template']);
   if (!resolution.trackId) return noChange(project, warnings);
@@ -1440,6 +1456,7 @@ function applyAddMotion(project: Project, op: Extract<EditOp, { op: 'add_motion'
         op.label ??
         motionInstance.sceneSpec?.title ??
         motionInstance.scriptModule?.title ??
+        motionInstance.componentHtml?.title ??
         op.templateId,
     }),
   );
