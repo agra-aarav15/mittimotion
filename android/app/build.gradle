@@ -22,8 +22,8 @@ android {
         applicationId "dev.aarav.mittimotion"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "0.3.0"
+        versionCode 5
+        versionName "0.3.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -32,6 +32,22 @@ android {
         }
     }
     signingConfigs {
+        // Sideload builds need one stable identity. The default debug keystore lives under
+        // ANDROID_SDK_HOME on a laptop and in a throwaway directory on a CI runner, so two
+        // builds of the same version ship different certificates — and Android then answers
+        // "App not installed" when the newer APK tries to replace the installed one
+        // (INSTALL_FAILED_UPDATE_INCOMPATIBLE). This keystore is committed on purpose: it
+        // only ever signs debug/sideload APKs, it is never accepted for distribution, and
+        // losing it would strand every copy already installed on a phone.
+        debug {
+            storeFile rootProject.file('keystore/mittimotion-sideload.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
+        }
         release {
             if (keystoreProperties['storeFile']) {
                 storeFile rootProject.file(keystoreProperties['storeFile'])

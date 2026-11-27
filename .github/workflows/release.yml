@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish or update (e.g. v0.3.0)'
+        description: 'Release tag to publish or update (e.g. v0.3.1)'
         required: true
-        default: 'v0.3.0'
+        default: 'v0.3.1'
 
 permissions:
   contents: write
@@ -213,13 +213,17 @@ jobs:
           ### Downloads
           - **Windows Installer (recommended):** \`MittiMotion-Setup-${VERSION}.exe\`
           - **Windows Portable (no install):** \`MittiMotion-${VERSION}-win-x64.exe\`
-          - **Android Installable APK (sideload-ready):** \`MittiMotion-${VERSION}.apk\` (signed with Android debug key so it installs directly on Android devices; unsigned release build also attached as \`MittiMotion-${VERSION}-android-release-unsigned.apk\`)
+          - **Android APK (sideload):** \`MittiMotion-${VERSION}.apk\` — signed with the project's fixed sideload key, so it installs over an earlier build. Unsigned release variant: \`MittiMotion-${VERSION}-android-release-unsigned.apk\`.
           - **Linux:** \`MittiMotion-${VERSION}-linux-x86_64.AppImage\` & \`MittiMotion-${VERSION}-linux-amd64.deb\`
 
-          ### Highlights in V3
-          - **Two-Surface Studio Architecture:** Clean Home launcher + focused Editor workspace with modal Export & Settings overlays.
-          - **Real Canvas2D & Audio Engine:** Color grading, effects, masks/shapes, speed ramps, multi-track audio graph & VU metering, filmstrip/waveform timeline lanes, and WebCodecs MP4 export.
-          - **Offline-Resilient AI Director, AutoCut & Vibe:** Supports OpenAI-compatible APIs, Gemini, Anthropic, local HTTP models, CLI providers, and zero-key Local Film Grammar fallback.
+          ### What changed in ${VERSION}
+          - **FFmpeg finishing pass:** render once with the built-in encoder, then normalise loudness and burn in subtitles with whatever encoder this machine really has (x264, x265, SVT-AV1, NVENC, QSV, VideoToolbox).
+          - **yt-dlp URL import:** paste a link in the media panel and pull the source down at full quality.
+          - **Settings → Tool binaries:** shows the ffmpeg, ffprobe and yt-dlp it actually resolved, or says it found none.
+          - **Smarter cuts and captions:** hook rubric, boundary snapping, speech-island VAD, take selection, caption safe zones.
+          - **Preview parity:** a seek barrier plus an asset readiness gate, so the frame you see is the frame that exports.
+          - **Layout fixes:** the encoder cards finally have styles, and sheets no longer paint a phantom horizontal scrollbar.
+          - **Android:** every APK is signed with one fixed sideload key now, so updates install over older copies instead of failing with "App not installed".
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then

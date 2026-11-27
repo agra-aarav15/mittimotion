@@ -9,7 +9,7 @@
  */
 const { contextBridge, ipcRenderer } = require('electron');
 
-let info = { platform: process.platform, version: '0.3.0', userData: '', autosaveDir: '', isPackaged: false };
+let info = { platform: process.platform, version: '0.3.1', userData: '', autosaveDir: '', isPackaged: false };
 try {
   const synced = ipcRenderer.sendSync('platform:info-sync');
   if (synced && typeof synced === 'object') info = synced;
@@ -89,7 +89,7 @@ function onMediaToolProgress(jobId, handler) {
 
 contextBridge.exposeInMainWorld('mitti', {
   platform: info.platform || process.platform,
-  version: info.version || '0.3.0',
+  version: info.version || '0.3.1',
   userData: info.userData || '',
   autosaveDir: info.autosaveDir || '',
   isPackaged: Boolean(info.isPackaged),

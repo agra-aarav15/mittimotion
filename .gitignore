@@ -15,6 +15,9 @@ release/
 android/keystore.properties
 *.jks
 *.keystore
+# …except the sideload key: every build (laptop and CI) must be signed with the
+# same certificate or Android refuses to install an update over the older APK.
+!android/keystore/mittimotion-sideload.keystore
 
 # capacitor / android
 android/.gradle/
