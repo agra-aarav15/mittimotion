@@ -213,7 +213,7 @@ jobs:
           ### Downloads
           - **Windows Installer (recommended):** \`MittiMotion-Setup-${VERSION}.exe\`
           - **Windows Portable (no install):** \`MittiMotion-${VERSION}-win-x64.exe\`
-          - **Android APK (sideload):** \`MittiMotion-${VERSION}.apk\` — signed with the project's fixed sideload key, so it installs over an earlier build. Unsigned release variant: \`MittiMotion-${VERSION}-android-release-unsigned.apk\`.
+          - **Android APK (sideload):** \`MittiMotion-${VERSION}.apk\` — signed with the project's fixed sideload key, so it installs over an earlier build.
           - **Linux:** \`MittiMotion-${VERSION}-linux-x86_64.AppImage\` & \`MittiMotion-${VERSION}-linux-amd64.deb\`
 
           ### What changed in ${VERSION}

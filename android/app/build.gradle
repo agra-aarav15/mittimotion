@@ -54,6 +54,15 @@ android {
                 storePassword keystoreProperties['storePassword']
                 keyAlias keystoreProperties['keyAlias']
                 keyPassword keystoreProperties['keyPassword']
+            } else if (rootProject.file('keystore/mittimotion-sideload.keystore').exists()) {
+                // No private release key here. Fall back to the committed sideload key rather
+                // than to the per-user debug keystore: a fresh CI runner has no
+                // ~/.android/debug.keystore at all, so `assembleRelease` used to fail with
+                // "Keystore file '/home/runner/.android/debug.keystore' not found".
+                storeFile rootProject.file('keystore/mittimotion-sideload.keystore')
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
             } else {
                 storeFile new File(System.getProperty('user.home'), '.android/debug.keystore')
                 storePassword 'android'
