@@ -30,6 +30,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { authorizeProjectMedia, createPathRegistry } from './path-allowlist.mjs';
 import { startMcpServer, MCP_TOOLS } from './mcpServer.mjs';
+import { createMediaTools } from './mediaTools.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = !app.isPackaged;
@@ -211,6 +212,25 @@ function mimeForPath(filePath) {
  */
 function mediaUrlForPath(filePath) {
   return `mitti-media://file/?p=${encodeURIComponent(filePath)}`;
+}
+
+/**
+ * Temp file the FFmpeg export pass writes, a sibling of the destination.
+ *
+ * Mirrors `tempSiblingPath` in src/export/ffmpegOutput.ts — the renderer derives the
+ * same name, and this side re-derives it so only a real sibling can ever be committed
+ * onto a user-chosen destination. Keep the two in step.
+ * @param {string} targetPath
+ * @param {string} token
+ */
+function tempSiblingFor(targetPath, token) {
+  const directory = path.dirname(targetPath);
+  const base = path.basename(targetPath);
+  const dot = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const extension = dot > 0 ? base.slice(dot) : '';
+  const safeToken = String(token || 'job').replace(/[^a-zA-Z0-9_-]/g, '') || 'job';
+  return path.join(directory, `${stem}.mittimotion-part-${safeToken}${extension}`);
 }
 
 function pathForMediaUrl(rawUrl) {
@@ -871,6 +891,62 @@ function registerCliHandlers() {
 }
 
 // ---------------------------------------------------------------------------
+// Optional media binaries (FFmpeg / ffprobe / yt-dlp)
+//
+// Detection and argv execution live in electron/mediaTools.mjs. The renderer
+// names a tool id; this process resolves the executable, so a hostile request
+// can never choose what gets spawned. No binary is bundled: when nothing is
+// installed the bridge reports `missing` and the UI offers an install hint.
+// ---------------------------------------------------------------------------
+
+/** @type {ReturnType<typeof createMediaTools> | null} */
+let mediaTools = null;
+
+function getMediaTools() {
+  if (!mediaTools) {
+    mediaTools = createMediaTools({
+      getConfiguredPath: async (toolId) => {
+        const prefs = await loadPrefs();
+        const key = toolId === 'yt-dlp' ? 'mediaTools.ytDlpPath' : `mediaTools.${toolId}Path`;
+        return typeof prefs[key] === 'string' ? prefs[key] : '';
+      },
+      resourcesPath: process.resourcesPath,
+      appPath: app.getAppPath(),
+      moduleDir: __dirname,
+      log: logLine,
+    });
+  }
+  return mediaTools;
+}
+
+function registerMediaToolHandlers() {
+  const tools = getMediaTools();
+
+  ipcMain.handle('mediaTools:status', () => tools.status());
+  ipcMain.handle('mediaTools:probe', () => tools.probe());
+
+  ipcMain.handle('mediaTools:run', async (event, request = {}) => {
+    const jobId =
+      typeof request?.jobId === 'string' && request.jobId.length > 0
+        ? request.jobId
+        : `media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const sender = event.sender;
+    const result = await tools.run({ ...request, jobId }, (progress) => {
+      // The window can close mid-export; progress must never throw into the job.
+      if (!sender.isDestroyed()) sender.send('mediaTools:progress', progress);
+    });
+    // Log the shape only: paths, titles and URLs stay out of the log file.
+    logLine(
+      'info',
+      `mediaTools:run ${request?.tool} -> code=${result.code} cancelled=${result.cancelled} ${result.durationMs}ms`,
+    );
+    return result;
+  });
+
+  ipcMain.handle('mediaTools:cancel', (_event, jobId) => tools.cancel(jobId));
+}
+
+// ---------------------------------------------------------------------------
 // IPC surface (typed on the renderer side by src/platform/*.ts)
 // ---------------------------------------------------------------------------
 
@@ -1010,6 +1086,60 @@ function registerIpc() {
     return result.filePath;
   });
 
+  // --- export finalisation ------------------------------------------------
+  //
+  // The FFmpeg pass never writes the destination directly: it renders into a
+  // temp sibling and this pair of channels performs the atomic swap (or the
+  // cleanup). Both authorize exactly ONE derived path next to a user-chosen
+  // destination, so the renderer still cannot name a path of its own.
+  ipcMain.handle('export:choose-output-path', async (_event, payload = {}) => {
+    const { defaultName, filters, token } = payload;
+    const result = await withWindowSaveDialog({ defaultPath: defaultName, filters });
+    if (result.canceled || !result.filePath) return null;
+    allowFilePath(result.filePath);
+    const safeToken = String(token || 'job').replace(/[^a-zA-Z0-9_-]/g, '') || 'job';
+    const tempPath = tempSiblingFor(result.filePath, safeToken);
+    allowFilePath(tempPath);
+    return { path: result.filePath, tempPath };
+  });
+
+  ipcMain.handle('export:commit-output', async (_event, payload = {}) => {
+    const target = typeof payload?.path === 'string' ? payload.path : '';
+    const tempPath = typeof payload?.tempPath === 'string' ? payload.tempPath : '';
+    const token = typeof payload?.token === 'string' ? payload.token : '';
+    if (!target || !tempPath || !token) {
+      throw new Error('export:commit-output: path, tempPath and token are required');
+    }
+    // Only the temp file derived from THIS token may be committed onto the
+    // destination: the rename stays atomic (same volume) and a stale temp file
+    // from another export can never be swapped in by mistake.
+    if (tempSiblingFor(target, token) !== tempPath) {
+      throw new Error('export:commit-output: the temp file must sit beside the destination');
+    }
+    try {
+      // Same-directory rename: on Windows this replaces an existing file, so an
+      // export can overwrite a previous one without a second prompt.
+      await fs.rename(tempPath, target);
+    } catch {
+      // Cross-device or a locked target: copy rather than fail an otherwise good render.
+      await fs.copyFile(tempPath, target);
+      await fs.rm(tempPath, { force: true });
+    }
+    return target;
+  });
+
+  ipcMain.handle('export:discard-output', async (_event, tempPath) => {
+    if (typeof tempPath !== 'string' || tempPath.length === 0) return false;
+    // The exact path was authorized when the destination was chosen.
+    if (!isPathAllowed(tempPath)) return false;
+    try {
+      await fs.rm(tempPath, { force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   // --- media -------------------------------------------------------------
   ipcMain.handle('media:url', (_event, filePath) => {
     if (typeof filePath !== 'string' || filePath.length === 0) throw new Error('media:url: path required');
@@ -1075,6 +1205,7 @@ function registerIpc() {
   });
   registerHttpSseHandler();
   registerCliHandlers();
+  registerMediaToolHandlers();
 
   // --- shell / window ----------------------------------------------------
   ipcMain.handle('shell:reveal', (_event, filePath) => {
@@ -1415,6 +1546,7 @@ app.on('will-quit', () => {
   mcpPending.clear();
   void mcpServer?.close();
   mcpServer = null;
+  mediaTools?.dispose();
 });
 
 // ---------------------------------------------------------------------------

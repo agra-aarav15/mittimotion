@@ -71,8 +71,58 @@ export * from './planner';
 export * from './agent';
 export * from './moments';
 
+// caption placement for vertical platforms (pure geometry, no AI runtime)
+export {
+  CAPTION_GAP_PX,
+  CAPTION_HYSTERESIS_PX,
+  CAPTION_PLACEMENT_LADDER,
+  CAPTION_SIDE_PADDING_PX,
+  DEFAULT_CAPTION_HEIGHT_PX,
+  MOUTH_FALLBACK_GAP_PX,
+  MOUTH_RATIO,
+  PLATFORM_CHROME,
+  SUBJECTLESS_ANCHOR_RATIO,
+  captionSafeArea,
+  chooseCaptionPlacement,
+  rectsOverlap,
+} from './captions';
+export type {
+  CaptionBand,
+  CaptionBandId,
+  CaptionPlacement,
+  CaptionPlacementInput,
+  PlatformChrome,
+  PlatformId,
+} from './captions';
+
 // analysis (audio / shots / speech-to-text)
 export * from './analysis';
+
+// first-party skill library: markdown instruction packs compiled into the bundle
+export {
+  SKILLS,
+  buildSkillIndex,
+  getSkill,
+  hasSkill,
+  hasSkillReference,
+  listSkillReferences,
+  listSkills,
+  normalizeSkillName,
+  skillLibraryLines,
+} from './skills';
+export {
+  DEFAULT_SKILL_TOKEN_BUDGET,
+  MAX_SELECTED_SKILLS,
+  extractMentions,
+  normalizePhrase,
+  renderSkillBlock,
+  renderSkillForPrompt,
+  selectSkills,
+} from './skills/selector';
+export { SKILL_MAX_BYTES, SkillLoadError } from './skills/types';
+export type { SkillIndexBuild } from './skills';
+export type { SkillSelection, SkillSelectionEntry, SkillSelectionRequest } from './skills/selector';
+export type { SkillRecord } from './skills/types';
 
 // motion-phrase bridge
 export * from './motionPrompt';

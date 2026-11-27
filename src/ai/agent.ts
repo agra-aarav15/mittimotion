@@ -26,6 +26,7 @@ import { estimateUsageCost, providerNeedsKey, resolveTaskRouting, type RoutingCa
 import { MAX_PLAN_OPS, type PromptMotionTemplate } from './prompt';
 import { buildPlanContext, createPlanner, planner as defaultPlanner, type Planner, type PlannerProgress } from './planner';
 import { scoreMoments, selectMoments } from './moments';
+import { snapPlanClipBoundaries } from './autocut';
 import { getAdapter } from './providers';
 import { getProviderKey } from './keys';
 import { providerStore } from './store';
@@ -80,6 +81,11 @@ export interface AgentConfig {
   getKey?: (provider: ProviderConfig) => Promise<string | null>;
   /** app-injected frame sampler (needs the media layer); no dependency here */
   frameSampler?: (project: Project, times: number[]) => Promise<{ time: number; image: ImagePart }[]>;
+  /**
+   * Snap auto-clip source points onto spoken sentences when the analysis has
+   * word timings (default true). Off leaves the model's numbers verbatim.
+   */
+  snapClipBoundaries?: boolean;
   onProgress?: (progress: AgentProgress) => void;
 }
 
@@ -404,7 +410,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
     if (shouldChunk) {
       const chunked = await this.planChunks(planningCtx, modeInstructions, warnings, signal);
-      return chunked;
+      return this.snapPlannedClips(chunked, planningCtx);
     }
 
     this.emit({ phase: 'planning' });
@@ -415,7 +421,22 @@ export class DefaultAgentRuntime implements AgentRuntime {
       },
       signal,
     );
-    return applyCaps({ ...result, warnings: [...warnings, ...result.warnings] }, this.caps);
+    return this.snapPlannedClips(applyCaps({ ...result, warnings: [...warnings, ...result.warnings] }, this.caps), planningCtx);
+  }
+
+  /**
+   * The last pass over an auto-clips plan before the app applies it: clip edges
+   * move onto spoken sentences when the transcript carries word timings. It is
+   * deliberately a no-op for other modes (their plans are instructions about
+   * existing clips) and when the analysis has no word timings.
+   */
+  private snapPlannedClips(result: PlanResult, ctx: PlanContext): PlanResult {
+    if (this.config.snapClipBoundaries === false || ctx.mode !== 'auto-clips') return result;
+    const snapped = snapPlanClipBoundaries(result.plan, ctx.mediaAnalysis?.transcript, {
+      sourceDuration: this.estimateSourceDuration(ctx),
+    });
+    if (snapped.snappedCount === 0) return result;
+    return { ...result, plan: snapped.plan };
   }
 
   private applyCapsToContext(ctx: PlanContext): { ctx: PlanContext; warnings: string[] } {

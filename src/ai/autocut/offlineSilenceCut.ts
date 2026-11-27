@@ -1,26 +1,41 @@
 /**
- * Zero-API offline acoustic silence removal & jump-cut AutoCut engine.
+ * Zero-API offline acoustic speech-island removal & jump-cut AutoCut engine.
  *
  * Pure, deterministic math over PCM channels or pre-computed AudioAnalysis:
- *   1. Detects silent pauses below a dBFS threshold for >= minSilenceSec.
- *   2. Keeps configurable breath padding around speech.
- *   3. Optionally aligns cut boundaries gently to nearby beat onsets.
- *   4. Emits a validated EditPlan that removes dead air, closes gaps
- *      seamlessly (`remove_clip` / `add_clip` / `move_clip`), and applies
+ *   1. Finds speech islands with an adaptive VAD (see `vad.ts`): 8th-percentile
+ *      noise floor + 14 dB speech margin, click bridging, 0.10 s take padding.
+ *   2. Pauses longer than `minSilenceSec` shrink to ~0.18 s (0.11 s tail kept
+ *      after speech + 0.07 s lead kept before the next word), and every cut
+ *      boundary snaps to the 30 fps frame grid so the picture cuts on a frame.
+ *   3. An unvoiced gap inside a word is never a cut: when word spans are
+ *      available, a pause with >= 0.10 s of a word on both sides is guarded.
+ *   4. Each kept candidate is labelled `keep` (it contains speech) or `cover`
+ *      (it is kept only to cover the cut, so the UI can put B-roll there).
+ *   5. Optionally aligns cut boundaries gently to nearby beat onsets and applies
  *      alternating 1.12x punch-in jump-cut zoom (`update_clip`).
+ *
+ * WHY the island method: a fixed dBFS line (-38 dB) decides speech by absolute
+ * loudness, so it clips quiet words on a quiet recording and glues a noisy room
+ * into one long "speech". Islands measured against the clip's own floor then let
+ * us cut the gaps that actually read as pauses instead of cutting at a volume.
  */
 import type { EditOp, EditPlan, Project } from '../../core/types';
 import { MIN_CLIP_DURATION, roundTime } from '../../core/util';
 import { analyzePcmChannels } from '../analysis/audio';
 import type { AudioAnalysis } from '../types';
 import type { AutoCutSource } from './types';
+import { analyzeIslands, type SpeechIsland, type SpeechPause } from './vad';
 
 export interface OfflineSilenceCutOptions {
-  /** dBFS threshold below which audio counts as silence (default -38 dB). */
+  /**
+   * Legacy absolute dBFS gate. The island VAD is adaptive and does not need it;
+   * it is kept because `detectSilenceRunsFromPcm` and older callers still pass
+   * it, and it is reused for the legacy AudioAnalysis silence layer.
+   */
   silenceThresholdDb?: number;
-  /** Minimum contiguous silence length in seconds to cut out (default 0.35s). */
+  /** Minimum contiguous pause length in seconds to cut (default 0.26s). */
   minSilenceSec?: number;
-  /** Breath padding kept before and after speech in seconds (default 0.08s). */
+  /** Legacy breath padding for the analysis-only path (default 0.08s). */
   paddingSec?: number;
   /** Minimum duration of a kept speech segment in seconds (default 0.25s). */
   minKeepSec?: number;
@@ -32,6 +47,20 @@ export interface OfflineSilenceCutOptions {
   beatSync?: boolean;
   /** Target video track id; defaults to the project's first video track. */
   trackId?: string;
+  /** Frame grid every cut boundary snaps to (default 30). */
+  fps?: number;
+  /**
+   * Word spans in source seconds. Used only by the `in_word` guard: a pause with
+   * at least 0.10 s of a word on both sides is an unvoiced gap inside that word
+   * and must never be cut. Omit when no transcript is available.
+   */
+  words?: ReadonlyArray<{ start: number; end: number }>;
+  /** Seconds of pause kept after the last speech before a cut (default 0.11). */
+  trimTailSec?: number;
+  /** Seconds of pause kept before the next speech after a cut (default 0.07). */
+  trimLeadSec?: number;
+  /** Adaptive speech margin above the measured noise floor, in dB (default 14). */
+  speechOverFloorDb?: number;
 }
 
 export interface OfflineSilenceCutInput {
@@ -55,6 +84,12 @@ export interface OfflineSilenceCutSegment {
   duration: number;
   /** Whether this segment receives a punch-in zoom transform. */
   punchIn: boolean;
+  /**
+   * `keep` = the segment contains speech and is kept for its content.
+   * `cover` = the segment has no speech in it (room tone / breath kept at an
+   * edge) and exists only to cover the cut, so the UI can drop B-roll on it.
+   */
+  label: 'keep' | 'cover';
 }
 
 export interface OfflineSilenceCutStats {
@@ -73,14 +108,28 @@ export interface OfflineSilenceCutResult {
   segments: OfflineSilenceCutSegment[];
   audio: AudioAnalysis;
   warnings: string[];
+  /** Speech islands measured by the adaptive VAD (PCM input only). */
+  islands?: SpeechIsland[];
+  /** Pauses between those islands, with their `silent` / `sound` kind. */
+  pauses?: SpeechPause[];
 }
 
 const DEFAULT_SILENCE_DB = -38;
-const DEFAULT_MIN_SILENCE_SEC = 0.35;
+/** Pauses longer than this are worth cutting; shorter ones are the speaker's rhythm. */
+const DEFAULT_MIN_SILENCE_SEC = 0.26;
 const DEFAULT_PADDING_SEC = 0.08;
 const DEFAULT_MIN_KEEP_SEC = 0.25;
 const DEFAULT_PUNCH_IN_EVERY_N = 2;
 const DEFAULT_PUNCH_IN_SCALE = 1.12;
+const DEFAULT_FPS = 30;
+/** Kept after speech before a pause cut. */
+const DEFAULT_TRIM_TAIL_SEC = 0.11;
+/** Kept before the next speech after a pause cut; 0.11 + 0.07 = ~0.18s of pause. */
+const DEFAULT_TRIM_LEAD_SEC = 0.07;
+const DEFAULT_SPEECH_OVER_FLOOR_DB = 14;
+/** A word needs this much of itself on both sides of a gap to guard the gap. */
+const IN_WORD_MARGIN_SEC = 0.1;
+const MIN_CUT_SEC = 0.04;
 const MAX_PLAN_OPS = 200;
 
 function round3(value: number): number {
@@ -107,12 +156,15 @@ function mixToMono(channels: Float32Array[], length: number): Float32Array {
 /**
  * Deterministic acoustic VAD: detects silence intervals below `silenceThresholdDb`
  * lasting at least `minSilenceSec`.
+ *
+ * Kept as a public helper for callers that already have a calibrated dB level;
+ * the AutoCut engine itself uses the adaptive island VAD above.
  */
 export function detectSilenceRunsFromPcm(
   channels: Float32Array[],
   sampleRate: number,
   silenceThresholdDb = DEFAULT_SILENCE_DB,
-  minSilenceSec = DEFAULT_MIN_SILENCE_SEC,
+  minSilenceSec = 0.35,
 ): Array<{ start: number; end: number }> {
   if (channels.length === 0 || channels[0].length === 0 || !Number.isFinite(sampleRate) || sampleRate <= 0) {
     return [];
@@ -186,27 +238,82 @@ function nearestBeat(time: number, beats: number[], maxDelta = 0.12): number {
   return best;
 }
 
+/** Snap a time DOWN to the nearest frame: a cut may start early, never late. */
+function snapDown(time: number, fps: number): number {
+  return roundTime(Math.floor(time * fps + 1e-9) / fps);
+}
+
+/** Snap a time UP to the nearest frame: a cut may leave early, never mid-speech. */
+function snapUp(time: number, fps: number): number {
+  return roundTime(Math.ceil(time * fps - 1e-9) / fps);
+}
+
+/**
+ * `in_word` guard. A gap with >= 0.10 s of the same word on both sides is the
+ * unvoiced middle of a word (the "st" in "months", a closed-mouth stop), so a
+ * cut there would clip a syllable. Whisper stretches short words over pauses, so
+ * overlap alone is not enough — the word must actually cover the gap.
+ */
+function gapInsideWord(
+  pause: { start: number; end: number },
+  words?: ReadonlyArray<{ start: number; end: number }>,
+): boolean {
+  if (!words || words.length === 0) return false;
+  return words.some(
+    (word) => word.start <= pause.start - IN_WORD_MARGIN_SEC && word.end >= pause.end + IN_WORD_MARGIN_SEC,
+  );
+}
+
+/**
+ * Turn pause spans into cut spans: keep `trimTailSec` of pause after speech and
+ * `trimLeadSec` before the next speech, so the pause that survives is ~0.18 s.
+ */
+function cutSpansForPauses(
+  pauses: readonly SpeechPause[],
+  minSilenceSec: number,
+  trimTailSec: number,
+  trimLeadSec: number,
+  fps: number,
+  words?: ReadonlyArray<{ start: number; end: number }>,
+): { cuts: Array<{ start: number; end: number }>; guarded: number } {
+  const cuts: Array<{ start: number; end: number }> = [];
+  let guarded = 0;
+
+  for (const pause of pauses) {
+    if (pause.duration < minSilenceSec) continue;
+    if (gapInsideWord(pause, words)) {
+      guarded += 1;
+      continue;
+    }
+    const start = snapDown(pause.start + trimTailSec, fps);
+    const end = snapUp(pause.end - trimLeadSec, fps);
+    if (end - start >= MIN_CUT_SEC) cuts.push({ start, end });
+  }
+
+  return { cuts, guarded };
+}
+
 function computeKeptRanges(
   duration: number,
   cuts: Array<{ start: number; end: number }>,
   minKeepSec: number,
 ): Array<{ inStart: number; inEnd: number }> {
-  if (cuts.length === 0) return [{ inStart: 0, inEnd: round3(duration) }];
+  if (cuts.length === 0) return [{ inStart: 0, inEnd: roundTime(duration) }];
   const kept: Array<{ inStart: number; inEnd: number }> = [];
   let cursor = 0;
 
   for (const cut of cuts) {
     if (cut.start - cursor >= minKeepSec) {
-      kept.push({ inStart: round3(cursor), inEnd: round3(cut.start) });
+      kept.push({ inStart: roundTime(cursor), inEnd: roundTime(cut.start) });
     }
     cursor = Math.max(cursor, cut.end);
   }
   if (duration - cursor >= minKeepSec) {
-    kept.push({ inStart: round3(cursor), inEnd: round3(duration) });
+    kept.push({ inStart: roundTime(cursor), inEnd: roundTime(duration) });
   }
 
   // If everything was silent, keep the single loudest/initial slice or return empty?
-  // Let's return kept as-is (if non-empty) so callers can see 0 segments if 100% dead air.
+  // Return kept as-is (empty when 100% dead air) so the caller can fall back honestly.
   return kept;
 }
 
@@ -229,44 +336,77 @@ export function buildOfflineSilenceCutPlan(input: OfflineSilenceCutInput): Offli
   const punchInEveryN = Math.max(0, Math.floor(options.punchInEveryN ?? DEFAULT_PUNCH_IN_EVERY_N));
   const punchInScale = Math.max(1, Math.min(2, options.punchInScale ?? DEFAULT_PUNCH_IN_SCALE));
   const beatSync = Boolean(options.beatSync);
+  const fps = Math.max(1, Math.min(240, Math.round(options.fps ?? DEFAULT_FPS)));
+  const trimTailSec = Math.max(0, options.trimTailSec ?? DEFAULT_TRIM_TAIL_SEC);
+  const trimLeadSec = Math.max(0, options.trimLeadSec ?? DEFAULT_TRIM_LEAD_SEC);
+  const speechOverFloorDb = options.speechOverFloorDb ?? DEFAULT_SPEECH_OVER_FLOOR_DB;
 
-  // 1. Obtain AudioAnalysis
+  // 1. Obtain AudioAnalysis (and speech islands when PCM is available).
   let audio: AudioAnalysis;
-  if (input.pcm) {
-    const base = analyzePcmChannels(input.pcm.channels, input.pcm.sampleRate, {
+  let islands: SpeechIsland[] | undefined;
+  let pauses: SpeechPause[] | undefined;
+  let paddedCuts: Array<{ start: number; end: number }> = [];
+  let guardedCuts = 0;
+
+  const pcmUsable = Boolean(input.pcm && input.pcm.channels.length > 0 && input.pcm.channels[0].length > 0);
+
+  if (input.pcm && pcmUsable) {
+    const pcm = input.pcm;
+    const base = analyzePcmChannels(pcm.channels, pcm.sampleRate, {
       silenceThreshold: dbToLinear(silenceThresholdDb),
       minSilenceSeconds: minSilenceSec,
     });
-    const dbSilence = detectSilenceRunsFromPcm(
-      input.pcm.channels,
-      input.pcm.sampleRate,
-      silenceThresholdDb,
-      minSilenceSec,
-    );
-    audio = { ...base, silence: dbSilence };
+    const length = Math.min(...pcm.channels.map((channel) => channel.length));
+    const mono = mixToMono(pcm.channels, length);
+    const vad = analyzeIslands(mono, pcm.sampleRate, { speechOverFloorDb });
+
+    islands = vad.islands;
+    pauses = vad.pauses;
+    // The returned analysis stays a superset of the old shape: silence is now the
+    // VAD pause list, so callers that only read `audio.silence` still get cuts.
+    audio = {
+      ...base,
+      silence: vad.pauses.map((pause) => ({ start: pause.start, end: pause.end })),
+    };
+
+    if (vad.islands.length === 0) {
+      warnings.push(
+        'No speech islands were found in this source; kept the full clip untouched instead of cutting.',
+      );
+    } else {
+      const built = cutSpansForPauses(vad.pauses, minSilenceSec, trimTailSec, trimLeadSec, fps, options.words);
+      guardedCuts = built.guarded;
+      paddedCuts = mergeRanges(built.cuts, source.duration);
+    }
   } else if (input.audio) {
+    // Analysis-only path: honour the old calibrated silence runs exactly, since
+    // that is all the caller gave us (no PCM means no island floor to measure).
     audio = input.audio;
+    const rawSilences = mergeRanges(
+      (audio.silence ?? []).filter((silence) => silence.end - silence.start >= minSilenceSec),
+      source.duration,
+    );
+    paddedCuts = mergeRanges(
+      rawSilences
+        .map((silence) => ({
+          start: round3(silence.start + paddingSec),
+          end: round3(silence.end - paddingSec),
+        }))
+        .filter((cut) => cut.end - cut.start >= MIN_CUT_SEC),
+      source.duration,
+    );
   } else {
     audio = { beats: [], loudness: [], silence: [] };
     warnings.push('No audio waveform or PCM provided — kept full source duration.');
   }
 
-  // 2. Filter silence runs >= minSilenceSec and shrink inward by paddingSec
-  const rawSilences = mergeRanges(
-    (audio.silence ?? []).filter((s) => s.end - s.start >= minSilenceSec),
-    source.duration,
-  );
+  if (guardedCuts > 0) {
+    warnings.push(
+      `Kept ${guardedCuts} pause${guardedCuts === 1 ? '' : 's'} that sit inside a word — cutting an unvoiced gap there would clip the word.`,
+    );
+  }
 
-  let paddedCuts = rawSilences
-    .map((s) => ({
-      start: round3(s.start + paddingSec),
-      end: round3(s.end - paddingSec),
-    }))
-    .filter((c) => c.end - c.start >= 0.04);
-
-  paddedCuts = mergeRanges(paddedCuts, source.duration);
-
-  // 3. Respect schema's 200-op transaction limit by dropping shortest cuts if needed
+  // 2. Respect schema's 200-op transaction limit by dropping shortest cuts if needed
   const targetTrack =
     (options.trackId ? project.tracks.find((t) => t.id === options.trackId) : undefined) ??
     project.tracks.find((t) => t.kind === 'video');
@@ -278,8 +418,7 @@ export function buildOfflineSilenceCutPlan(input: OfflineSilenceCutInput): Offli
     .filter((c) => c.trackId === targetTrackId && c.mediaId !== source.assetId)
     .sort((a, b) => a.start - b.start);
 
-  const overheadOps =
-    (targetTrack ? 0 : 1) + existingSourceClips.length + trailingClips.length;
+  const overheadOps = (targetTrack ? 0 : 1) + existingSourceClips.length + trailingClips.length;
   const opsPerSegment = punchInEveryN > 0 ? 2 : 1;
   const maxSegments = Math.max(1, Math.floor((MAX_PLAN_OPS - overheadOps) / opsPerSegment));
 
@@ -295,35 +434,35 @@ export function buildOfflineSilenceCutPlan(input: OfflineSilenceCutInput): Offli
     );
   }
 
-  // Fallback if 100% of the video was below threshold
+  // Fallback if 100% of the video was below threshold (or had no speech island).
   if (keptRanges.length === 0) {
     warnings.push('Entire source fell below the silence threshold; kept the full clip untouched.');
-    keptRanges = [{ inStart: 0, inEnd: round3(source.duration) }];
+    keptRanges = [{ inStart: 0, inEnd: roundTime(source.duration) }];
     paddedCuts = [];
   }
 
-  // 4. Optional beat-sync boundary nudge
+  // 3. Optional beat-sync boundary nudge, still snapped to the frame grid.
   if (beatSync && audio.beats.length > 0 && keptRanges.length > 1) {
     for (let i = 0; i < keptRanges.length; i += 1) {
       const seg = keptRanges[i];
       const prevEnd = i > 0 ? keptRanges[i - 1].inEnd : 0;
       const nextStart = i + 1 < keptRanges.length ? keptRanges[i + 1].inStart : source.duration;
       if (i > 0) {
-        const snappedStart = nearestBeat(seg.inStart, audio.beats);
+        const snappedStart = snapDown(nearestBeat(seg.inStart, audio.beats), fps);
         if (snappedStart >= prevEnd && seg.inEnd - snappedStart >= minKeepSec) {
-          seg.inStart = round3(snappedStart);
+          seg.inStart = roundTime(snappedStart);
         }
       }
       if (i + 1 < keptRanges.length) {
-        const snappedEnd = nearestBeat(seg.inEnd, audio.beats);
+        const snappedEnd = snapUp(nearestBeat(seg.inEnd, audio.beats), fps);
         if (snappedEnd <= nextStart && snappedEnd - seg.inStart >= minKeepSec) {
-          seg.inEnd = round3(snappedEnd);
+          seg.inEnd = roundTime(snappedEnd);
         }
       }
     }
   }
 
-  // 5. Build seamless timeline placement & EditOps
+  // 4. Build seamless timeline placement & EditOps
   const ops: EditOp[] = [];
   if (!targetTrack) {
     ops.push({ op: 'add_track', kind: 'video', name: 'Video' });
@@ -348,6 +487,17 @@ export function buildOfflineSilenceCutPlan(input: OfflineSilenceCutInput): Offli
     const duration = roundTime(Math.max(MIN_CLIP_DURATION, range.inEnd - range.inStart));
     const punchIn = punchInEveryN > 0 && (punchInEveryN === 1 || index % punchInEveryN === 1);
     const clipId = `acut_seg_${index + 1}`;
+    // `keep` segments carry speech; a `cover` segment is dead air kept only to
+    // cover the cut (the UI can drop B-roll on it instead of playing room tone).
+    const label: OfflineSilenceCutSegment['label'] =
+      islands === undefined
+        ? 'keep'
+        : islands.some(
+              (island) =>
+                Math.min(island.end, range.inEnd) - Math.max(island.start, range.inStart) > 0.05,
+            )
+          ? 'keep'
+          : 'cover';
 
     ops.push({
       op: 'add_clip',
@@ -373,11 +523,12 @@ export function buildOfflineSilenceCutPlan(input: OfflineSilenceCutInput): Offli
     }
 
     segments.push({
-      inStart: range.inStart,
-      inEnd: range.inEnd,
+      inStart: roundTime(range.inStart),
+      inEnd: roundTime(range.inEnd),
       start: cursor,
       duration,
       punchIn,
+      label,
     });
     cursor = roundTime(cursor + duration);
   });
@@ -400,7 +551,7 @@ export function buildOfflineSilenceCutPlan(input: OfflineSilenceCutInput): Offli
     }
   }
 
-  const keptDurationSec = round3(segments.reduce((sum, s) => sum + s.duration, 0));
+  const keptDurationSec = round3(segments.reduce((sum, segment) => sum + segment.duration, 0));
   const secondsSaved = round3(Math.max(0, source.duration - keptDurationSec));
   const silencesRemoved = paddedCuts.length;
 
@@ -428,5 +579,7 @@ export function buildOfflineSilenceCutPlan(input: OfflineSilenceCutInput): Offli
     segments,
     audio,
     warnings,
+    ...(islands !== undefined ? { islands } : {}),
+    ...(pauses !== undefined ? { pauses } : {}),
   };
 }

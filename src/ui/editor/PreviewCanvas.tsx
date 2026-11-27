@@ -19,6 +19,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { drawSafeZones, renderFrame } from '@/core/render';
 import type { FrameSize, FrameSource } from '@/core/renderer';
+import { createSeekBarrier } from '@/core/render/seekBarrier';
+import { createReadinessGate } from '@/core/render/readiness';
 import { createFrameSource } from '@/media/decode';
 import { motionDrawer } from '@/motion/drawer';
 import type { Clip, Project } from '@/core/types';
@@ -76,18 +78,32 @@ export function PreviewCanvas({
 }: PreviewCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sourceRef = useRef<ReturnType<typeof createFrameSource> | null>(null);
+  const barrierRef = useRef<ReturnType<typeof createSeekBarrier> | null>(null);
+  const drawRef = useRef<() => void>(() => {});
   const slateRef = useRef(new Map<string, HTMLCanvasElement>());
   const warmupRef = useRef(0);
   const rafRef = useRef<number>(0);
 
-  // One preview frame source for the life of the component.
+  // One preview frame source, one seek barrier and one readiness gate for the
+  // life of the component. The barrier is what makes a scrub frame-accurate: a
+  // seek is dispatched once, the preview source seeks the video elements inside
+  // that dispatch and holds it open, and the monitor repaints when the last hold
+  // lands. The gate is the same idea for "asset decoded yet?" (video loadeddata,
+  // image load): it fires onIdle instead of the monitor polling for pixels.
   useEffect(() => {
-    const source = createFrameSource({ mode: 'preview' });
+    const barrier = createSeekBarrier();
+    const readiness = createReadinessGate({ onIdle: () => drawRef.current() });
+    barrierRef.current = barrier;
+    const source = createFrameSource({ mode: 'preview', barrier, readiness });
     sourceRef.current = source;
     const slates = slateRef.current;
     return () => {
       source.dispose();
       sourceRef.current = null;
+      // Barrier after source: decode removes its listener and releases holds.
+      barrier.dispose();
+      barrierRef.current = null;
+      readiness.reset();
       slates.clear();
       cancelAnimationFrame(rafRef.current);
     };
@@ -97,6 +113,25 @@ export function PreviewCanvas({
   useEffect(() => {
     void sourceRef.current?.prepare(project);
   }, [project]);
+
+  // Dispatch the seek for the time this render is showing. requestSeek dedupes
+  // overlapping requests and returns the seek's holds: a seek that nothing had
+  // to wait for was already painted by the draw effect, so only a held seek
+  // needs the extra repaint when it completes.
+  useEffect(() => {
+    const barrier = barrierRef.current;
+    if (!barrier) return;
+    let cancelled = false;
+    void barrier
+      .requestSeek(timeSec)
+      .then((result) => {
+        if (!cancelled && result.holds.length > 0) drawRef.current();
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [timeSec]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -194,6 +229,13 @@ export function PreviewCanvas({
       warmupRef.current = 0;
     }
   }, [project, timeSec, width, height, showGuides]);
+
+  // The readiness gate and seek completions fire outside React's render cycle;
+  // they call through this ref so they repaint the latest props, not the ones
+  // captured when the effect was set up.
+  useEffect(() => {
+    drawRef.current = draw;
+  }, [draw]);
 
   useEffect(() => {
     draw();

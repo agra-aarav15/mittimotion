@@ -11,6 +11,9 @@
 import { CanvasSink, Input } from 'mediabunny';
 import type { Clip, MediaAsset, Project } from '../core/types';
 import type { FrameSize } from '../core/renderer';
+import { clipsAtTime } from '../core/project';
+import { SEEK_EVENT, type SeekBarrier, type SeekDispatch } from '../core/render/seekBarrier';
+import type { ReadinessGate, ReadinessKind } from '../core/render/readiness';
 import type { MediaFrameSource } from './types';
 import { inputForSource, sourceForAsset, type MediaSourceInput } from './source';
 
@@ -22,6 +25,19 @@ export interface MediaFrameSourceOptions {
   cacheSize?: number;
   /** Preview seek threshold in seconds before we re-seek the video element. */
   previewSeekThreshold?: number;
+  /**
+   * Frame-accurate seek barrier. When supplied, preview mode listens for
+   * `mm-seek` and seeks the right video elements synchronously inside the
+   * dispatch, holding the seek open until the element has actually landed on the
+   * frame (plus a re-dispatch when a video element only appears later).
+   */
+  barrier?: SeekBarrier;
+  /**
+   * Asset readiness gate. When supplied, preview mode holds an entry while a
+   * video element or image is not drawable yet, so the monitor can repaint from
+   * real pixels the moment the last asset lands instead of polling.
+   */
+  readiness?: ReadinessGate;
 }
 
 const MICRO = 1_000_000;
@@ -45,14 +61,22 @@ type ExportState = ExportVideoState | ExportImageState;
 
 interface PreviewVideoState {
   kind: 'video';
+  assetId: string;
   video: HTMLVideoElement;
   seeking: boolean;
   lastSourceTime: number;
+  /** Open barrier hold for this asset; the seek waits on it until the frame lands. */
+  seekHold: { target: number; resolve: () => void } | null;
+  /** Gate entry held while the element cannot be drawn yet. */
+  readinessRelease: (() => void) | null;
 }
 
 interface PreviewImageState {
   kind: 'image';
+  assetId: string;
   image: HTMLImageElement;
+  /** Gate entry held while the image has not decoded. */
+  readinessRelease: (() => void) | null;
 }
 
 type PreviewState = PreviewVideoState | PreviewImageState;
@@ -95,6 +119,8 @@ export class MediabunnyFrameSource implements ExportFrameSource {
   private readonly mode: FrameSourceMode;
   private readonly cacheSize: number;
   private readonly previewSeekThreshold: number;
+  private readonly barrier: SeekBarrier | null;
+  private readonly readiness: ReadinessGate | null;
   private project: Project | null = null;
   private readonly assets = new Map<string, MediaAsset>();
   private readonly exportStates = new Map<string, ExportState>();
@@ -105,6 +131,12 @@ export class MediabunnyFrameSource implements ExportFrameSource {
     this.mode = options.mode ?? 'preview';
     this.cacheSize = Math.max(2, options.cacheSize ?? 6);
     this.previewSeekThreshold = Math.max(1 / 120, options.previewSeekThreshold ?? 0.2);
+    this.barrier = options.barrier ?? null;
+    this.readiness = options.readiness ?? null;
+    // The listener is an arrow property so removeEventListener can drop exactly
+    // this instance on dispose; nothing else about the source changes when a
+    // barrier is absent (tests and export pass none).
+    if (this.barrier) this.barrier.addEventListener(SEEK_EVENT, this.handleSeek);
   }
 
   async prepare(project: Project): Promise<void> {
@@ -164,7 +196,9 @@ export class MediabunnyFrameSource implements ExportFrameSource {
       }
     })();
     state.pending.set(key, promise);
-    return promise;
+    // Register the decode at its source: the exporter awaits the gate before it
+    // captures, so a frame can never be read while this decode is in flight.
+    return this.trackReadiness('video-frame', `${asset.id}:${key}`, promise);
   }
 
   /** Async image resolve for image clips (export renders these every frame). */
@@ -181,7 +215,9 @@ export class MediabunnyFrameSource implements ExportFrameSource {
       state = { kind: 'image', bitmap, resolved: null };
       this.exportStates.set(asset.id, state);
     }
-    return state.kind === 'image' ? state.bitmap : null;
+    return state.kind === 'image'
+      ? this.trackReadiness('image-decode', asset.id, state.bitmap)
+      : null;
   }
 
   /** Export helper: decode a timeline time for a clip into the cache. */
@@ -216,6 +252,7 @@ export class MediabunnyFrameSource implements ExportFrameSource {
 
   dispose(): void {
     this.disposed = true;
+    if (this.barrier) this.barrier.removeEventListener(SEEK_EVENT, this.handleSeek);
     for (const state of this.exportStates.values()) {
       if (state.kind === 'video') {
         for (const bitmap of state.cache.values()) bitmap.close();
@@ -228,7 +265,10 @@ export class MediabunnyFrameSource implements ExportFrameSource {
     }
     this.exportStates.clear();
     for (const state of this.previewStates.values()) {
+      // A disposed source must not leave the host's gate or seek held open.
+      this.disarmReadiness(state);
       if (state.kind === 'video') {
+        this.releaseSeekHold(state);
         state.video.pause();
         state.video.removeAttribute('src');
         state.video.load();
@@ -244,6 +284,102 @@ export class MediabunnyFrameSource implements ExportFrameSource {
   // -------------------------------------------------------------------------
   // internals
   // -------------------------------------------------------------------------
+
+  /**
+   * Preview half of the seek barrier: map the timeline target through every
+   * video clip visible at that time and seek its element. Called synchronously
+   * inside the `mm-seek` dispatch so each hold is registered before the barrier
+   * can decide the seek is over.
+   */
+  private readonly handleSeek = (dispatch: SeekDispatch): void => {
+    if (this.disposed || this.mode !== 'preview' || !this.project) return;
+    const seen = new Set<string>();
+    for (const clip of clipsAtTime(this.project, dispatch.time)) {
+      if (clip.kind !== 'video' || !clip.mediaId || seen.has(clip.mediaId)) continue;
+      seen.add(clip.mediaId);
+      const asset = this.assets.get(clip.mediaId);
+      if (!asset) continue;
+      const state = this.previewState(asset);
+      if (!state || state.kind !== 'video') continue;
+      this.seekPreviewVideo(state, sourceTimeForTimeline(clip, dispatch.time));
+    }
+  };
+
+  /** Seek one preview element to a source time, holding the seek until it lands. */
+  private seekPreviewVideo(state: PreviewVideoState, target: number): void {
+    if (!this.barrier) return;
+    const video = state.video;
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : target;
+    const clamped = clamp(target, 0, duration);
+
+    if (video.readyState < 1) {
+      // Metadata is not in yet, so `currentTime` would be ignored. Hold the seek
+      // open anyway; the loadedmetadata handler issues the real seek.
+      this.armSeekHold(state, clamped);
+      return;
+    }
+    if (Math.abs(video.currentTime - clamped) > this.previewSeekThreshold) {
+      this.armSeekHold(state, clamped);
+      this.previewSeek(state, clamped);
+      return;
+    }
+    // Already at the requested time: an overlapping request has landed.
+    this.releaseSeekHold(state);
+  }
+
+  /** Register the seek hold synchronously; must run inside the mm-seek dispatch. */
+  private armSeekHold(state: PreviewVideoState, target: number): void {
+    const barrier = this.barrier;
+    if (!barrier) return;
+    if (state.seekHold) {
+      // A newer target arrived while the element was still landing. The hold is
+      // named per asset, so it stays a single entry and now waits for the latest
+      // target instead of releasing on the superseded frame.
+      state.seekHold.target = target;
+      return;
+    }
+    const done = new Promise<void>((resolve) => {
+      state.seekHold = { target, resolve };
+    });
+    barrier.waitUntil({ name: `video-frame:${state.assetId}`, done });
+  }
+
+  private releaseSeekHold(state: PreviewVideoState): void {
+    const hold = state.seekHold;
+    if (!hold) return;
+    state.seekHold = null;
+    hold.resolve();
+  }
+
+  /** Release the hold once the element is actually showing the held target. */
+  private settleSeekHoldIfLanded(state: PreviewVideoState): void {
+    const hold = state.seekHold;
+    if (!hold) return;
+    if (Math.abs(state.video.currentTime - hold.target) > this.previewSeekThreshold) return;
+    this.releaseSeekHold(state);
+  }
+
+  private armReadiness(state: PreviewState, kind: ReadinessKind, id: string): void {
+    const gate = this.readiness;
+    if (!gate || state.readinessRelease) return;
+    state.readinessRelease = gate.begin(kind, id);
+  }
+
+  private disarmReadiness(state: PreviewState): void {
+    const release = state.readinessRelease;
+    if (!release) return;
+    state.readinessRelease = null;
+    release();
+  }
+
+  /**
+   * Register async asset work with the host's readiness gate when one is wired.
+   * Pass-through otherwise, so a source created without a gate (tests, headless
+   * harness) behaves exactly as before.
+   */
+  private trackReadiness<T>(kind: ReadinessKind, id: string, work: Promise<T>): Promise<T> {
+    return this.readiness ? this.readiness.track(kind, id, work) : work;
+  }
 
   private frameKey(sourceTime: number): number {
     return Math.round(clamp(Number.isFinite(sourceTime) ? sourceTime : 0, 0, 86_400) * MICRO);
@@ -310,11 +446,22 @@ export class MediabunnyFrameSource implements ExportFrameSource {
     if (!state) return null;
 
     if (state.kind === 'image') {
-      return state.image.naturalWidth > 0 ? state.image : null;
+      if (state.image.naturalWidth > 0) {
+        this.disarmReadiness(state);
+        return state.image;
+      }
+      // Not decoded yet: hold the monitor's readiness gate so it repaints from
+      // real pixels when the image lands, instead of capturing the slate.
+      this.armReadiness(state, 'image-decode', asset.id);
+      return null;
     }
 
     const video = state.video;
-    if (video.readyState < 2) return null;
+    if (video.readyState < 2) {
+      this.armReadiness(state, 'video-frame', asset.id);
+      return null;
+    }
+    this.disarmReadiness(state);
 
     const drift = video.currentTime - sourceTime;
     if (Math.abs(drift) > this.previewSeekThreshold && !state.seeking) {
@@ -348,8 +495,23 @@ export class MediabunnyFrameSource implements ExportFrameSource {
       if (asset.kind === 'image') {
         const image = document.createElement('img');
         image.crossOrigin = 'anonymous';
+        const state: PreviewImageState = {
+          kind: 'image',
+          assetId: asset.id,
+          image,
+          readinessRelease: null,
+        };
+        // Decode readiness is event-driven: the monitor repaints when the gate
+        // goes idle, so there is no polling loop to add here.
+        image.addEventListener('load', () => {
+          const current = this.previewStates.get(asset.id);
+          if (current?.kind === 'image') this.disarmReadiness(current);
+        });
+        image.addEventListener('error', () => {
+          const current = this.previewStates.get(asset.id);
+          if (current?.kind === 'image') this.disarmReadiness(current);
+        });
         image.src = url;
-        const state: PreviewImageState = { kind: 'image', image };
         this.previewStates.set(asset.id, state);
         return state;
       }
@@ -359,21 +521,54 @@ export class MediabunnyFrameSource implements ExportFrameSource {
       video.playsInline = true;
       video.preload = 'auto';
       video.crossOrigin = 'anonymous';
-      video.src = url;
+      const state: PreviewVideoState = {
+        kind: 'video',
+        assetId: asset.id,
+        video,
+        seeking: false,
+        lastSourceTime: -1,
+        seekHold: null,
+        readinessRelease: null,
+      };
       video.addEventListener('seeked', () => {
         const current = this.previewStates.get(asset.id);
-        if (current?.kind === 'video') current.seeking = false;
+        if (current?.kind !== 'video') return;
+        current.seeking = false;
+        this.settleSeekHoldIfLanded(current);
+        this.disarmReadiness(current);
+      });
+      video.addEventListener('loadeddata', () => {
+        const current = this.previewStates.get(asset.id);
+        if (current?.kind === 'video') this.disarmReadiness(current);
       });
       video.addEventListener('loadedmetadata', () => {
         const current = this.previewStates.get(asset.id);
-        if (current?.kind === 'video') current.seeking = false;
+        if (current?.kind !== 'video') return;
+        current.seeking = false;
+        // A hold armed while the element had no metadata can be honoured now.
+        const hold = current.seekHold;
+        if (hold) {
+          if (Math.abs(current.video.currentTime - hold.target) <= this.previewSeekThreshold) {
+            this.releaseSeekHold(current);
+          } else {
+            this.previewSeek(current, hold.target);
+          }
+        }
+        // This element was created after its seek was dispatched. Re-fire the
+        // current seek so the late source is not skipped by the barrier.
+        void this.barrier?.sourceInjected(asset.id);
       });
       video.addEventListener('error', () => {
         const current = this.previewStates.get(asset.id);
-        if (current?.kind === 'video') current.seeking = false;
+        if (current?.kind !== 'video') return;
+        current.seeking = false;
+        // A source that cannot load must not hold the frame: the compositor
+        // draws the missing-media slate instead.
+        this.releaseSeekHold(current);
+        this.disarmReadiness(current);
       });
+      video.src = url;
       video.load();
-      const state: PreviewVideoState = { kind: 'video', video, seeking: false, lastSourceTime: -1 };
       this.previewStates.set(asset.id, state);
       return state;
     } catch {

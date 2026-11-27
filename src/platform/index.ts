@@ -26,11 +26,29 @@ export type {
   Filter,
   HttpRequestSpec,
   HttpResponse,
+  MediaToolBinary,
+  MediaToolFeature,
+  MediaToolFeatures,
+  MediaToolFeatureMembers,
+  MediaToolId,
+  MediaToolOrigin,
+  MediaToolProgress,
+  MediaToolRunRequest,
+  MediaToolRunResult,
+  MediaToolState,
+  MediaToolsCapability,
+  MediaToolsProbe,
   PickedFile,
   PlatformBridge,
   PlatformInfo,
   PlatformOS,
 } from './types';
+export { CLI_UNAVAILABLE_REASON, MEDIA_TOOLS_UNAVAILABLE_REASON } from './types';
+export {
+  createUnavailableMediaTools,
+  isMediaToolId,
+  unavailableMediaToolsProbe,
+} from './mediaTools';
 
 let cachedBridge: AppPlatform | null = null;
 

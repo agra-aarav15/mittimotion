@@ -70,6 +70,23 @@ function on(channel, handler) {
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+/**
+ * Media-tool progress: one global channel, filtered by job id so concurrent
+ * exports/downloads cannot cross-report. Handler failures stay contained.
+ */
+function onMediaToolProgress(jobId, handler) {
+  const listener = (_event, progress) => {
+    if (!progress || typeof progress !== 'object' || progress.jobId !== jobId) return;
+    try {
+      handler(progress);
+    } catch (error) {
+      console.error('[mitti] media progress handler failed', error);
+    }
+  };
+  ipcRenderer.on('mediaTools:progress', listener);
+  return () => ipcRenderer.removeListener('mediaTools:progress', listener);
+}
+
 contextBridge.exposeInMainWorld('mitti', {
   platform: info.platform || process.platform,
   version: info.version || '0.3.0',
@@ -81,4 +98,15 @@ contextBridge.exposeInMainWorld('mitti', {
   on,
   /** Live state of the built-in MCP endpoint (url, tool count, call count). */
   mcpStatus: () => ipcRenderer.invoke('mcp:status'),
+  /**
+   * Optional local media binaries (FFmpeg / ffprobe / yt-dlp). The main process
+   * resolves the executable; the renderer only names a tool and passes argv.
+   */
+  mediaTools: {
+    status: () => ipcRenderer.invoke('mediaTools:status'),
+    probe: () => ipcRenderer.invoke('mediaTools:probe'),
+    run: (request) => ipcRenderer.invoke('mediaTools:run', request),
+    cancel: (jobId) => ipcRenderer.invoke('mediaTools:cancel', jobId),
+    onProgress: onMediaToolProgress,
+  },
 });

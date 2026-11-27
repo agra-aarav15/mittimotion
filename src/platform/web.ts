@@ -15,10 +15,12 @@ import type {
   Filter,
   HttpResponse,
   HttpRequestSpec,
+  MediaToolsCapability,
   PickedFile,
   PlatformInfo,
 } from './types';
 import { CLI_UNAVAILABLE_REASON } from './types';
+import { createUnavailableMediaTools } from './mediaTools';
 import type { AppPlatform, HttpFormSpec, SseResult } from './extras';
 import { detectWebCodecs } from './detect';
 import { parseSseStream } from './sse';
@@ -169,6 +171,9 @@ export class WebPlatform implements AppPlatform {
       throw new Error(CLI_UNAVAILABLE_REASON);
     },
   };
+
+  /** FFmpeg / yt-dlp cannot run in a browser tab; every call resolves inertly. */
+  readonly mediaTools: MediaToolsCapability = createUnavailableMediaTools();
 
   private syntheticCounter = 0;
   private readonly saveHandles = new Map<string, FileSystemFileHandle>();

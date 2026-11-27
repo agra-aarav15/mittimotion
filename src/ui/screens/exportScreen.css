@@ -109,6 +109,107 @@
   color: var(--fg-dim);
 }
 
+/* Encoder choice — two stacked cards with the same weight as the preset cards, so
+ * the optional FFmpeg finish reads as a peer of the built-in encoder rather than a
+ * footnote. The detail line carries the honest reason when the pass is unavailable. */
+.expengine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.expengine__title {
+  font-size: 13px;
+  letter-spacing: -0.005em;
+  text-transform: none;
+  color: var(--fg-muted);
+}
+
+.expengine__title + .expengine__choice {
+  margin-top: 2px;
+}
+
+.expengine__choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  background: var(--ink);
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.expengine__choice:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--raised);
+}
+
+.expengine__choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.expengine__choice.is-selected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.expengine__choice:disabled,
+.expengine__choice.is-disabled {
+  cursor: not-allowed;
+}
+
+.expengine__label {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.expengine__choice:disabled .expengine__label {
+  color: var(--fg-muted);
+}
+
+.expengine__detail {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+
+/* FFmpeg-only options sit in their own quiet well under the encoder cards. */
+.expoptions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--ink);
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-xs);
+}
+
+.expoptions__loudness {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+/* The loudness buttons reuse .exppreset; inside the ink well they need a raised
+ * surface of their own to stay readable as targets. */
+.expoptions__preset {
+  align-items: center;
+  text-align: center;
+  padding: 9px 10px;
+  background: var(--panel);
+}
+
+.expoptions__note {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .expsummary {
   display: flex;
   flex-direction: column;
@@ -152,6 +253,16 @@
   color: var(--fg-dim);
 }
 
+/* FFmpeg percent/speed readout beside the stage label. */
+.expprogress__speed {
+  color: var(--fg-dim);
+}
+
+/* Status card keeps its own height instead of stretching to the settings column. */
+.expcard--status {
+  align-self: start;
+}
+
 .experror {
   color: var(--danger);
   font-size: 11px;
@@ -183,6 +294,19 @@
   font-size: 10px;
   color: var(--fg-faint);
   word-break: break-all;
+}
+
+/* Save location plus the two actions that act on it (copy path / reveal). */
+.expresult__where {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.expresult__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 @media (max-width: 900px) {

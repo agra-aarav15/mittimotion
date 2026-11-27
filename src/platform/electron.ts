@@ -10,10 +10,16 @@ import type {
   Filter,
   HttpResponse,
   HttpRequestSpec,
+  MediaToolProgress,
+  MediaToolsCapability,
+  MediaToolsProbe,
+  MediaToolRunRequest,
+  MediaToolRunResult,
   PickedFile,
   PlatformInfo,
 } from './types';
 import type { AppPlatform, HttpFormSpec, SseEvent, SseResult } from './extras';
+import type { ExportOutputOps } from '../export/ffmpegOutput';
 import { detectWebCodecs, mapOs, unsupportedOs } from './detect';
 import { createSseParser } from './sse';
 import { APP_VERSION } from './version';
@@ -40,6 +46,14 @@ interface ElectronMitti {
     onEvent: (message: StreamMessage) => void,
   ) => Promise<unknown>;
   on?: (channel: string, handler: (payload: unknown) => void) => () => void;
+  /** Optional preload convenience surface; the generic invoke/on path still works. */
+  mediaTools?: {
+    status?: () => Promise<unknown>;
+    probe?: () => Promise<unknown>;
+    run?: (request: MediaToolRunRequest) => Promise<unknown>;
+    cancel?: (jobId: string) => Promise<unknown>;
+    onProgress?: (jobId: string, handler: (progress: MediaToolProgress) => void) => () => void;
+  };
 }
 
 interface PlatformInfoPayload {
@@ -175,6 +189,13 @@ export class ElectronPlatform implements AppPlatform {
       this.invoke<CliRunResult>('cli:ping', { command, args: pingArgs ?? ['--version'] }),
   };
 
+  /**
+   * Optional FFmpeg / ffprobe / yt-dlp bridge. The binaries are detected at
+   * runtime in electron/mediaTools.mjs; this class only forwards argv, progress
+   * events and cancels. No executable path ever comes from the renderer.
+   */
+  readonly mediaTools: MediaToolsCapability;
+
   private readonly mitti: ElectronMitti;
 
   constructor() {
@@ -191,7 +212,55 @@ export class ElectronPlatform implements AppPlatform {
       appVersion: mitti.version || APP_VERSION,
       webCodecs: detectWebCodecs(),
     };
+    this.mediaTools = this.createMediaToolsBridge();
     void this.refreshInfo();
+  }
+
+  /**
+   * Wraps the narrow preload surface. Progress is delivered on a separate
+   * renderer event channel and filtered by job id, so the final invoke result
+   * stays structured-cloneable and cancel can be sent mid-run.
+   */
+  private createMediaToolsBridge(): MediaToolsCapability {
+    const desktop = this.mitti.mediaTools;
+    const subscribe = (
+      jobId: string,
+      handler: (progress: MediaToolProgress) => void,
+    ): (() => void) => {
+      if (typeof desktop?.onProgress === 'function') return desktop.onProgress(jobId, handler);
+      if (typeof this.mitti.on !== 'function') return () => undefined;
+      return this.mitti.on('mediaTools:progress', (payload) => {
+        const progress = payload as MediaToolProgress | null;
+        if (progress && typeof progress === 'object' && progress.jobId === jobId) handler(progress);
+      });
+    };
+    return {
+      canUseMediaTools: true,
+      status: async () =>
+        (desktop?.status ? await desktop.status() : await this.invoke('mediaTools:status')) as MediaToolsProbe,
+      probe: async () =>
+        (desktop?.probe ? await desktop.probe() : await this.invoke('mediaTools:probe')) as MediaToolsProbe,
+      run: async (request: MediaToolRunRequest, onProgress?: (progress: MediaToolProgress) => void) => {
+        const jobId = request.jobId ?? `media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const unsubscribe = onProgress ? subscribe(jobId, onProgress) : () => undefined;
+        try {
+          const payload = { ...request, jobId };
+          const result = desktop?.run
+            ? await desktop.run(payload)
+            : await this.invoke('mediaTools:run', payload);
+          return result as MediaToolRunResult;
+        } finally {
+          unsubscribe();
+        }
+      },
+      cancel: async (jobId: string) => {
+        const result = desktop?.cancel
+          ? await desktop.cancel(jobId)
+          : await this.invoke('mediaTools:cancel', jobId);
+        return result === true;
+      },
+      onProgress: subscribe,
+    };
   }
 
   private async refreshInfo(): Promise<void> {
@@ -288,6 +357,53 @@ export class ElectronPlatform implements AppPlatform {
   async readTextFile(filePath: string): Promise<string> {
     return this.invoke<string>('fs:read-text', filePath);
   }
+
+  /**
+   * Raw byte write to an app-authorized path (the FFmpeg export pass stages its
+   * built-in render next to the destination). Returns false when the path was
+   * never authorized, so callers can fall back instead of throwing.
+   */
+  async writeBinaryFile(filePath: string, bytes: ArrayBuffer): Promise<boolean> {
+    try {
+      await this.invoke('fs:write-binary', { path: filePath, data: bytes });
+      return true;
+    } catch {
+      // Not authorized, or the volume refused the write: the caller decides.
+      return false;
+    }
+  }
+
+  /**
+   * Desktop-only tail of the FFmpeg export: pick a destination plus its session
+   * temp sibling, then rename the finished temp file onto it. Absent on web and
+   * Android, where `platform.mediaTools` is inert anyway.
+   */
+  readonly exportOutput: ExportOutputOps = {
+    chooseOutputPath: async (defaultName, token) => {
+      const chosen = await this.invoke<{ path: string; tempPath: string } | null>(
+        'export:choose-output-path',
+        { defaultName, token },
+      );
+      if (!chosen || typeof chosen.path !== 'string' || typeof chosen.tempPath !== 'string') return null;
+      return { path: chosen.path, tempPath: chosen.tempPath };
+    },
+    commitOutput: async (path, tempPath, token) => {
+      await this.invoke('export:commit-output', { path, tempPath, token });
+    },
+    discardOutput: async (tempPath) => {
+      const removed = await this.invoke('export:discard-output', tempPath);
+      return removed === true;
+    },
+    writeBytes: (filePath, bytes) => this.writeBinaryFile(filePath, bytes),
+    writeText: async (filePath, text) => {
+      try {
+        await this.writeTextFile(filePath, text);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
 
   // ---- export -------------------------------------------------------------
 

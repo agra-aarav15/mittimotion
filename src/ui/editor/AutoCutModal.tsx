@@ -75,9 +75,13 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
   const [mode, setMode] = useState<Mode>('offline');
 
   // --- Offline Silence Remover state ---
-  const [silenceDb, setSilenceDb] = useState(-38);
+  // The island VAD is adaptive, so an absolute dBFS gate is meaningless here: the
+  // one honest knob is how far above the measured noise floor speech has to sit.
+  const [speechGateDb, setSpeechGateDb] = useState(14);
   const [minSilenceSec, setMinSilenceSec] = useState(0.35);
-  const [paddingSec, setPaddingSec] = useState(0.08);
+  // How much of a cut pause survives, split 61/39 between the tail (before the
+  // cut) and the lead (after it) to keep the traditional 0.11s/0.07s rhythm.
+  const [pauseKeptSec, setPauseKeptSec] = useState(0.18);
   const [punchInEveryN, setPunchInEveryN] = useState('2');
   const [beatSync, setBeatSync] = useState(false);
   const [decodingAudio, setDecodingAudio] = useState(false);
@@ -168,15 +172,16 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
       source,
       pcm: { channels: decodedPcm.channels, sampleRate: decodedPcm.sampleRate },
       options: {
-        silenceThresholdDb: silenceDb,
+        speechOverFloorDb: speechGateDb,
         minSilenceSec,
-        paddingSec,
+        trimTailSec: pauseKeptSec * 0.61,
+        trimLeadSec: pauseKeptSec * 0.39,
         punchInEveryN: Number.parseInt(punchInEveryN, 10) || 0,
         punchInScale: 1.12,
         beatSync,
       },
     });
-  }, [beatSync, decodedPcm, minSilenceSec, paddingSec, project, punchInEveryN, silenceDb, source]);
+  }, [beatSync, decodedPcm, minSilenceSec, pauseKeptSec, project, punchInEveryN, speechGateDb, source]);
 
   const resetAi = useCallback(() => {
     abortRef.current?.abort();
@@ -375,13 +380,13 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
               <Slider
-                label="Silence threshold (dB)"
-                value={silenceDb}
-                min={-60}
-                max={-18}
+                label="Speech gate above noise floor"
+                value={speechGateDb}
+                min={6}
+                max={24}
                 step={1}
-                format={(v) => `${v} dB`}
-                onChange={setSilenceDb}
+                format={(v) => `+${v} dB`}
+                onChange={setSpeechGateDb}
               />
               <Slider
                 label="Minimum pause (s)"
@@ -393,13 +398,13 @@ export function AutoCutModal({ open, onClose, onOpenProviders }: AutoCutModalPro
                 onChange={setMinSilenceSec}
               />
               <Slider
-                label="Speech breath padding"
-                value={paddingSec}
-                min={0}
-                max={0.25}
+                label="Pause kept after a cut"
+                value={pauseKeptSec}
+                min={0.1}
+                max={0.5}
                 step={0.02}
                 format={(v) => `${v.toFixed(2)}s`}
-                onChange={setPaddingSec}
+                onChange={setPauseKeptSec}
               />
               <Field label="Jump-cut punch-in zoom">
                 <Select

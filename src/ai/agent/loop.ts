@@ -14,6 +14,7 @@ import type { EditOp, Project, TransitionType } from '../../core/types';
 import { AiError, isAiError } from '../errors';
 import { parseDuration } from '../autocut/instruction';
 import { createAnyProviderCompletion, matchMotionBlueprint, type MotionCompletion } from '../motionCompiler';
+import { selectSkills } from '../skills/selector';
 import {
   AGENT_TOOL_SPECS,
   cloneDraftProject,
@@ -61,13 +62,15 @@ export interface AgentTurnResult {
     checkedClips: number;
     issues: string[];
   };
+  /** Skill slugs injected into this run's prompt, for logs and support reports. */
+  injectedSkills?: readonly string[];
   offlineFallback: boolean;
   providerSummary: string;
 }
 
 const VALID_TOOL_NAMES = new Set<AgentToolName>(AGENT_TOOL_SPECS.map((t) => t.name));
 
-function buildAgentSystemPrompt(): string {
+function buildAgentSystemPrompt(skillBlock: string): string {
   const toolDocs = AGENT_TOOL_SPECS.map(
     (t) => `- ${t.name}(${t.parameters}): ${t.description}`,
   ).join('\n');
@@ -86,6 +89,9 @@ function buildAgentSystemPrompt(): string {
     '2. When making edits, call the concrete tool(s), observe their JSON results, and then call validate_frames if motion scenes were added or modified.',
     '3. Once all edits are done and validated, return "finalResponse" with NO "toolCalls" summarizing exactly what changed.',
     '4. Be honest: never claim an edit succeeded if a tool returned ok=false.',
+    // Skills go last: they add taste and verification guidance for this one request and
+    // must never outrank the tool contract or the scene/script/component contracts above.
+    ...(skillBlock ? ['', skillBlock] : []),
   ].join('\n');
 }
 
@@ -239,6 +245,7 @@ async function runDeterministicTurn(
   input: RunAgentTurnInput,
   draftInit: Project,
   reasonNote?: string,
+  injectedSkills: readonly string[] = [],
 ): Promise<AgentTurnResult> {
   let draft = draftInit;
   const playhead = input.playhead ?? 0;
@@ -287,6 +294,7 @@ async function runDeterministicTurn(
     draftProject: draft,
     ops,
     ...(validationReport ? { validationReport } : {}),
+    injectedSkills: [...injectedSkills],
     offlineFallback: true,
     providerSummary: 'offline deterministic tools',
   };
@@ -305,6 +313,19 @@ export async function runConversationalAgentTurn(
   const playhead = input.playhead ?? 0;
   const selectedClipIds = input.selectedClipIds ?? [];
   let draft = cloneDraftProject(input.project);
+
+  // The deterministic planner is the cheapest honest proxy for "the tool this request is
+  // about to call": its steps are pure and it runs before the first model call, so the
+  // selector can rank skills by tool overlap without waiting for the model.
+  const plannedTools = planDeterministicTools(input.userMessage, input.project).map((step) => step.name);
+  const skillSelection = selectSkills({
+    message: input.userMessage,
+    plannedTools,
+  });
+  const injectedSkills = skillSelection.entries.map((entry) => entry.skill.name);
+  // One line per run: a support log should show exactly what taste the model was given.
+  console.debug(`[agent] injected skills: ${injectedSkills.length > 0 ? injectedSkills.join(', ') : 'none'}`);
+
   const toolCalls: AgentToolExecution[] = [];
   const ops: EditOp[] = [];
   let validationReport: AgentTurnResult['validationReport'];
@@ -338,7 +359,7 @@ export async function runConversationalAgentTurn(
       input.onEvent?.({ type: 'status', message: `Thinking (step ${step + 1}/${maxSteps})…` });
 
       const raw = await complete({
-        system: buildAgentSystemPrompt(),
+        system: buildAgentSystemPrompt(skillSelection.injectedText),
         user: transcript.join('\n\n'),
         json: true,
         maxTokens: 2_048,
@@ -349,7 +370,12 @@ export async function runConversationalAgentTurn(
       if (!parsed) {
         // If step 0 yielded non-JSON, degrade cleanly to deterministic tools.
         if (step === 0 && toolCalls.length === 0) {
-          return runDeterministicTurn(input, draft, 'Model returned unstructured output; ran deterministic tools');
+          return runDeterministicTurn(
+            input,
+            draft,
+            'Model returned unstructured output; ran deterministic tools',
+            injectedSkills,
+          );
         }
         finalResponse = raw.trim() || 'Completed requested edits.';
         break;
@@ -391,9 +417,16 @@ export async function runConversationalAgentTurn(
 
         stepResults.push(
           `Tool ${call.name} -> ok=${execution.ok}: ${execution.summary}${
-            execution.data ? ` | data=${JSON.stringify(execution.data).slice(0, 1500)}` : ''
+            execution.data && call.name !== 'load_skill'
+              ? ` | data=${JSON.stringify(execution.data).slice(0, 1500)}`
+              : ''
           }`,
         );
+        // A loaded skill is only useful if the model can read it, and the generic 1500
+        // character data slice above would cut the body in half.
+        if (call.name === 'load_skill' && typeof execution.data?.body === 'string') {
+          stepResults.push(`Loaded skill text:\n${execution.data.body.slice(0, 6_000)}`);
+        }
       }
 
       transcript.push(`Tool results (step ${step + 1}):\n${stepResults.join('\n')}`);
@@ -433,12 +466,18 @@ export async function runConversationalAgentTurn(
       draftProject: draft,
       ops,
       ...(validationReport ? { validationReport } : {}),
+      injectedSkills: [...injectedSkills],
       offlineFallback: false,
       providerSummary,
     };
   } catch (error) {
     if (isAiError(error) && error.kind === 'aborted') throw error;
     const reason = isAiError(error) ? error.userMessage : error instanceof Error ? error.message : String(error);
-    return runDeterministicTurn(input, cloneDraftProject(input.project), `Provider unavailable (${reason}); ran deterministic tools`);
+    return runDeterministicTurn(
+      input,
+      cloneDraftProject(input.project),
+      `Provider unavailable (${reason}); ran deterministic tools`,
+      injectedSkills,
+    );
   }
 }

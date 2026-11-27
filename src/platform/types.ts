@@ -79,6 +79,121 @@ export interface CliRunResult {
   durationMs: number;
 }
 
+// ---------------------------------------------------------------------------
+// Optional media tools: FFmpeg / ffprobe / yt-dlp
+//
+// These binaries are never bundled. The desktop bridge detects what is installed,
+// probes what it can actually do, and reports honest three-state capabilities:
+// `available`, `missing` or `unknown`. `unknown` must never be read as `missing`:
+// a feature is only hidden from the UI when the probe proved it absent.
+// ---------------------------------------------------------------------------
+
+export type MediaToolId = 'ffmpeg' | 'ffprobe' | 'yt-dlp';
+export type MediaToolState = 'available' | 'missing' | 'unknown';
+export type MediaToolOrigin = 'bundled' | 'configured' | 'path';
+
+/** One resolved binary. `path` is absolute; `version` is the first version token. */
+export interface MediaToolBinary {
+  id: MediaToolId;
+  state: MediaToolState;
+  path: string | null;
+  origin: MediaToolOrigin | null;
+  version: string | null;
+  /** Why a configured path was rejected, or why a version check failed. */
+  note?: string;
+}
+
+/**
+ * Capability features the export builders depend on. Encoder families are
+ * grouped exactly as the FFmpeg `-encoders` list spells them.
+ */
+export interface MediaToolFeatures {
+  libx264: MediaToolState;
+  libx265: MediaToolState;
+  libsvtav1: MediaToolState;
+  nvenc: MediaToolState;
+  qsv: MediaToolState;
+  videotoolbox: MediaToolState;
+  subtitles: MediaToolState;
+  loudnorm: MediaToolState;
+  xfade: MediaToolState;
+  zscale: MediaToolState;
+}
+
+export type MediaToolFeature = keyof MediaToolFeatures;
+
+/** Which concrete encoder/filter names proved a grouped feature. */
+export type MediaToolFeatureMembers = Partial<Record<MediaToolFeature, string[]>>;
+
+export interface MediaToolsProbe {
+  /** Epoch ms of this probe (cached results are reused for a few minutes). */
+  checkedAt: number;
+  ffmpeg: MediaToolBinary;
+  ffprobe: MediaToolBinary;
+  ytDlp: MediaToolBinary;
+  features: MediaToolFeatures;
+  featureMembers: MediaToolFeatureMembers;
+  /** Plain-language next step; empty when the required tools are usable. */
+  hint: string;
+}
+
+export interface MediaToolRunRequest {
+  /** Tool id, mapped to a resolved binary inside the main process. Never a path. */
+  tool: MediaToolId;
+  /** Complete argument vector. The bridge never runs a shell, so each item is one argv token. */
+  args: string[];
+  /** Correlates progress events and cancel requests. */
+  jobId?: string;
+  /** Absolute output file the job is expected to produce (informational). */
+  expectedOutput?: string;
+  /** Probed media duration used to turn FFmpeg's out_time into a percentage. */
+  durationSec?: number | null;
+  /** milliseconds; defaults to 2 hours, hard max 4 hours */
+  timeoutMs?: number;
+}
+
+export interface MediaToolProgress {
+  jobId: string;
+  /** 0..1, or null when the job carries no duration to divide by. */
+  fraction: number | null;
+  /** 0..100, or null alongside a null fraction. */
+  percent: number | null;
+  outTimeSec: number | null;
+  speed: number | null;
+  frame: number | null;
+  fps: number | null;
+  at: number;
+}
+
+export interface MediaToolRunResult {
+  ok: boolean;
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  cancelled: boolean;
+  durationMs: number;
+}
+
+/** Optional on PlatformBridge. Absent/false => this platform cannot run media binaries. */
+export interface MediaToolsCapability {
+  canUseMediaTools: boolean;
+  /** plain-language reason when canUseMediaTools is false */
+  reason?: string;
+  /** Fast check: resolves binaries and reuses a cached capability probe when fresh. */
+  status(): Promise<MediaToolsProbe>;
+  /** Runs the version/encoder/filter probes (cached for a few minutes). */
+  probe(): Promise<MediaToolsProbe>;
+  run(
+    request: MediaToolRunRequest,
+    onProgress?: (progress: MediaToolProgress) => void,
+  ): Promise<MediaToolRunResult>;
+  /** Kill a running job's process tree; false when the id is unknown. */
+  cancel(jobId: string): Promise<boolean>;
+  /** Subscribe to progress for one job id; returns an unsubscribe function. */
+  onProgress(jobId: string, handler: (progress: MediaToolProgress) => void): () => void;
+}
+
 /** Optional on PlatformBridge. Absent/false => this platform cannot run CLIs. */
 export interface CliCapability {
   canRunCli: boolean;
@@ -119,6 +234,9 @@ export interface PlatformBridge {
   // ---- local AI CLIs (desktop only; absent elsewhere)
   cli?: CliCapability;
 
+  // ---- optional media binaries (desktop only; absent elsewhere)
+  mediaTools?: MediaToolsCapability;
+
   // ---- misc
   revealFile(path: string): Promise<void>;
   setDirty?(dirty: boolean): void;
@@ -127,6 +245,10 @@ export interface PlatformBridge {
 /** Shown by every bridge that cannot spawn processes. */
 export const CLI_UNAVAILABLE_REASON =
   'CLI providers need the desktop build — a browser tab cannot run local commands.';
+
+/** Shown by every bridge that cannot run FFmpeg or yt-dlp. */
+export const MEDIA_TOOLS_UNAVAILABLE_REASON =
+  'FFmpeg and URL import need the desktop build — a browser tab or Android app cannot run local media binaries.';
 
 declare global {
   interface Window {

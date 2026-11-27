@@ -219,6 +219,20 @@
   left: 50%;
   transform: translateX(-50%);
 }
+
+/* Anchored bubbles: aligned to the trigger's own edge so they do not push the
+ * parent's scrollWidth past its content box (see Tooltip.tsx). */
+.mm-tip--top[data-align='end']::after,
+.mm-tip--bottom[data-align='end']::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.mm-tip--top[data-align='start']::after,
+.mm-tip--bottom[data-align='start']::after {
+  left: 0;
+  transform: none;
+}
 .mm-tip--right::after {
   left: calc(100% + 8px);
   top: 50%;
@@ -838,7 +852,12 @@
 }
 .mm-dialog__body {
   padding: var(--space-5);
-  overflow: auto;
+  /* Tooltip bubbles are absolutely positioned pseudo-elements on their trigger,
+     so a bubble centred on a right-edge button used to widen the body's
+     scrollable overflow and show a phantom horizontal scrollbar. Clipping the
+     cross axis keeps the sheet vertical-only without affecting layouts. */
+  overflow-x: clip;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);

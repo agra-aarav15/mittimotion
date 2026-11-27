@@ -23,6 +23,7 @@ import {
 } from 'mediabunny';
 import type { FrameRenderer, MotionDrawer } from '../core/renderer';
 import { defaultFrameRenderer } from '../core/render';
+import { createReadinessGate } from '../core/render/readiness';
 import type {
   AudioEngine,
   ExportProgress,
@@ -172,10 +173,15 @@ export class MediabunnyExporter implements Exporter {
 
     const renderer = this.options.renderer ?? defaultFrameRenderer;
     const motion = this.options.motion ?? NO_MOTION;
+    // One readiness gate per export. Decode registers every video frame and image
+    // it is asked to resolve; the frame loop below awaits this gate before the
+    // (synchronous) compositor captures, so an output frame can never read a
+    // source that has not landed. With no pending asset it resolves immediately.
+    const readiness = createReadinessGate();
     // Audio-only exports have no frames to decode, so don't spin up the video source.
     const ownsFrameSource = videoConfig !== null && !this.options.frameSource;
     const frameSource: ExportFrameSource | null = videoConfig
-      ? this.options.frameSource ?? createFrameSource({ mode: 'export', cacheSize: 6 })
+      ? this.options.frameSource ?? createFrameSource({ mode: 'export', cacheSize: 6, readiness })
       : null;
     const ownsAudioEngine = !this.options.audioEngine;
     const audioEngine = this.options.audioEngine ?? createAudioEngine({ outputChannels: 2 });
@@ -347,6 +353,11 @@ export class MediabunnyExporter implements Exporter {
             }
             await source.getFrameAsync(clip, sourceTime, renderSize);
           }
+          // Capture gate: the compositor below is synchronous, so every source
+          // frame this output frame reads must have landed (or failed) first.
+          // Decode registered its work with the gate above; nothing pending
+          // means this is already resolved and the loop is unchanged.
+          await readiness.whenReady();
 
           renderer.render(ctx, {
             project,

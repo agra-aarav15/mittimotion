@@ -14,8 +14,10 @@
  *     is unit-testable without a browser.
  */
 import type { EditPlan, Project } from '../../core/types';
+import type { TranscriptionSegment } from '../types';
 import { parseInstruction, describeConstraints } from './instruction';
 import { compressAnalysis, estimateTokens } from './compress';
+import { SNAP_EXTEND_SEC, SNAP_PAD_SEC, snapBoundaries } from './boundarySnap';
 import type {
   AutoCutAnalysis,
   AutoCutConstraints,
@@ -40,6 +42,45 @@ export {
   type OfflineSilenceCutSegment,
   type OfflineSilenceCutStats,
 } from './offlineSilenceCut';
+export { SNAP_EXTEND_SEC, SNAP_MAX_SEC, SNAP_MIN_SEC, SNAP_PAD_SEC, snapBoundaries } from './boundarySnap';
+export type {
+  BoundarySnapInput,
+  BoundarySnapOptions,
+  SnappedSpan,
+  SpeechWord,
+  StartSnap,
+} from './boundarySnap';
+export {
+  analyzeIslands,
+  percentileDb,
+  VAD_CLICK_BRIDGE_SEC,
+  VAD_EDGE_MIN_SEC,
+  VAD_FLOOR_PERCENTILE,
+  VAD_HOP_SEC,
+  VAD_MIN_PAUSE_SEC,
+  VAD_MIN_SOUND_SEC,
+  VAD_MIN_SPEECH_SEC,
+  VAD_PAD_SEC,
+  VAD_SOUND_RISE_DB,
+  VAD_SPEECH_OVER_FLOOR_DB,
+  VAD_WINDOW_SEC,
+} from './vad';
+export type { PauseKind, SpeechIsland, SpeechPause, SpeechTake, VadOptions, VadResult } from './vad';
+export {
+  alignTakes,
+  expandTakeToWordBoundaries,
+  normalizeWord,
+  pickBestTake,
+  wordSimilarity,
+} from './takes';
+export type {
+  ExpandedTake,
+  TakeAlignment,
+  TakeAlignmentOptions,
+  TakeAttempt,
+  TakeExpansionOptions,
+  TakeWord,
+} from './takes';
 
 /** Opening line of the system prompt: the model's only job. */
 const ROLE = [
@@ -129,6 +170,79 @@ export function estimatePlanDuration(plan: EditPlan): number {
 /** A plan is only usable when it actually changes the timeline. */
 export function planHasOps(plan: EditPlan | null | undefined): plan is EditPlan {
   return Boolean(plan && Array.isArray(plan.ops) && plan.ops.length > 0);
+}
+
+// ---------------------------------------------------------------------------
+// Sentence snapping
+// ---------------------------------------------------------------------------
+
+export interface SnapPlanClipBoundariesOptions {
+  /** length of the source being cut; keeps a snapped span inside the media */
+  sourceDuration?: number;
+  /** turn the pass off without changing call sites (default true) */
+  enabled?: boolean;
+  /**
+   * Hard cap on how far one boundary may move. The snapper limits its sentence
+   * extension to 3s and adds a 300ms pad, so that is the whole budget; a larger
+   * move means the word timings and the cut disagree and the cut is kept.
+   */
+  maxShiftSec?: number;
+}
+
+export interface SnapPlanClipBoundariesResult {
+  plan: EditPlan;
+  /** clips whose source window moved onto a sentence edge */
+  snappedCount: number;
+}
+
+function hasWordTimings(transcript: TranscriptionSegment[] | undefined): boolean {
+  return Boolean(transcript?.some((segment) => (segment.words?.length ?? 0) > 0));
+}
+
+/**
+ * Move each planned clip's source window onto spoken sentence edges.
+ *
+ * Only the edges move: the model already chose which moments to keep, and
+ * `add_clip.start` (the timeline position) is left alone. A clip whose timing
+ * disagrees with the words by more than the snap budget keeps the model's
+ * numbers, and a project without word timings returns the same plan object.
+ */
+export function snapPlanClipBoundaries(
+  plan: EditPlan,
+  transcript: TranscriptionSegment[] | undefined,
+  options: SnapPlanClipBoundariesOptions = {},
+): SnapPlanClipBoundariesResult {
+  if (options.enabled === false || !hasWordTimings(transcript)) return { plan, snappedCount: 0 };
+  const maxShiftSec = Math.max(0, options.maxShiftSec ?? SNAP_EXTEND_SEC + SNAP_PAD_SEC);
+
+  let snappedCount = 0;
+  const ops = plan.ops.map((op) => {
+    if (op.op !== 'add_clip') return op;
+    const sourceIn = typeof op.in === 'number' && Number.isFinite(op.in) ? op.in : null;
+    if (sourceIn === null || !Number.isFinite(op.duration) || op.duration <= 0) return op;
+    // `duration` is the timeline length; speed turns it into a source span.
+    const speed = typeof op.speed === 'number' && Number.isFinite(op.speed) && op.speed > 0 ? op.speed : 1;
+    const sourceOut = sourceIn + op.duration * speed;
+
+    const snapped = snapBoundaries({
+      start: sourceIn,
+      end: sourceOut,
+      transcript: transcript ?? [],
+      ...(options.sourceDuration !== undefined ? { sourceDuration: options.sourceDuration } : {}),
+    });
+    if (!snapped.applied) return op;
+    if (Math.abs(snapped.start - sourceIn) > maxShiftSec || Math.abs(snapped.end - sourceOut) > maxShiftSec) return op;
+
+    const duration = Math.round((snapped.duration / speed) * 1000) / 1000;
+    if (!(duration > 0)) return op;
+    if (Math.abs(snapped.start - sourceIn) < 0.0005 && Math.abs(duration - op.duration) < 0.0005) return op;
+
+    snappedCount += 1;
+    return { ...op, in: snapped.start, duration };
+  });
+
+  if (snappedCount === 0) return { plan, snappedCount: 0 };
+  return { plan: { ...plan, ops }, snappedCount };
 }
 
 function fail(
@@ -272,8 +386,19 @@ export async function runAutoCut(
     );
   }
 
-  const warnings = [...analysis.warnings, ...planned.warnings, ...(planned.plan.warnings ?? [])];
-  const estimatedOutputSec = estimatePlanDuration(planned.plan);
+  // Snapping is the one place the model's timing is corrected: the clips it
+  // picked stay picked, their edges move onto spoken sentences. With no word
+  // timings the plan is returned untouched, so nothing changes for silent media.
+  const snappedPlan = snapPlanClipBoundaries(planned.plan, analysis.transcript, {
+    sourceDuration: source.duration,
+  });
+  const warnings = [...analysis.warnings, ...planned.warnings, ...(snappedPlan.plan.warnings ?? [])];
+  if (snappedPlan.snappedCount > 0) {
+    warnings.push(
+      `Aligned ${snappedPlan.snappedCount} ${snappedPlan.snappedCount === 1 ? 'clip' : 'clips'} to spoken sentence boundaries.`,
+    );
+  }
+  const estimatedOutputSec = estimatePlanDuration(snappedPlan.plan);
 
   // A wildly off target is a warning, not a failure: the user can still undo.
   if (constraints.targetDurationSec && estimatedOutputSec > 0) {
@@ -287,13 +412,13 @@ export async function runAutoCut(
 
   report(runtime, {
     stage: 'done',
-    message: `Plan ready — ${planned.plan.ops.length} operations, ${estimatedOutputSec}s of output`,
+    message: `Plan ready — ${snappedPlan.plan.ops.length} operations, ${estimatedOutputSec}s of output`,
     progress: 1,
   });
 
   return {
     ok: true,
-    plan: planned.plan,
+    plan: snappedPlan.plan,
     rationale: planned.plan.summary?.trim() || 'The model returned an edit plan but no summary.',
     warnings,
     usedProvider: planned.providerId,

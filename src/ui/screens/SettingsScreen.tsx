@@ -34,6 +34,12 @@ import { getCliCapability, readPreference, writePreference } from '@/ai/platform
 import { cliFailureMessage, runCliPrompt } from '@/ai/providers/cli';
 import type { KeyTestResult } from '@/ai/keys';
 import type { CliProviderOptions, ProviderConfig } from '@/ai/types';
+import { platform } from '@/platform';
+import type {
+  MediaToolFeature,
+  MediaToolsProbe,
+  MediaToolState,
+} from '@/platform/types';
 import { EXPORT_PRESETS } from '@/media/types';
 import CliProviderForm from './CliProviderForm';
 import './screens.css';
@@ -50,6 +56,38 @@ const TASKS: Array<{ key: keyof import('@/ai/types').TaskRouting; label: string 
 
 const CLI_DESKTOP_ONLY =
   'Local CLI bridges run on MittiMotion Desktop (Windows / Linux). Use API-key or HTTP providers on Android/Web.';
+
+/** Read-only rows for the media-tool card; values come from the desktop probe. */
+const MEDIA_TOOL_ROWS: Array<{ key: 'ffmpeg' | 'ffprobe' | 'ytDlp'; label: string }> = [
+  { key: 'ffmpeg', label: 'FFmpeg' },
+  { key: 'ffprobe', label: 'ffprobe' },
+  { key: 'ytDlp', label: 'yt-dlp' },
+];
+
+const MEDIA_FEATURE_CHIPS: Array<{ key: MediaToolFeature; label: string }> = [
+  { key: 'libx264', label: 'H.264' },
+  { key: 'libx265', label: 'HEVC' },
+  { key: 'libsvtav1', label: 'AV1' },
+  { key: 'nvenc', label: 'NVENC' },
+  { key: 'qsv', label: 'QSV' },
+  { key: 'videotoolbox', label: 'VideoToolbox' },
+  { key: 'subtitles', label: 'Subtitles' },
+  { key: 'loudnorm', label: 'Loudness' },
+  { key: 'xfade', label: 'Transitions' },
+  { key: 'zscale', label: 'Scaling' },
+];
+
+function mediaStateLabel(state: MediaToolState): string {
+  if (state === 'available') return 'found';
+  if (state === 'missing') return 'not found';
+  return 'unverified';
+}
+
+function mediaStateTone(state: MediaToolState): 'success' | 'warning' | 'outline' {
+  if (state === 'available') return 'success';
+  if (state === 'unknown') return 'warning';
+  return 'outline';
+}
 
 interface CliDraft {
   command: string;
@@ -222,6 +260,10 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
   const [mcpLoading, setMcpLoading] = useState(false);
   const [copiedClient, setCopiedClient] = useState<string | null>(null);
+  const [mediaProbe, setMediaProbe] = useState<MediaToolsProbe | null>(null);
+  const [mediaProbeBusy, setMediaProbeBusy] = useState(false);
+  const [mediaProbeError, setMediaProbeError] = useState<string | null>(null);
+  const mediaTools = platform.mediaTools;
   const freeModels = useMemo(() => listFreeModels(), []);
   const canRunCli = getCliCapability() !== null;
 
@@ -241,10 +283,27 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
     }
   }, []);
 
+  const refreshMediaTools = useCallback(async () => {
+    if (!mediaTools) {
+      setMediaProbe(null);
+      return;
+    }
+    setMediaProbeBusy(true);
+    setMediaProbeError(null);
+    try {
+      setMediaProbe(await mediaTools.probe());
+    } catch (error) {
+      setMediaProbeError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setMediaProbeBusy(false);
+    }
+  }, [mediaTools]);
+
   useEffect(() => {
     void refresh();
     void refreshMcp();
-  }, [refresh, refreshMcp]);
+    void refreshMediaTools();
+  }, [refresh, refreshMcp, refreshMediaTools]);
 
   useEffect(() => {
     const onThemeChange = (event: Event) => {
@@ -516,7 +575,7 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
             <Tag tone={mcpStatus?.running ? 'success' : mcpSupported ? 'warning' : 'outline'}>
               {mcpStatus?.running ? 'running' : mcpSupported ? 'offline' : 'desktop only'}
             </Tag>
-            <Tooltip label="Refresh MCP status" side="bottom">
+            <Tooltip label="Refresh MCP status" side="bottom" align="end">
               <IconButton
                 label="Refresh MCP status"
                 size="sm"
@@ -556,6 +615,102 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
             Copy Antigravity Config
           </Button>
         </div>
+      </section>
+
+      <section className="settcard" aria-label="Media tool binaries">
+        <div className="settcard__head">
+          <div className="settcard__titles">
+            <h2 className="settcard__name">Tool binaries</h2>
+            <p className="settcard__meta t-mono">
+              {mediaTools?.canUseMediaTools
+                ? 'FFmpeg export bridge · local binaries only · nothing bundled'
+                : 'Desktop build only · optional local media binaries'}
+            </p>
+          </div>
+          <div className="settcard__flags">
+            <Tag
+              tone={
+                !mediaTools?.canUseMediaTools
+                  ? 'outline'
+                  : mediaProbe?.ffmpeg.state === 'available'
+                    ? 'success'
+                    : mediaProbe
+                      ? 'warning'
+                      : 'outline'
+              }
+            >
+              {!mediaTools?.canUseMediaTools
+                ? 'desktop only'
+                : mediaProbe?.ffmpeg.state === 'available'
+                  ? 'ready'
+                  : mediaProbe
+                    ? 'incomplete'
+                    : 'not probed'}
+            </Tag>
+            <Tooltip label="Probe media binaries" side="bottom" align="end">
+              <IconButton
+                label="Probe media binaries"
+                size="sm"
+                icon={<IconRefresh size={14} />}
+                disabled={mediaProbeBusy || !mediaTools?.canUseMediaTools}
+                onClick={() => void refreshMediaTools()}
+              />
+            </Tooltip>
+          </div>
+        </div>
+
+        {!mediaTools?.canUseMediaTools ? (
+          <p className="t-meta">
+            {mediaTools?.reason ??
+              'FFmpeg export and URL import run only in the desktop build, where local binaries are allowed.'}
+          </p>
+        ) : mediaProbeError ? (
+          <p className="settmedia__error">{mediaProbeError}</p>
+        ) : mediaProbe ? (
+          <>
+            <ul className="settmedia__bins">
+              {MEDIA_TOOL_ROWS.map((row) => {
+                const info = mediaProbe[row.key];
+                return (
+                  <li className="settmedia__bin" key={row.key}>
+                    <span className={`settmedia__dot is-${info.state}`} aria-hidden="true" />
+                    <span className="settmedia__binname">{row.label}</span>
+                    <span className="settmedia__version t-mono">
+                      {info.version ?? (info.state === 'available' ? 'version unread' : 'not detected')}
+                    </span>
+                    <span className="settmedia__path t-mono" title={info.path ?? info.note ?? ''}>
+                      {info.path ?? info.note ?? '—'}
+                    </span>
+                    <Tag tone={mediaStateTone(info.state)}>{mediaStateLabel(info.state)}</Tag>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="settmedia__chips" aria-label="Probed encoder and filter support">
+              {MEDIA_FEATURE_CHIPS.map((chip) => {
+                const state = mediaProbe.features[chip.key];
+                return (
+                  <span
+                    key={chip.key}
+                    className={`settmedia__chip is-${state}`}
+                    title={`${chip.label}: ${mediaStateLabel(state)}`}
+                  >
+                    <span className="settmedia__chipdot" aria-hidden="true" />
+                    {chip.label}
+                  </span>
+                );
+              })}
+            </div>
+            {mediaProbe.hint ? <p className="settmedia__hint">{mediaProbe.hint}</p> : null}
+            <p className="t-meta settmedia__note">
+              {mediaProbeBusy
+                ? 'Probing installed binaries…'
+                : 'Optional. FFmpeg powers fast desktop exports and URL imports run through yt-dlp with FFmpeg for the merge.'}
+            </p>
+          </>
+        ) : (
+          <p className="t-meta">{mediaProbeBusy ? 'Probing installed binaries…' : 'No probe result yet.'}</p>
+        )}
       </section>
 
       <div className="settpanel__toolbar">
@@ -760,7 +915,7 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
                         <Button size="sm" variant="secondary" onClick={() => void saveKey(view.config.id)} disabled={!view.config.apiKeyRef}>
                           Save
                         </Button>
-                        <Tooltip label="Test connection" side="bottom">
+                        <Tooltip label="Test connection" side="bottom" align="end">
                           <IconButton
                             label="Test connection"
                             size="sm"
@@ -786,7 +941,7 @@ export function SettingsPanel({ layout = 'screen', onChanged }: SettingsPanelPro
                       }
                     >
                       <div className="settkey__row">
-                        <Tooltip label="Test connection" side="bottom">
+                        <Tooltip label="Test connection" side="bottom" align="end">
                           <IconButton
                             label="Test connection"
                             size="sm"

@@ -10,6 +10,15 @@ import type { FrameSize } from '../renderer';
 import type { CaptionCue, CaptionStyle, CaptionWord, Clip, Project } from '../types';
 import { clamp01 } from '../util';
 import { projectScale, type Rect } from './geometry';
+// Pure geometry: the AI layer owns the platform chrome table and the caption
+// ladder, and the renderer is the only thing that knows the output canvas.
+import {
+  CAPTION_GAP_PX,
+  CAPTION_SIDE_PADDING_PX,
+  captionSafeArea,
+  chooseCaptionPlacement,
+  type PlatformId,
+} from '../../ai/captions/safezone';
 
 export const HORMOZI_ACTIVE_SCALE = 1.18;
 export const BOUNCE_ACTIVE_SCALE = 1.08;
@@ -146,15 +155,23 @@ export function layoutCaptionCue(
   size: FrameSize,
   time: number,
   scale = 1,
+  maxBlockWidthPx?: number,
 ): CaptionLayout {
   const fontSizePx = Math.max(1, style.fontSize * scale);
   const paddingPx = fontSizePx * 0.3;
   const lineHeightPx = fontSizePx * (style.preset === 'hormozi' ? 1.26 : 1.18);
   ctx.font = captionFont(style, fontSizePx);
-  const maxWidth = Math.max(1, size.width * 0.9 - paddingPx * 2);
+  // A caller that knows the platform chrome can hand in the widest block that
+  // still fits; without one the layout is exactly the classic frame-relative one.
+  const maxWidth =
+    maxBlockWidthPx === undefined
+      ? Math.max(1, size.width * 0.9 - paddingPx * 2)
+      : Math.max(1, maxBlockWidthPx - paddingPx * 2);
   const lines = buildCaptionLines(ctx, cue, style, fontSizePx, maxWidth, time);
   const maxLineWidth = lines.reduce((width, line) => Math.max(width, line.width), 0);
-  const blockWidth = Math.min(size.width * 0.94, maxLineWidth + paddingPx * 2);
+  const widthCap =
+    maxBlockWidthPx === undefined ? size.width * 0.94 : Math.min(maxBlockWidthPx, size.width * 0.94);
+  const blockWidth = Math.min(widthCap, maxLineWidth + paddingPx * 2);
   const blockHeight = lines.length * lineHeightPx + paddingPx * 2;
   return {
     lines,
@@ -165,6 +182,20 @@ export function layoutCaptionCue(
     blockWidth,
     blockHeight,
   };
+}
+
+/**
+ * Which platform's chrome a canvas has to dodge, or null when it has none.
+ *
+ * Vertical exports are shown inside a short-form app: 9:16 (and other portrait
+ * ratios) use the Shorts/TikTok family, 4:5 uses the Reels family. Landscape and
+ * square canvases keep the classic layout untouched.
+ */
+export function captionSafePlatformForFrame(size: FrameSize): PlatformId | null {
+  if (!(size.width > 0) || !(size.height > 0)) return null;
+  if (size.height <= size.width) return null;
+  const ratio = size.width / size.height;
+  return Math.abs(ratio - 4 / 5) <= 0.02 ? 'reels' : 'shorts';
 }
 
 function drawRoundedPill(
@@ -257,17 +288,43 @@ export function drawCaptionClip(
   const scale = projectScale(project, size);
   const margin = size.height * 0.06;
   const rects: Rect[] = [];
+  // Portrait canvases reserve platform chrome, so captions are laid out inside
+  // the chrome-free rectangle instead of frame-relative. Landscape and square
+  // canvases keep the classic framing (null zone) so their output is unchanged.
+  const platform = captionSafePlatformForFrame(size);
+  const zone = platform ? captionSafeArea(size, platform) : null;
+  const blockWidthCap = zone ? Math.max(1, zone.width - CAPTION_SIDE_PADDING_PX * 2) : undefined;
+  const blockCenterX = zone ? zone.x + zone.width / 2 : size.width / 2;
   // Stack cues upward when several overlap (rare, but deterministic).
   let stackOffset = 0;
 
   for (const cue of live) {
-    const layout = layoutCaptionCue(ctx, cue, style, size, time, scale);
-    const anchor = margin + (size.height - margin * 2) * style.positionY;
+    const layout = layoutCaptionCue(ctx, cue, style, size, time, scale, blockWidthCap);
+    const left = blockCenterX - layout.blockWidth / 2;
     let top: number;
-    if (style.positionY < 0.5) top = anchor + stackOffset;
-    else top = anchor - layout.blockHeight - stackOffset;
-    top = Math.max(size.height * 0.02, Math.min(top, size.height - layout.blockHeight - size.height * 0.02));
-    const left = size.width / 2 - layout.blockWidth / 2;
+    if (zone && platform) {
+      // No subject detection yet, so the ladder falls back to its bottom safe
+      // band. That band is the *lowest* a caption may sit: a higher positionY
+      // still wins, so the style keeps control above the chrome line.
+      const placement = chooseCaptionPlacement({
+        frame: size,
+        platform,
+        captionHeight: Math.max(1, Math.round(layout.blockHeight)),
+      });
+      const anchor = zone.y + zone.height * style.positionY;
+      const bandFloor = placement.rect.y + placement.rect.height;
+      if (style.positionY < 0.5) {
+        top = Math.max(zone.y + CAPTION_GAP_PX, anchor + stackOffset);
+      } else {
+        top = Math.min(anchor - layout.blockHeight - stackOffset, bandFloor - layout.blockHeight);
+      }
+      top = Math.max(zone.y, Math.min(top, zone.y + zone.height - layout.blockHeight));
+    } else {
+      const anchor = margin + (size.height - margin * 2) * style.positionY;
+      if (style.positionY < 0.5) top = anchor + stackOffset;
+      else top = anchor - layout.blockHeight - stackOffset;
+      top = Math.max(size.height * 0.02, Math.min(top, size.height - layout.blockHeight - size.height * 0.02));
+    }
 
     ctx.save();
     ctx.font = captionFont(style, layout.fontSizePx);
@@ -276,7 +333,7 @@ export function drawCaptionClip(
 
     if (style.preset === 'bounce') {
       const bounce = computeBounceScale(time - cue.start);
-      const cx = size.width / 2;
+      const cx = blockCenterX;
       const cy = top + layout.blockHeight / 2;
       ctx.translate(cx, cy);
       ctx.scale(bounce, bounce);
@@ -296,7 +353,7 @@ export function drawCaptionClip(
 
     layout.lines.forEach((line, lineIndex) => {
       const y = top + layout.paddingPx + layout.lineHeightPx * (lineIndex + 0.5);
-      let x = size.width / 2 - line.width / 2;
+      let x = blockCenterX - line.width / 2;
 
       line.tokens.forEach((token, tokenIndex) => {
         if (token.text.length > 0) {

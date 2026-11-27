@@ -7,20 +7,39 @@
  * legacy routes and the empty/home case) and by the in-editor `ExportModal`, so the
  * two surfaces can never drift apart.
  *
+ * The optional FFmpeg pass is offered next to the built-in encoder when the desktop
+ * capability probe proves FFmpeg exists. It renders the timeline with the same
+ * compositor and hands the result to FFmpeg for the finish (hardware encoder,
+ * loudness compliance, burned subtitles). When FFmpeg is missing or unverified the
+ * option is disabled with the probe's own one-line reason, and the built-in path
+ * stays exactly as it was.
+ *
  * Nothing here is simulated: the progress comes from the exporter's real stages,
- * the byte count from the produced blob, and the verification summary from
- * probing the finished file.
+ * the byte count from the produced file, and the verification summary from
+ * probing the finished output.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScreenChrome } from '@/ui/shell/ScreenChrome';
-import { Button, Field, Progress, Tag, TextInput, Tooltip, formatDuration, useToast } from '@/ui/primitives';
-import { IconArrowLeft, IconExport, IconClose } from '@/ui/icons';
+import { Button, Field, Progress, Tag, TextInput, Toggle, Tooltip, formatDuration, useToast } from '@/ui/primitives';
+import { IconArrowLeft, IconExport, IconClose, IconFolder } from '@/ui/icons';
 import { useEditorStore } from '@/core/store';
 import { projectDuration } from '@/core/project';
 import { createExporter, sanitiseFileName } from '@/export/mp4';
 import { describeVerification } from '@/export/verify';
+import { exportProjectWithFfmpeg } from '@/export/ffmpegExport';
+import {
+  collectCaptionCues,
+  ffmpegSuggestedName,
+  getExportOutputOps,
+  resolveFfmpegRenderOption,
+  type FfmpegRenderOption,
+  type FfmpegRenderRequest,
+} from '@/export/ffmpegOutput';
+import type { LoudnessPresetId } from '@/export/ffmpegJobs';
+import { LOUDNESS_PRESETS } from '@/export/ffmpegJobs';
 import { motionDrawer } from '@/motion/drawer';
 import { platform } from '@/platform';
+import type { MediaToolsProbe } from '@/platform/types';
 import { EXPORT_PRESETS, type ExportProgress, type ExportPreset, type ExportResult } from '@/media/types';
 import { audioCodecLabel, presetExtension, presetIsAudioOnly } from '@/export/presetConfig';
 import { readEditorPreferences } from './SettingsScreen';
@@ -66,6 +85,52 @@ export interface ExportPanelProps {
   onFinished?: () => void;
 }
 
+/** What the export surface learned about the desktop FFmpeg bridge. */
+interface FfmpegCapabilityState {
+  /** False until the probe settles: the option stays off while undecided. */
+  settled: boolean;
+  probe: MediaToolsProbe | null;
+}
+
+/**
+ * Ask the desktop bridge whether FFmpeg exists, once per export surface mount.
+ *
+ * `status()` is the cheap path: it resolves the binary without reading the encoder
+ * list. A failed probe resolves `null`, which every consumer reads as `unknown` —
+ * never as `missing` — so an unreadable capability list disables the FFmpeg option
+ * with a "run the probe" reason instead of claiming FFmpeg is not installed.
+ */
+function useFfmpegCapability(): FfmpegCapabilityState {
+  const [state, setState] = useState<FfmpegCapabilityState>({ settled: false, probe: null });
+  useEffect(() => {
+    let cancelled = false;
+    const mediaTools = platform.mediaTools;
+    if (!mediaTools?.canUseMediaTools) {
+      setState({ settled: true, probe: null });
+      return () => {
+        cancelled = true;
+      };
+    }
+    void mediaTools
+      .status()
+      .then((probe) => {
+        if (!cancelled) setState({ settled: true, probe });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ settled: true, probe: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return state;
+}
+
+/** Session token that keeps two concurrent exports' temp files apart. */
+function newExportToken(): string {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
 /**
  * The one export surface. Shared verbatim by the standalone screen and the
  * in-editor modal.
@@ -80,7 +145,12 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
   const [result, setResult] = useState<ExportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [showVerification, setShowVerification] = useState(true);
+  const [engine, setEngine] = useState<'builtin' | 'ffmpeg'>('builtin');
+  const [loudness, setLoudness] = useState<LoudnessPresetId | null>(null);
+  const [burnSubtitles, setBurnSubtitles] = useState(false);
+  const capability = useFfmpegCapability();
   const abortRef = useRef<AbortController | null>(null);
+  const ffmpegJobRef = useRef<string | null>(null);
   const presetTouched = useRef(false);
 
   const preset = useMemo(() => EXPORT_PRESETS.find((p) => p.id === presetId) ?? EXPORT_PRESETS[0], [presetId]);
@@ -89,6 +159,24 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
     () => project.clips.some((c) => (c.kind === 'audio' || c.kind === 'video') && !c.muted),
     [project],
   );
+  const hasVideo = !presetIsAudioOnly(preset);
+  const captionCues = useMemo(() => collectCaptionCues(project), [project]);
+  const hasSubtitles = captionCues.length > 0;
+
+  const ffmpegOption = useMemo<FfmpegRenderOption | null>(() => {
+    if (!capability.settled) return null;
+    return resolveFfmpegRenderOption({
+      mediaTools: platform.mediaTools,
+      probe: capability.probe,
+      preset,
+      request: { enabled: engine === 'ffmpeg', loudness, burnSubtitles },
+      hasVideo,
+      hasSubtitles,
+    });
+  }, [capability.settled, capability.probe, preset, engine, loudness, burnSubtitles, hasVideo, hasSubtitles]);
+
+  const ffmpegBlocked = Boolean(ffmpegOption?.disabledReason);
+  const ffmpegOutputOps = useMemo(() => getExportOutputOps(platform), []);
 
   // Real desktop/web preferences chosen in Settings → Editor preferences.
   useEffect(() => {
@@ -108,9 +196,65 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  const runBuiltIn = useCallback(async () => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const exporter = createExporter({ motion: motionDrawer, bridge: platform });
+    const res = await exporter.exportProject({
+      project,
+      preset,
+      outputName: sanitiseFileName(outputName),
+      signal: controller.signal,
+      onProgress: (p) => setProgress(p),
+    });
+    setResult(res);
+    toast({ message: `Exported ${res.fileName}.`, tone: 'success' });
+    onExported?.(res);
+  }, [project, preset, outputName, toast, onExported]);
+
+  const runFfmpeg = useCallback(
+    async (token: string) => {
+      const mediaTools = platform.mediaTools;
+      const render = ffmpegOption?.request;
+      if (!mediaTools || !ffmpegOutputOps || !render) {
+        throw new Error('The desktop FFmpeg bridge is not available in this build.');
+      }
+      // The destination is chosen up front: the FFmpeg pass needs a real path to
+      // place its temp sibling beside, and the render must not start before the
+      // user has confirmed where the finished file goes.
+      const chosen = await ffmpegOutputOps.chooseOutputPath(ffmpegSuggestedName(outputName, preset), token);
+      if (!chosen) return false;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      ffmpegJobRef.current = `export-${token}`;
+      const res = await exportProjectWithFfmpeg({
+        project,
+        preset,
+        outputName: sanitiseFileName(outputName),
+        target: chosen,
+        token,
+        render,
+        mediaTools,
+        outputOps: ffmpegOutputOps,
+        signal: controller.signal,
+        onProgress: (p) => setProgress(p),
+      });
+      setResult(res);
+      toast({ message: `Exported ${res.fileName}.`, tone: 'success' });
+      onExported?.(res);
+      return true;
+    },
+    [project, preset, outputName, ffmpegOption, ffmpegOutputOps, toast, onExported],
+  );
+
   const run = useCallback(async () => {
     if (duration <= 0) {
       toast('The timeline is empty — add clips or run Auto-Edit first.');
+      return;
+    }
+    const useFfmpeg = engine === 'ffmpeg' && Boolean(ffmpegOption?.request);
+    if (engine === 'ffmpeg' && !useFfmpeg) {
+      toast(ffmpegOption?.disabledReason || 'The FFmpeg pass is not ready. Render with the built-in encoder.');
       return;
     }
     // Never let the transport compete with the render for the same clock.
@@ -118,25 +262,25 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
     setBusy(true);
     setResult(null);
     setProgress({ stage: 'prepare', progress: 0 });
-    const controller = new AbortController();
-    abortRef.current = controller;
     try {
-      const exporter = createExporter({ motion: motionDrawer, bridge: platform });
-      const res = await exporter.exportProject({
-        project,
-        preset,
-        outputName: sanitiseFileName(outputName),
-        signal: controller.signal,
-        onProgress: (p) => setProgress(p),
-      });
-      setResult(res);
+      if (useFfmpeg) {
+        const started = await runFfmpeg(newExportToken());
+        if (!started) {
+          // The save dialog was dismissed: nothing was rendered, nothing written.
+          setProgress(null);
+          setBusy(false);
+          return;
+        }
+      } else {
+        await runBuiltIn();
+      }
       setProgress({ stage: 'done', progress: 1 });
-      toast({ message: `Exported ${res.fileName}.`, tone: 'success' });
-      onExported?.(res);
     } catch (error) {
-      if (error instanceof Error && error.name === 'ExportCancelledError') {
+      const cancelled =
+        (error instanceof Error && error.name === 'ExportCancelledError') || abortRef.current?.signal.aborted === true;
+      if (cancelled) {
         setProgress({ stage: 'cancelled', progress: 0 });
-        toast('Export cancelled.');
+        toast('Export cancelled. No partial file was left in the export folder.');
       } else {
         const msg = error instanceof Error ? error.message : String(error);
         setProgress({ stage: 'error', progress: 0, error: msg });
@@ -146,12 +290,41 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
     } finally {
       setBusy(false);
       abortRef.current = null;
+      ffmpegJobRef.current = null;
     }
-  }, [project, preset, outputName, duration, toast, pausePlayback, onExported, onFinished]);
+  }, [project, preset, outputName, duration, toast, pausePlayback, onExported, onFinished, engine, ffmpegOption, runFfmpeg, runBuiltIn]);
 
   const cancel = useCallback(() => {
+    // FFmpeg runs as its own process: kill the process tree first so the file
+    // handle is released, then abort so the flow stops at its next checkpoint.
+    const jobId = ffmpegJobRef.current;
+    if (jobId) void platform.mediaTools?.cancel(jobId).catch(() => undefined);
     abortRef.current?.abort();
   }, []);
+
+  const copyPath = useCallback(() => {
+    const path = result?.filePath;
+    if (!path) return;
+    void navigator.clipboard
+      ?.writeText(path)
+      .then(() => toast('Path copied.'))
+      .catch(() => toast('Could not copy the path.'));
+  }, [result, toast]);
+
+  const ffmpegCopy = !capability.settled
+    ? 'Checking the FFmpeg bridge…'
+    : ffmpegOption?.disabledReason
+      ? ffmpegOption.disabledReason
+      : `Finish with ${ffmpegOption?.encoder.encoder ?? 'libx264'}${
+          ffmpegOption?.encoder.hardware ? ' (hardware)' : ''
+        } after a single render.`;
+
+  // The FFmpeg pass reports percent and speed inside its progress message; showing
+  // it separately keeps the live figure next to the bar.
+  const progressNote = useMemo(() => {
+    const message = progress?.message ?? '';
+    return message.startsWith('FFmpeg pass') ? message.replace(/^FFmpeg pass\s*·\s*/, '') : '';
+  }, [progress]);
 
   return (
     <div className={`exppanel exppanel--${layout}`}>
@@ -184,6 +357,84 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
           <Field label="File name" hint="Extension is added automatically.">
             <TextInput value={outputName} onChange={(e) => setOutputName(e.target.value)} aria-label="Output file name" />
           </Field>
+
+          <div className="expengine" role="radiogroup" aria-label="Render engine">
+            <p className="expengine__title">Encoder</p>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={engine === 'builtin'}
+              className={`expengine__choice ${engine === 'builtin' ? 'is-selected' : ''}`.trim()}
+              onClick={() => setEngine('builtin')}
+            >
+              <span className="expengine__label">Built-in encoder</span>
+              <span className="expengine__detail">WebCodecs on this device. Works offline everywhere.</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={engine === 'ffmpeg'}
+              aria-disabled={ffmpegBlocked}
+              disabled={!capability.settled || ffmpegBlocked}
+              className={`expengine__choice ${engine === 'ffmpeg' ? 'is-selected' : ''} ${
+                ffmpegBlocked ? 'is-disabled' : ''
+              }`.trim()}
+              onClick={() => setEngine('ffmpeg')}
+            >
+              <span className="expengine__label">FFmpeg</span>
+              <span className="expengine__detail">{ffmpegCopy}</span>
+            </button>
+          </div>
+
+          {engine === 'ffmpeg' && !ffmpegBlocked ? (
+            <div className="expoptions">
+              <Toggle
+                label="Normalise loudness"
+                description="One loudness target for the whole mix."
+                checked={loudness !== null}
+                onChange={(checked) => setLoudness(checked ? 'social' : null)}
+              />
+              {loudness ? (
+                <div className="expoptions__loudness" role="radiogroup" aria-label="Loudness target">
+                  {(Object.keys(LOUDNESS_PRESETS) as LoudnessPresetId[]).map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={loudness === id}
+                      className={`exppreset expoptions__preset ${loudness === id ? 'is-selected' : ''}`.trim()}
+                      onClick={() => setLoudness(id)}
+                    >
+                      <span className="exppreset__label">
+                        {id === 'social' ? 'Social' : id === 'podcast' ? 'Podcast' : 'Broadcast'}
+                      </span>
+                      <span className="exppreset__dims t-mono">I {LOUDNESS_PRESETS[id].i} LUFS</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {hasVideo ? (
+                <Toggle
+                  label="Burn in subtitles"
+                  description={
+                    hasSubtitles
+                      ? `${captionCues.length} caption cue${captionCues.length === 1 ? '' : 's'} from the caption track.`
+                      : 'No caption cues in this project yet.'
+                  }
+                  checked={burnSubtitles}
+                  disabled={!hasSubtitles}
+                  onChange={setBurnSubtitles}
+                />
+              ) : null}
+              <p className="t-meta expoptions__note">
+                The timeline is rendered once, then FFmpeg finishes the file. This pass takes longer than the
+                built-in encoder.
+              </p>
+            </div>
+          ) : null}
+
+          {/* The blocked reason already lives in the FFmpeg card's own detail line, so it
+           * is not repeated here — two identical sentences read as noise. */}
 
           <div className="expsummary">
             <div className="expsummary__row">
@@ -218,6 +469,15 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
                   : preset.container.toUpperCase()}
               </span>
             </div>
+            {engine === 'ffmpeg' && !ffmpegBlocked ? (
+              <div className="expsummary__row">
+                <span className="t-meta">Encoder</span>
+                <span className="t-mono">
+                  {ffmpegOption?.encoder.encoder ?? 'libx264'}
+                  {ffmpegOption?.encoder.hardware ? ' · hardware' : ''}
+                </span>
+              </div>
+            ) : null}
           </div>
 
           <div className="expcard__actions">
@@ -229,6 +489,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
               <Tooltip
                 label={duration > 0 ? 'Render the timeline to a file' : 'Nothing to export yet — the timeline is empty'}
                 side="top"
+                align="end"
               >
                 <Button
                   variant="primary"
@@ -238,6 +499,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
                   onClick={run}
                 >
                   Export {presetExtension(preset).replace('.', '').toUpperCase()}
+                  {engine === 'ffmpeg' && !ffmpegBlocked ? ' with FFmpeg' : ''}
                 </Button>
               </Tooltip>
             )}
@@ -255,6 +517,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
             <div className="expprogress">
               <div className="expprogress__labels">
                 <span className="t-mono">{STAGE_LABEL[progress.stage]}</span>
+                {progressNote ? <span className="t-mono expprogress__speed t-num">{progressNote}</span> : null}
               </div>
               <Progress
                 value={progress.progress}
@@ -280,7 +543,26 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
               {result.verification && showVerification ? (
                 <p className="t-meta expresult__verify">{describeVerification(result.verification)}</p>
               ) : null}
-              {result.filePath ? <p className="t-mono expresult__path">{result.filePath}</p> : null}
+              {result.filePath ? (
+                <div className="expresult__where">
+                  <p className="t-mono expresult__path">{result.filePath}</p>
+                  <div className="expresult__actions">
+                    <Button variant="ghost" size="sm" onClick={copyPath}>
+                      Copy path
+                    </Button>
+                    {platform.info.isDesktop ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconLeft={<IconFolder size={14} />}
+                        onClick={() => void platform.revealFile(result.filePath as string).catch(() => undefined)}
+                      >
+                        Show in folder
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </section>
@@ -288,7 +570,6 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
     </div>
   );
 }
-
 export default function ExportScreen({
   onBackToEditor,
   onOpenLibrary,

@@ -33,6 +33,13 @@ import {
   type MotionCompletion,
   type MotionReelAspect,
 } from '../motionCompiler';
+import {
+  SKILLS,
+  getSkill,
+  hasSkillReference,
+  loadSkillReference,
+  skillLibraryLines,
+} from '../skills';
 
 export type AgentToolName =
   | 'inspect_timeline'
@@ -41,7 +48,8 @@ export type AgentToolName =
   | 'apply_color_look'
   | 'add_captions'
   | 'update_clips'
-  | 'validate_frames';
+  | 'validate_frames'
+  | 'load_skill';
 
 export interface AgentToolExecution {
   id: string;
@@ -111,6 +119,12 @@ export const AGENT_TOOL_SPECS: readonly AgentToolSpec[] = [
     name: 'validate_frames',
     description: 'Run headless 5-frame verification across all programmatic motion clips in the draft project.',
     parameters: '{ "clipIds"?: string[] }',
+  },
+  {
+    name: 'load_skill',
+    description:
+      'Load one first-party Directing skill (house timing, layout and verification guidance) by name, optionally with one of its reference documents. Call with no name to list the library. Two skills are already selected per request; use this only when you need a third or a deeper reference.',
+    parameters: '{ "name"?: string, "reference"?: string }',
   },
 ];
 
@@ -756,6 +770,90 @@ function toolValidateFrames(
 }
 
 // ---------------------------------------------------------------------------
+// Skill library access
+// ---------------------------------------------------------------------------
+
+/**
+ * Let the model pull a skill the selector did not choose (the 2-skill injection cap is a
+ * prompt-budget decision, not a permission one), or read a skill's deeper reference.
+ */
+async function toolLoadSkill(
+  args: Record<string, unknown>,
+  ctx: AgentToolContext,
+): Promise<AgentToolOutput> {
+  const requested = typeof args.name === 'string' ? args.name.trim() : '';
+
+  if (!requested) {
+    return {
+      ok: true,
+      summary: `Skill library has ${SKILLS.length} skill(s): ${SKILLS.map((skill) => skill.name).join(', ')}.`,
+      draftProject: ctx.draftProject,
+      ops: [],
+      data: { skills: skillLibraryLines() },
+    };
+  }
+
+  const skill = getSkill(requested);
+  if (!skill) {
+    return {
+      ok: false,
+      summary: `Unknown skill "${requested}". Available: ${SKILLS.map((entry) => entry.name).join(', ')}.`,
+      draftProject: ctx.draftProject,
+      ops: [],
+      data: { available: SKILLS.map((entry) => entry.name) },
+    };
+  }
+
+  const referenceArg = typeof args.reference === 'string' ? args.reference.trim() : '';
+  if (referenceArg) {
+    if (!hasSkillReference(skill.name, referenceArg) || skill.linkedReferences.length === 0) {
+      return {
+        ok: false,
+        summary:
+          skill.linkedReferences.length === 0
+            ? `Skill "${skill.name}" has no reference documents.`
+            : `Skill "${skill.name}" has no reference "${referenceArg}". Available: ${skill.linkedReferences.join(', ')}.`,
+        draftProject: ctx.draftProject,
+        ops: [],
+        data: { skill: skill.name, references: [...skill.linkedReferences] },
+      };
+    }
+    const text = await loadSkillReference(skill.name, referenceArg);
+    if (text === null) {
+      return {
+        ok: false,
+        summary: `Reference "${referenceArg}" for skill "${skill.name}" could not be loaded.`,
+        draftProject: ctx.draftProject,
+        ops: [],
+        data: { skill: skill.name, references: [...skill.linkedReferences] },
+      };
+    }
+    return {
+      ok: true,
+      summary: `Loaded reference "${referenceArg}" for skill "${skill.name}".`,
+      draftProject: ctx.draftProject,
+      ops: [],
+      data: { skill: skill.name, reference: referenceArg, body: text },
+    };
+  }
+
+  return {
+    ok: true,
+    summary: `Loaded skill "${skill.name}" (v${skill.version}, ${skill.bodyBytes} bytes${
+      skill.linkedReferences.length > 0 ? `, ${skill.linkedReferences.length} reference(s)` : ''
+    }).`,
+    draftProject: ctx.draftProject,
+    ops: [],
+    data: {
+      skill: skill.name,
+      version: skill.version,
+      body: skill.body,
+      ...(skill.linkedReferences.length > 0 ? { references: [...skill.linkedReferences] } : {}),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Dispatcher
 // ---------------------------------------------------------------------------
 
@@ -788,6 +886,9 @@ export async function executeAgentTool(
       break;
     case 'validate_frames':
       output = toolValidateFrames(args, ctx);
+      break;
+    case 'load_skill':
+      output = await toolLoadSkill(args, ctx);
       break;
     default:
       output = {

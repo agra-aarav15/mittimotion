@@ -17,6 +17,7 @@
  */
 import { createServer } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
+import { loadSkillsFromDir, normalizeReferencePath, readSkillReference, renderSkillPrompt } from './skills.mjs';
 
 /** Protocol versions this server can negotiate, newest first. */
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -124,6 +125,61 @@ export const MCP_TOOLS = [
 
 const SERVER_INFO = { name: 'mittimotion', version: '3.0.0' };
 
+/** Name of the synthetic prompt that lists the whole library. */
+export const MCP_PROMPT_INDEX_NAME = 'motion-skill-index';
+
+/**
+ * The first-party Directing skills, loaded once from `skills/` next to the app.
+ *
+ * Loaded at module scope because the files are static and prompts must answer even when
+ * no editor window is connected. A missing directory or a broken skill is reported through
+ * `state().skillProblems` instead of failing the endpoint: tools still work without skills.
+ */
+const SKILL_LIBRARY = loadSkillsFromDir();
+
+const INDEX_PROMPT = {
+  name: MCP_PROMPT_INDEX_NAME,
+  description:
+    'Index of the first-party Directing skills: one line per skill with the user phrasings that trigger it. Start here when you need house guidance for timing, layout, captions, charts or delivery checks.',
+  arguments: [],
+};
+
+/** `prompts/list` payload: the index prompt first, then one prompt per skill. */
+function promptCatalog() {
+  const skillPrompts = SKILL_LIBRARY.skills.map((skill) => ({
+    name: skill.name,
+    description: skill.triggers.join(' | '),
+    arguments: [
+      ...(skill.linkedReferences.length > 0
+        ? [
+            {
+              name: 'reference',
+              description: `Reference document to inline: ${skill.linkedReferences.join(', ')}.`,
+              required: false,
+            },
+          ]
+        : []),
+      { name: 'context', description: 'Optional project context to append after the skill.', required: false },
+    ],
+  }));
+  return [INDEX_PROMPT, ...skillPrompts];
+}
+
+function skillIndexText() {
+  const lines = [
+    '# MittiMotion Directing skills',
+    `${SKILL_LIBRARY.skills.length} first-party skills. Each is an MCP prompt: request one by name to get its full guidance.`,
+    '',
+  ];
+  for (const skill of SKILL_LIBRARY.skills) {
+    lines.push(`- ${skill.name} (v${skill.version}): ${skill.triggers.join('; ')}`);
+  }
+  return lines.join('\n');
+}
+
+/** Built once: the catalog is static for the life of the process. */
+const MCP_PROMPTS = promptCatalog();
+
 function jsonRpcError(id, code, message, data) {
   return { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } };
 }
@@ -197,10 +253,13 @@ export async function handleJsonRpc(message, deps) {
         : SUPPORTED_PROTOCOL_VERSIONS[0];
       return jsonRpcResult(id, {
         protocolVersion,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: {
+          tools: { listChanged: false },
+          prompts: { listChanged: false },
+        },
         serverInfo: SERVER_INFO,
         instructions:
-          'MittiMotion is a local video editor. Call mittimotion_get_project first to see the timeline, then edit with mittimotion_apply_ops / mittimotion_set_clip_props. Every call is one undoable step in the app.',
+          'MittiMotion is a local video editor. Call mittimotion_get_project first to see the timeline, then edit with mittimotion_apply_ops / mittimotion_set_clip_props. Every call is one undoable step in the app. The house Directing skills are exposed as MCP prompts: list them with prompts/list and read one with prompts/get before directing motion, captions or delivery checks.',
       });
     }
     case 'notifications/initialized':
@@ -246,7 +305,56 @@ export async function handleJsonRpc(message, deps) {
     case 'resources/list':
       return jsonRpcResult(id, { resources: [] });
     case 'prompts/list':
-      return jsonRpcResult(id, { prompts: [] });
+      return jsonRpcResult(id, { prompts: MCP_PROMPTS });
+    case 'prompts/get': {
+      const name = params && typeof params === 'object' ? params.name : undefined;
+      const args =
+        params && typeof params === 'object' && params.arguments && typeof params.arguments === 'object'
+          ? params.arguments
+          : {};
+      if (typeof name !== 'string' || name.length === 0) {
+        return jsonRpcError(id, -32602, 'prompts/get requires a prompt "name". Call prompts/list first.');
+      }
+      if (name === MCP_PROMPT_INDEX_NAME) {
+        return jsonRpcResult(id, {
+          description: INDEX_PROMPT.description,
+          messages: [{ role: 'user', content: { type: 'text', text: skillIndexText() } }],
+        });
+      }
+      const skill = SKILL_LIBRARY.skills.find((entry) => entry.name === name);
+      if (!skill) {
+        return jsonRpcError(id, -32602, `Unknown prompt "${name}". Call prompts/list first.`);
+      }
+      const context = typeof args.context === 'string' ? args.context : '';
+      let reference = '';
+      let referenceText = '';
+      if (typeof args.reference === 'string' && args.reference.trim()) {
+        const text = readSkillReference(skill, args.reference);
+        if (text === null) {
+          return jsonRpcError(
+            id,
+            -32602,
+            `Skill "${skill.name}" has no reference "${args.reference}". Available: ${
+              skill.linkedReferences.join(', ') || '(none)'
+            }.`,
+          );
+        }
+        reference = normalizeReferencePath(args.reference);
+        referenceText = text;
+      }
+      return jsonRpcResult(id, {
+        description: skill.triggers.join(' | '),
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text: renderSkillPrompt(skill, { context, reference, referenceText }),
+            },
+          },
+        ],
+      });
+    }
     case 'status':
       return jsonRpcResult(id, status ? status() : { ok: true });
     default:
@@ -347,8 +455,11 @@ export async function startMcpServer(options = {}) {
       host,
       requiresToken: Boolean(token),
       toolCount: MCP_TOOLS.length,
+      promptCount: MCP_PROMPTS.length,
+      skillCount: SKILL_LIBRARY.skills.length,
       calls,
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+      ...(SKILL_LIBRARY.problems.length > 0 ? { skillProblems: [...SKILL_LIBRARY.problems] } : {}),
       ...(lastError ? { lastError } : {}),
     }),
     close: () =>

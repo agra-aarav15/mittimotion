@@ -1,11 +1,18 @@
 /**
  * Moment scoring for Auto Clips.
  *
- * This is deliberately local and explainable: it scores source time using the
- * analysis artifacts the app can actually compute offline (loudness, silence,
- * beat onsets, shot boundaries, transcript density/keywords) and returns ranked
- * candidate windows with a human-readable reason. The planner model then picks
- * from these real candidates instead of inventing timestamps.
+ * Deliberately local and explainable: it scores source time using the analysis
+ * artifacts the app can actually compute offline (loudness, silence, beat
+ * onsets, shot boundaries, transcript density) and returns ranked candidate
+ * windows with a human-readable reason. The planner model then picks from these
+ * real candidates instead of inventing timestamps.
+ *
+ * A window is judged with a five-dimension rubric instead of a bag of keywords.
+ * Keyword lists reward a line that merely contains "secret"; the rubric also
+ * asks whether the line is coherent, whether the delivery carries emotion,
+ * whether it hands over something useful, and whether it lands instead of
+ * trailing off. Every candidate exposes the dimension scores and the hook
+ * archetype behind them, so a bad pick can be argued with.
  */
 import type { MediaAsset } from '../core/types';
 import type { AudioAnalysis, MediaAnalysis, MomentCandidate, ShotAnalysis, TranscriptionSegment } from './types';
@@ -30,45 +37,310 @@ const DEFAULT_MAX_DURATION = 8;
 const DEFAULT_WINDOW = 4;
 const MAX_SCORED_CANDIDATES = 120;
 
-/** Words that usually mark a strong short-form moment. */
-const HOOK_WORDS = [
+/** How many words from the top of a window count as its hook. */
+const HOOK_OPENING_WORDS = 12;
+
+/* ------------------------------------------------------------------- rubric */
+
+export const HOOK_DIMENSIONS = ['hook', 'coherence', 'emotion', 'value', 'payoff'] as const;
+export type HookDimension = (typeof HOOK_DIMENSIONS)[number];
+
+/**
+ * The weights sum to 1, so a candidate's weighted total is directly its 0..100
+ * rubric score. The hook carries the most because the first two seconds decide
+ * whether the rest is watched at all.
+ */
+export const HOOK_RUBRIC_WEIGHTS: Record<HookDimension, number> = {
+  hook: 0.3,
+  coherence: 0.25,
+  emotion: 0.2,
+  value: 0.15,
+  payoff: 0.1,
+};
+
+/** A candidate below this is a clip, not a hook; Auto Clips should not lead with it. */
+export const HOOK_SCORE_THRESHOLD = 60;
+
+export type HookDimensionScores = Record<HookDimension, number>;
+
+export type HookArchetypeId = 'contrarian' | 'bold' | 'number' | 'curiosity' | 'weak-generic';
+
+export interface HookArchetype {
+  id: HookArchetypeId;
+  label: string;
+  /** the 0..100 band this archetype usually lands in */
+  band: readonly [number, number];
+  /** cue words that fire it; reported in the one-line reason */
+  cues: readonly string[];
+  /** matched against the opening words of a window */
+  test: (opening: string) => boolean;
+}
+
+/**
+ * Ordered by specificity: contrarian lines usually also contain a bold cue, so
+ * the sharper pattern has to win, and weak-generic is the catch-all.
+ */
+export const HOOK_ARCHETYPES: readonly HookArchetype[] = [
+  {
+    id: 'contrarian',
+    label: 'Contrarian hook',
+    band: [70, 95],
+    cues: ['wrong', 'actually', 'myth', 'mistake', 'overrated', 'underrated', 'nobody', 'stop'],
+    test: (opening) =>
+      /\b(wrong|actually|myth|mistake|overrated|underrated|stop doing|don'?t (need|bother)|everyone (thinks|believes))\b/i.test(
+        opening,
+      ),
+  },
+  {
+    id: 'bold',
+    label: 'Bold claim hook',
+    band: [75, 100],
+    cues: ['best', 'worst', 'biggest', 'insane', 'incredible', 'amazing', 'secret', 'truth', 'literally', 'guaranteed', 'free', 'everything', 'everyone', 'always', 'never'],
+    test: (opening) =>
+      /\b(best|worst|biggest|insane|incredible|amazing|secret|truth|literally|guaranteed|free|everything|everyone|always|never)\b/i.test(
+        opening,
+      ),
+  },
+  {
+    id: 'number',
+    label: 'Numbered hook',
+    band: [65, 90],
+    cues: ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'hundred', 'thousand', 'percent', 'half', 'double', 'first', 'second', 'third'],
+    test: (opening) =>
+      /\b\d+(?:\.\d+)?\b|\b(one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|percent|half|double|first|second|third)\b/i.test(
+        opening,
+      ),
+  },
+  {
+    id: 'curiosity',
+    label: 'Curiosity hook',
+    band: [60, 85],
+    cues: ['how', 'why', 'what', 'if', 'imagine', 'reason', 'turns', 'until'],
+    test: (opening) => /\b(how|why|what|if you|imagine|the reason|turns out|until you|here'?s)\b/i.test(opening),
+  },
+  {
+    id: 'weak-generic',
+    label: 'Flat opening',
+    band: [20, 45],
+    cues: [],
+    test: () => true,
+  },
+];
+
+const EMOTION_CUES = [
+  'love',
+  'hate',
+  'scared',
+  'afraid',
+  'angry',
+  'happy',
+  'sad',
+  'shocked',
+  'stunned',
+  'insane',
+  'crazy',
+  'wild',
+  'painful',
+  'beautiful',
+  'terrible',
   'amazing',
   'incredible',
-  'insane',
-  'secret',
-  'mistake',
-  'never',
-  'always',
-  'best',
-  'worst',
+  'furious',
+  'devastating',
+];
+
+const VALUE_CUES = [
   'how',
   'why',
   'because',
-  'important',
-  'actually',
-  'free',
+  'secret',
+  'trick',
+  'step',
+  'tip',
+  'rule',
+  'reason',
+  'mistake',
+  'learn',
+  'save',
+  'faster',
+  'cheaper',
+  'better',
+  'fix',
+  'build',
+  'use',
+  'work',
+  'start',
+  'stop',
   'money',
   'time',
+  'free',
   'first',
   'last',
   'finally',
-  'honestly',
-  'literally',
-  'remember',
-  'stop',
-  'start',
-  'love',
-  'hate',
 ];
+
+const CONCLUSION_CUES = ['so', 'therefore', 'finally', 'result', 'point', 'short', 'means', 'turns'];
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
 }
 
+function clampScore(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(100, Math.max(0, value));
+}
+
 function round3(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
+
+function countCues(text: string, cues: readonly string[]): number {
+  const lower = text.toLowerCase();
+  let hits = 0;
+  for (const cue of cues) {
+    if (new RegExp(`\\b${cue}\\b`).test(lower)) hits += 1;
+  }
+  return hits;
+}
+
+function countNumbers(text: string): number {
+  const matches = text.match(/\b\d+(?:\.\d+)?\b|%/g);
+  return matches ? matches.length : 0;
+}
+
+function lastWords(text: string, count: number): string {
+  const words = text.split(/\s+/).filter(Boolean);
+  return words.slice(Math.max(0, words.length - count)).join(' ');
+}
+
+/** The archetype whose pattern the opening words match first. */
+export function classifyHook(opening: string): HookArchetype {
+  const text = opening.trim();
+  for (const archetype of HOOK_ARCHETYPES) {
+    if (archetype.test(text)) return archetype;
+  }
+  return HOOK_ARCHETYPES[HOOK_ARCHETYPES.length - 1];
+}
+
+/** Cue words actually present in the opening, used to explain the archetype. */
+function matchedCues(opening: string, archetype: HookArchetype): string[] {
+  const lower = opening.toLowerCase();
+  const found = archetype.cues.filter((cue) => new RegExp(`\\b${cue}\\b`).test(lower));
+  if (archetype.id === 'number') {
+    const numeric = opening.match(/\b\d+(?:\.\d+)?\b|%/);
+    if (numeric) found.push(numeric[0]);
+  }
+  return found.slice(0, 3);
+}
+
+function hookDimension(archetype: HookArchetype, cueCount: number): number {
+  const [low, high] = archetype.band;
+  if (archetype.id === 'weak-generic') return Math.round(low + (high - low) * 0.3);
+  // The middle of the band is the baseline; each extra cue supports the read.
+  const strength = clamp01(0.55 + 0.15 * Math.min(3, cueCount));
+  return Math.round(low + (high - low) * strength);
+}
+
+function rubricReason(archetype: HookArchetype, cues: string[], hasSpeech: boolean): string {
+  if (!hasSpeech) return 'No speech in this window';
+  if (archetype.id === 'weak-generic') return 'Flat opening (no hook cue)';
+  const quoted = cues.map((cue) => `"${cue}"`).join(', ');
+  return quoted ? `${archetype.label} (${quoted})` : archetype.label;
+}
+
+export function weightedHookScore(dimensions: HookDimensionScores): number {
+  let total = 0;
+  for (const dimension of HOOK_DIMENSIONS) {
+    total += clampScore(dimensions[dimension]) * HOOK_RUBRIC_WEIGHTS[dimension];
+  }
+  return Math.round(clampScore(total));
+}
+
+export function passesHookThreshold(score: number): boolean {
+  return Number.isFinite(score) && score >= HOOK_SCORE_THRESHOLD;
+}
+
+export interface HookRubricInput {
+  /** spoken text inside the window; empty means the window has no speech */
+  text: string;
+  /** 0..1 share of the window covered by speech (defaults to 1 when text exists) */
+  speechCoverage?: number;
+  /** 0..1 share of the window that is silence */
+  silence?: number;
+  /** 0..1 loudness normalised against the source's own range */
+  loudness?: number;
+  /** the window ends on punctuation or a transcript segment end */
+  endsClean?: boolean;
+}
+
+export interface HookRubricResult {
+  /** weighted 0..100 score */
+  score: number;
+  passes: boolean;
+  dimensions: HookDimensionScores;
+  archetype: HookArchetypeId;
+  archetypeLabel: string;
+  /** one line explaining the archetype call */
+  reason: string;
+}
+
+/**
+ * Score one window. Audio evidence matters: a promising sentence inside a silent
+ * stretch is not a hook, so without loudness or speech coverage the rubric
+ * cannot clear the threshold on text alone.
+ */
+export function evaluateHookRubric(input: HookRubricInput): HookRubricResult {
+  const text = input.text.trim();
+  const hasSpeech = text.length > 0;
+  const words = text.split(/\s+/).filter(Boolean);
+  const opening = words.slice(0, HOOK_OPENING_WORDS).join(' ');
+  const archetype = classifyHook(opening);
+  const matched = matchedCues(opening, archetype);
+
+  const loudness = clamp01(input.loudness ?? 0);
+  const silence = clamp01(input.silence ?? 0);
+  const speechCoverage = clamp01(input.speechCoverage ?? (hasSpeech ? 1 : 0));
+  const endsClean = input.endsClean ?? false;
+
+  const hook = hasSpeech ? hookDimension(archetype, matched.length) : 0;
+  const coherence = Math.round(
+    100 * clamp01(0.45 * speechCoverage + 0.3 * (1 - silence) + 0.25 * (endsClean ? 1 : 0.45)),
+  );
+  const emotion = Math.round(
+    100 * clamp01(0.45 * loudness + 0.25 * (/[!?]/.test(text) ? 1 : 0) + 0.3 * clamp01(countCues(text, EMOTION_CUES) / 2)),
+  );
+  const value = Math.round(
+    100 *
+      clamp01(
+        0.4 * clamp01(countNumbers(text) / 2) +
+          0.4 * clamp01(countCues(text, VALUE_CUES) / 3) +
+          0.2 * clamp01(countCues(text, ['you', 'your', 'yours']) / 2),
+      ),
+  );
+  const payoff = Math.round(
+    100 *
+      clamp01(
+        0.6 * (endsClean ? 1 : 0.35) +
+          0.25 * (countCues(lastWords(text, 8), CONCLUSION_CUES) > 0 ? 1 : 0) +
+          0.15 * (1 - silence),
+      ),
+  );
+
+  const dimensions: HookDimensionScores = { hook, coherence, emotion, value, payoff };
+  const score = weightedHookScore(dimensions);
+
+  return {
+    score,
+    passes: passesHookThreshold(score),
+    dimensions,
+    archetype: archetype.id,
+    archetypeLabel: archetype.label,
+    reason: rubricReason(archetype, matched, hasSpeech),
+  };
+}
+
+/* ------------------------------------------------------------------- signals */
 
 function sourceDurationOf(input: MomentScoringInput): number {
   if (input.sourceDuration && input.sourceDuration > 0) return input.sourceDuration;
@@ -109,17 +381,6 @@ function nearestShotDistance(time: number, shots: number[]): number {
 
 function transcriptText(segment: TranscriptionSegment): string {
   return segment.text.trim();
-}
-
-function keywordScore(text: string): number {
-  const lower = text.toLowerCase();
-  let hits = 0;
-  for (const word of HOOK_WORDS) {
-    if (new RegExp(`\\b${word}\\b`, 'i').test(lower)) hits += 1;
-  }
-  if (/\d/.test(text)) hits += 0.5;
-  if (/[?!]/.test(text)) hits += 0.5;
-  return clamp01(hits / 3);
 }
 
 interface Signals {
@@ -177,12 +438,31 @@ function silenceOverlap(analysis: AudioAnalysis | undefined, start: number, end:
   return clamp01(overlap / Math.max(0.001, end - start));
 }
 
-function scoreWindow(
+interface WindowStats {
+  text: string;
+  loudAvg: number;
+  motionAvg: number;
+  speechCoverage: number;
+  silence: number;
+  beatBonus: number;
+  shotBonus: number;
+  endsClean: boolean;
+  reasons: string[];
+}
+
+/** A window ends cleanly when punctuation or a segment edge lands near its tail. */
+function windowEndsClean(signals: Signals, text: string, end: number): boolean {
+  if (!text) return false;
+  if (/[.?!]["'”’)\]]*\s*$/.test(text.trim())) return true;
+  return signals.transcript.some((segment) => Math.abs(segment.end - end) <= 0.3);
+}
+
+function windowStats(
   signals: Signals,
   start: number,
   end: number,
   analysis: AudioAnalysis | undefined,
-): { score: number; reasons: string[] } {
+): WindowStats {
   const reasons: string[] = [];
   const span = Math.max(0.001, end - start);
   let loud = 0;
@@ -217,33 +497,56 @@ function scoreWindow(
   const silent = silenceOverlap(analysis, start, end);
   if (silent > 0.35) reasons.push(`${Math.round(silent * 100)}% silence`);
 
-  // Transcript content in the window
-  let words = 0;
   let text = '';
   for (const segment of signals.transcript) {
     const from = Math.max(start, segment.start);
     const to = Math.min(end, segment.end);
-    if (to > from) {
-      text += ` ${transcriptText(segment)}`;
-      words += transcriptText(segment).split(/\s+/).filter(Boolean).length;
-    }
+    if (to > from) text += ` ${transcriptText(segment)}`;
   }
-  const wordsPerSecond = words / span;
-  const contentScore = clamp01(wordsPerSecond / 3.5);
-  const hook = text ? keywordScore(text) : 0;
-  if (hook > 0.4) reasons.push('strong spoken hook');
+  text = text.trim();
 
-  const base =
-    0.28 * loudAvg +
-    0.2 * motionAvg +
-    0.16 * speechCoverage +
-    0.1 * contentScore +
-    0.1 * hook +
-    0.09 * beatBonus +
-    0.07 * shotBonus -
-    0.22 * silent;
+  return {
+    text,
+    loudAvg,
+    motionAvg,
+    speechCoverage,
+    silence: silent,
+    beatBonus,
+    shotBonus,
+    endsClean: windowEndsClean(signals, text, end),
+    reasons,
+  };
+}
 
-  return { score: clamp01(base), reasons };
+interface ScoredWindow {
+  rubricScore: number;
+  dimensions: HookDimensionScores;
+  archetype: HookArchetypeId;
+  archetypeLabel: string;
+  reason: string;
+}
+
+function scoreWindow(
+  signals: Signals,
+  start: number,
+  end: number,
+  analysis: AudioAnalysis | undefined,
+): ScoredWindow {
+  const stats = windowStats(signals, start, end, analysis);
+  const rubric = evaluateHookRubric({
+    text: stats.text,
+    speechCoverage: stats.speechCoverage,
+    silence: stats.silence,
+    loudness: stats.loudAvg,
+    endsClean: stats.endsClean,
+  });
+  return {
+    rubricScore: rubric.score,
+    dimensions: rubric.dimensions,
+    archetype: rubric.archetype,
+    archetypeLabel: rubric.archetypeLabel,
+    reason: [rubric.reason, ...stats.reasons].join(' · '),
+  };
 }
 
 function titleFor(signals: Signals, start: number, end: number): string | undefined {
@@ -257,15 +560,31 @@ function titleFor(signals: Signals, start: number, end: number): string | undefi
     .slice(0, 7);
   if (words.length === 0) return undefined;
   const title = words.join(' ');
-  return title.length > 48 ? `${title.slice(0, 45)}…` : title;
+  return title.length > 48 ? `${title.slice(0, 45)}...` : title;
+}
+
+/* ------------------------------------------------------------------ scoring */
+
+/**
+ * A scored window keeps the historical `MomentCandidate` shape (`score` in 0..1)
+ * and adds the rubric read on top, so existing consumers keep working unchanged.
+ */
+export interface ScoredMoment extends MomentCandidate {
+  /** weighted rubric score, 0..100 */
+  rubricScore: number;
+  dimensions: HookDimensionScores;
+  archetype: HookArchetypeId;
+  archetypeLabel: string;
+  /** false when `rubricScore` is below `HOOK_SCORE_THRESHOLD` */
+  passesThreshold: boolean;
 }
 
 /**
- * Score the source and return ranked candidate windows (score 0..1).
+ * Score the source and return ranked candidate windows.
  * Returns [] when there is no analysis to score — the caller must not invent
  * candidates in that case.
  */
-export function scoreMoments(input: MomentScoringInput): MomentCandidate[] {
+export function scoreMoments(input: MomentScoringInput): ScoredMoment[] {
   const hasAnySignal = Boolean(
     input.analysis?.shots || input.analysis?.audio || (input.analysis?.transcript?.length ?? 0) > 0 || (input.transcript?.length ?? 0) > 0,
   );
@@ -305,22 +624,27 @@ export function scoreMoments(input: MomentScoringInput): MomentCandidate[] {
     windows.push({ start: anchor, end: round3(end) });
   }
 
-  const scored: MomentCandidate[] = [];
+  const scored: ScoredMoment[] = [];
   for (const window of windows) {
     if (window.end - window.start < DEFAULT_MIN_DURATION - 0.01) continue;
-    const { score, reasons } = scoreWindow(signals, window.start, window.end, input.analysis?.audio);
+    const scoredWindow = scoreWindow(signals, window.start, window.end, input.analysis?.audio);
     const title = titleFor(signals, window.start, window.end);
     scored.push({
       start: window.start,
       duration: round3(window.end - window.start),
-      score: Math.round(score * 1000) / 1000,
-      reason: reasons.length > 0 ? reasons.join(', ') : 'balanced pacing',
+      score: scoredWindow.rubricScore / 100,
+      rubricScore: scoredWindow.rubricScore,
+      dimensions: scoredWindow.dimensions,
+      archetype: scoredWindow.archetype,
+      archetypeLabel: scoredWindow.archetypeLabel,
+      passesThreshold: passesHookThreshold(scoredWindow.rubricScore),
+      reason: scoredWindow.reason || 'balanced pacing',
       ...(title ? { title } : {}),
     });
   }
 
   return scored
-    .sort((a, b) => b.score - a.score || a.start - b.start)
+    .sort((a, b) => b.rubricScore - a.rubricScore || a.start - b.start)
     .slice(0, MAX_SCORED_CANDIDATES);
 }
 

@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import {
   Button,
   FrameStill,
+  TextInput,
   formatDuration,
   useToast,
 } from '@/ui/primitives';
 import {
+  IconArrowUpRight,
   IconAudio,
   IconFilm,
   IconImage,
@@ -16,7 +18,17 @@ import {
 import type { IconProps } from '@/ui/icons';
 import type { UiAsset } from '@/ui/mock';
 import { useEditorStore } from '@/core/store';
+import { platform } from '@/platform';
+import type { ResolvedUrlMedia } from '@/media/urlImport';
+import {
+  parseDownloadedFilepath,
+  parseResolveJson,
+  planUrlDownload,
+  planUrlResolve,
+} from '@/media/urlImport';
+import { importOneFile } from '@/media/import';
 import { importRawFiles, pickAndImportMedia } from '@/ui/media/pickAndImport';
+import './MediaPanel.css';
 
 export interface MediaPanelProps {
   assets: UiAsset[];
@@ -31,6 +43,25 @@ function assetGlyph(kind: UiAsset['kind']): ComponentType<IconProps> {
   return IconFilm;
 }
 
+const DOWNLOAD_MIME_BY_EXT: Record<string, string> = {
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  mkv: 'video/x-matroska',
+  m4a: 'audio/mp4',
+  mp3: 'audio/mpeg',
+  aac: 'audio/aac',
+  wav: 'audio/wav',
+  flac: 'audio/flac',
+  ogg: 'audio/ogg',
+};
+
+function mimeForDownloadName(name: string): string {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  return DOWNLOAD_MIME_BY_EXT[ext] ?? 'application/octet-stream';
+}
+
 export function MediaPanel({
   assets,
   selectedAssetId,
@@ -41,6 +72,16 @@ export function MediaPanel({
   const addMedia = useEditorStore((s) => s.addMedia);
   const [query, setQuery] = useState('');
   const [importing, setImporting] = useState(false);
+  const mediaTools = platform.mediaTools;
+  const canImportFromUrl = Boolean(mediaTools?.canUseMediaTools);
+  const [urlOpen, setUrlOpen] = useState(false);
+  const [urlInput, setUrlInput] = useState('');
+  const [urlResolving, setUrlResolving] = useState(false);
+  const [urlDownloading, setUrlDownloading] = useState(false);
+  const [resolvedUrl, setResolvedUrl] = useState<ResolvedUrlMedia | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  /** Ids imported through this panel: a second download of the same video is refused. */
+  const importedUrlIds = useRef<Set<string>>(new Set());
   const filtered = useMemo(
     () => assets.filter((asset) => asset.name.toLowerCase().includes(query.trim().toLowerCase())),
     [assets, query],
@@ -109,6 +150,105 @@ export function MediaPanel({
     }
   }
 
+  function toggleUrlImport() {
+    if (urlOpen) {
+      setUrlOpen(false);
+      setResolvedUrl(null);
+      setUrlError(null);
+      return;
+    }
+    setUrlOpen(true);
+  }
+
+  async function handleResolveUrl() {
+    if (!mediaTools?.canUseMediaTools || urlResolving) return;
+    setUrlResolving(true);
+    setUrlError(null);
+    setResolvedUrl(null);
+    try {
+      const plan = planUrlResolve({ url: urlInput });
+      const result = await mediaTools.run({
+        tool: 'yt-dlp',
+        args: plan.args,
+        expectedOutput: plan.expectedOutput,
+        timeoutMs: 120_000,
+      });
+      if (!result.ok) {
+        setUrlError(result.stderr.trim() || 'yt-dlp could not resolve that link.');
+        return;
+      }
+      const resolved = parseResolveJson(result.stdout, urlInput);
+      if (importedUrlIds.current.has(resolved.id)) {
+        setUrlError(`${resolved.title} is already imported in this session.`);
+        return;
+      }
+      setResolvedUrl(resolved);
+    } catch (error) {
+      setUrlError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setUrlResolving(false);
+    }
+  }
+
+  async function handleDownloadUrl() {
+    if (!mediaTools?.canUseMediaTools || !resolvedUrl || urlDownloading) return;
+    setUrlDownloading(true);
+    setUrlError(null);
+    try {
+      // `status` resolves the binary without running the full encoder probe, so
+      // the download starts immediately; only the FFmpeg path is needed here.
+      const capability = await mediaTools.status();
+      if (!capability.ffmpeg.path) {
+        setUrlError(capability.hint || 'FFmpeg was not found. URL import needs it for the merge.');
+        return;
+      }
+      const storageRoot = platform.autosaveDir;
+      if (!storageRoot) {
+        setUrlError('No app storage directory is available for the download.');
+        return;
+      }
+      const plan = planUrlDownload({
+        media: resolvedUrl,
+        ffmpegPath: capability.ffmpeg.path,
+        destinationDir: `${storageRoot}/url-import`,
+        existingIds: importedUrlIds.current,
+      });
+      const result = await mediaTools.run({
+        tool: 'yt-dlp',
+        args: plan.args,
+        expectedOutput: plan.expectedOutput,
+        // Downloads can take a while; the bridge still caps this at four hours.
+        timeoutMs: 30 * 60_000,
+      });
+      if (!result.ok) {
+        setUrlError(result.stderr.trim() || 'The download did not finish.');
+        return;
+      }
+      const filePath = parseDownloadedFilepath(result.stdout);
+      if (!filePath) {
+        setUrlError('yt-dlp finished but did not report a file path.');
+        return;
+      }
+      const fileName = filePath.split(/[\\/]/).pop() || 'url-import';
+      const asset = await importOneFile({
+        name: fileName,
+        size: 0,
+        mime: mimeForDownloadName(fileName),
+        path: filePath,
+      });
+      addMedia([asset]);
+      importedUrlIds.current.add(resolvedUrl.id);
+      toast({ message: `Imported ${asset.name}.`, tone: 'success' });
+      setResolvedUrl(null);
+      setUrlInput('');
+      setUrlOpen(false);
+    } catch (error) {
+      setUrlError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setUrlDownloading(false);
+    }
+  }
+
   return (
     <div
       className="panelstack"
@@ -141,6 +281,106 @@ export function MediaPanel({
       >
         {importing ? 'Importing…' : 'Import media'}
       </Button>
+
+      {canImportFromUrl ? (
+        <div className="panelurl">
+          <Button
+            variant="ghost"
+            size="sm"
+            block
+            iconLeft={<IconArrowUpRight size={14} />}
+            onClick={toggleUrlImport}
+          >
+            {urlOpen ? 'Close URL import' : 'Import from URL'}
+          </Button>
+
+          {urlOpen ? (
+            <div className="panelurl__form">
+              <div className="panelurl__row">
+                <TextInput
+                  mono
+                  type="url"
+                  placeholder="https://..."
+                  aria-label="Video URL"
+                  spellCheck={false}
+                  autoComplete="off"
+                  value={urlInput}
+                  disabled={urlResolving || urlDownloading}
+                  onChange={(event) => setUrlInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') void handleResolveUrl();
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={urlResolving || urlDownloading || urlInput.trim().length === 0}
+                  onClick={() => void handleResolveUrl()}
+                >
+                  {urlResolving ? 'Resolving...' : 'Resolve'}
+                </Button>
+              </div>
+
+              {urlError ? <p className="panelurl__error">{urlError}</p> : null}
+
+              {resolvedUrl ? (
+                <div className="panelurl__result">
+                  <div className="panelurl__card">
+                    {resolvedUrl.thumbnailUrl ? (
+                      <img
+                        className="panelurl__thumb"
+                        src={resolvedUrl.thumbnailUrl}
+                        alt=""
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <span className="panelurl__thumb panelurl__thumb--empty" aria-hidden="true" />
+                    )}
+                    <span className="panelurl__info">
+                      <span className="panelurl__title" title={resolvedUrl.title}>
+                        {resolvedUrl.title}
+                      </span>
+                      <span className="panelurl__meta t-mono">
+                        {[
+                          resolvedUrl.uploader,
+                          resolvedUrl.durationSec ? formatDuration(resolvedUrl.durationSec) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'duration unknown'}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="panelurl__actions">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={urlDownloading}
+                      onClick={() => void handleDownloadUrl()}
+                    >
+                      {urlDownloading ? 'Downloading...' : 'Download and import'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={urlDownloading}
+                      onClick={() => {
+                        setResolvedUrl(null);
+                        setUrlError(null);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                  <p className="panelurl__note">
+                    Downloads into app storage, then imports into the bin. The file stays local.
+                  </p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="panel-blockhead">
         <span className="t-eyebrow">Project media</span>
