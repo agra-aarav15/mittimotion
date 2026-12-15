@@ -30,6 +30,8 @@ export interface MotionDrawer {
     size: FrameSize,
     /** owning clip duration, so templates can time their in/out animation */
     duration?: number,
+    /** decoded source frame a template may draw (split-screen card); optional */
+    media?: CanvasImageSource | null,
   ): void;
   has(templateId: string): boolean;
 }

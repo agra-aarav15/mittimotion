@@ -16,13 +16,21 @@ export function createMotionDrawer(): MotionDrawer {
       return hasMotionTemplate(templateId);
     },
 
-    draw(ctx, instance: MotionInstance, localTime: number, size, duration?: number): void {
+    draw(
+      ctx,
+      instance: MotionInstance,
+      localTime: number,
+      size,
+      duration?: number,
+      media?: CanvasImageSource | null,
+    ): void {
       const template = getMotionTemplate(instance.templateId);
       if (!template) return;
       const total = duration && duration > 0 ? duration : template.defaultDuration;
       ctx.save();
       try {
-        template.draw(ctx, instance, localTime, total, size);
+        // `media` reaches every template; only the ones that accept it draw it
+        template.draw(ctx, instance, localTime, total, size, media);
       } finally {
         ctx.restore();
       }
