@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CLIP, type MotionInstance, type Project } from '@/core/types';
+import { DEFAULT_CLIP, type Clip, type MotionInstance, type Project } from '@/core/types';
 import { createClip, createDefaultProject } from '@/core/project';
 import { renderFrame } from '@/core/render/compositor';
+import type { FrameSource } from '@/core/renderer';
 import { motionDrawer } from '@/motion/drawer';
 import { motionRegistry } from '@/motion/registry';
 import { TEST_MEDIA, RecordingFrameSource } from '@/core/__tests__/testUtils';
@@ -203,32 +204,69 @@ describe('split-screen through the compositor', () => {
     return project;
   }
 
-  function render(project: Project, time: number, frame: CanvasImageSource = px(sourceFrame())): PixelCanvasContext {
+  function render(
+    project: Project,
+    time: number,
+    source: FrameSource = new RecordingFrameSource(px(sourceFrame())),
+  ): PixelCanvasContext {
     const ctx = new PixelCanvasContext(SIZE.width, SIZE.height);
     renderFrame(ctx as unknown as CanvasRenderingContext2D, {
       project,
       time,
       size: SIZE,
-      source: new RecordingFrameSource(frame),
+      source,
       motion: motionDrawer,
       showGuides: false,
     });
     return ctx;
   }
 
-  it('renders the card on the compositor and changes over time', () => {
+  it('renders the card on the compositor before and during the cue', () => {
     const teardown = installPixelScratchFactory();
     try {
       const project = meetingProject(splitInstance());
-      const early = render(project, 0.4);
-      const late = render(project, 3.5);
+      const video = new VideoFrameSource(30);
+      // visualAt and captionAt both resolve to the word "retention" at 1.2 s
+      const early = render(project, 0.4, video);
+      const late = render(project, 3.5, video);
       // the card carries the speaker's footage (blue centre column), not a mock
       expect(pixelAt(late, 480, 120).a).toBeGreaterThan(200);
       expect(pixelAt(late, 480, 120).b).toBeGreaterThan(pixelAt(late, 480, 120).r);
-      // before the card's cue the compositor background is still showing
-      expect(pixelAt(early, 480, 120).r).toBeLessThan(60);
+      // before the cue the card is not there yet: the same footage shows through
+      // un-carded, so the point holds footage at both times but differs
+      expect(pixelAt(early, 480, 120).b).toBeGreaterThan(pixelAt(early, 480, 120).r);
       expect(hashPixels(late)).not.toBe(hashPixels(early));
-      expect(hashPixels(render(project, 3.5))).toBe(hashPixels(late));
+      // and the render is a pure function of (project, time, source frame)
+      expect(hashPixels(render(project, 3.5, video))).toBe(hashPixels(late));
+    } finally {
+      teardown();
+    }
+  });
+
+  it('feeds a real video clip into the card, and the card frames change over time', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const project = meetingProject(splitInstance());
+      // A 30 fps test video: one frame per frame number, so a card that really
+      // shows the clip must follow the decoded frames rather than repeat a mock.
+      const video = new VideoFrameSource(30);
+      const card = splitScreenLayout(SIZE).card;
+      const cardMid = Math.round(card.y + card.height / 2);
+      const frames = [1.5, 2.5, 3.5, 4.5].map((time) => render(project, time, video));
+
+      // the compositor asked for the video clip at each timeline time
+      for (const time of [1.5, 2.5, 3.5, 4.5]) {
+        expect(video.calls.some((call) => call.clipId === 'speaker' && call.sourceTime === time)).toBe(true);
+      }
+      // every frame in the card differs from the one before it
+      for (let index = 1; index < frames.length; index += 1) {
+        const previous = pixelAt(frames[index - 1], 480, cardMid);
+        const current = pixelAt(frames[index], 480, cardMid);
+        expect(current.a).toBe(255);
+        expect(current).not.toEqual(previous);
+      }
+      // re-rendering the same time reproduces the same card exactly
+      expect(hashPixels(render(project, 3.5, video))).toBe(hashPixels(frames[2]));
     } finally {
       teardown();
     }
@@ -243,6 +281,25 @@ function sourceFrame(): TestFrame {
 /** Cast a test frame to the drawable type the renderer accepts. */
 function px(frame: TestFrame): CanvasImageSource {
   return frame as unknown as CanvasImageSource;
+}
+
+/**
+ * A decoded video, in test form: one distinctive frame per frame number of a
+ * `fps` clip, so asking for a later source time yields visibly different pixels.
+ * Red edges and a blue centre column, like `sourceFrame`, with the centre
+ * column's blue stepped by the frame number.
+ */
+class VideoFrameSource implements FrameSource {
+  readonly calls: Array<{ clipId: string; sourceTime: number }> = [];
+
+  constructor(private readonly fps: number) {}
+
+  getFrame(clip: Clip, sourceTime: number): CanvasImageSource {
+    const frame = Math.max(0, Math.round(sourceTime * this.fps));
+    const blue = `#1e${(0x40 + ((frame * 7) % 0x80)).toString(16).padStart(2, '0')}c8`;
+    this.calls.push({ clipId: clip.id, sourceTime });
+    return px(new TestFrame(180, 320, ['#c81e1e', blue, '#c81e1e']));
+  }
 }
 
 describe('split-screen card media', () => {
