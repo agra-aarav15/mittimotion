@@ -8,6 +8,7 @@ import { kineticTitle } from './kinetic-title';
 import { lowerThird } from './lower-third';
 import { nameplate } from './nameplate';
 import { subtitleBar } from './subtitle-bar';
+import { splitScreen } from './split-screen';
 import { statCounter } from './stat-counter';
 import { quoteCard } from './quote-card';
 import { chapterMarker } from './chapter-marker';
@@ -28,6 +29,7 @@ export {
   lowerThird,
   nameplate,
   subtitleBar,
+  splitScreen,
   statCounter,
   quoteCard,
   chapterMarker,
@@ -58,6 +60,7 @@ export const motionTemplates: MotionTemplate[] = [
   lowerThird,
   nameplate,
   subtitleBar,
+  splitScreen,
   statCounter,
   quoteCard,
   chapterMarker,

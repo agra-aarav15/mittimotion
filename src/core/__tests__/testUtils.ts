@@ -225,7 +225,7 @@ export class FramesByClip implements FrameSource {
 }
 
 export class RecordingMotionDrawer implements MotionDrawer {
-  calls: Array<{ templateId: string; localTime: number }> = [];
+  calls: Array<{ templateId: string; localTime: number; media?: CanvasImageSource | null }> = [];
 
   has(): boolean {
     return true;
@@ -236,8 +236,10 @@ export class RecordingMotionDrawer implements MotionDrawer {
     instance: { templateId: string },
     localTime: number,
     _size: FrameSize,
+    _duration?: number,
+    media?: CanvasImageSource | null,
   ): void {
-    this.calls.push({ templateId: instance.templateId, localTime });
+    this.calls.push({ templateId: instance.templateId, localTime, media });
   }
 }
 

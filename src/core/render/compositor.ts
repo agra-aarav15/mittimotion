@@ -20,7 +20,7 @@
  * Layer order is the timeline row order, bottom-to-top: video, overlay,
  * text/shape/motion, captions. Audio clips are not drawn.
  */
-import { clipsAtTime, DEFAULT_TEXT_STYLE, trackById } from '../project';
+import { clipsAtTime, clipIsActive, DEFAULT_TEXT_STYLE, trackById, TRACK_RENDER_RANK } from '../project';
 import { resolveNumericProp } from '../keyframes';
 import { resolveGrade } from '../types';
 import {
@@ -379,7 +379,7 @@ export class CanvasFrameRenderer implements FrameRenderer {
       case 'caption':
         return captionBounds(drawCaptionClip(ctx, clip, time, project, size));
       case 'motion':
-        return this.drawMotionClip(ctx, clip, input, localTime);
+        return this.drawMotionClip(ctx, clip, input, localTime, time);
       case 'shape':
         return this.drawShapeClip(ctx, clip, project, size);
       case 'audio':
@@ -708,6 +708,7 @@ export class CanvasFrameRenderer implements FrameRenderer {
     clip: Clip,
     input: RenderInput,
     localTime: number,
+    time: number,
   ): Rect | null {
     const instance = clip.motion;
     if (!instance) return null;
@@ -721,11 +722,32 @@ export class CanvasFrameRenderer implements FrameRenderer {
       );
       if (clip.transform.rotation !== 0) ctx.rotate(degreesToRadians(clip.transform.rotation));
       if (clip.transform.scale !== 1) ctx.scale(clip.transform.scale, clip.transform.scale);
-      input.motion.draw(ctx, instance, localTime, input.size, clip.duration);
+      // A split-screen graphic shows the footage it sits on: the topmost video /
+      // image clip under it (the template reads that as the "visual" and keeps
+      // the bottom speaker window clear). Fetched from the same source and the
+      // same seek time the media clips use, so preview, export and the test
+      // canvas all pass a real frame — or null, and the template draws its design.
+      const media = this.motionMediaFrame(clip, time, input);
+      input.motion.draw(ctx, instance, localTime, input.size, clip.duration, media ?? undefined);
     } finally {
       ctx.restore();
     }
     return frameRect(input.size);
+  }
+
+  /** The source frame a motion clip draws with, or null when there is none. */
+  private motionMediaFrame(clip: Clip, time: number, input: RenderInput): CanvasImageSource | null {
+    const media = underlyingMediaClip(clip, input.project, time);
+    if (!media) return null;
+    // clipSourceTime carries the speed; sample at timeline time, not at the
+    // motion clip's own local time, so a trimmed or shifted clip still matches.
+    const sourceTime = clipSourceTime(media, time);
+    try {
+      return input.source.getFrame(media, sourceTime, input.size);
+    } catch {
+      // A throwing source must not take the graphic down with it.
+      return null;
+    }
   }
 
   /** Bounds of a clip's content (used for mattes). */
@@ -858,6 +880,33 @@ function panelPlate(effect: TransitionEffect, background: string): string | null
     return blendPlate(background, effect.overlay.color, effect.overlay.alpha);
   }
   return background;
+}
+
+/**
+ * The picture a motion clip borrows: the topmost video/image clip under it, or
+ * — when the overlay sits on its own track above the picture — the topmost
+ * video/image clip of the whole timeline that is visible at `time`. The same
+ * rule clipsAtTime uses, so the choice never disagrees with the frame.
+ */
+function underlyingMediaClip(clip: Clip, project: Project, time: number): Clip | null {
+  const self = trackById(project, clip.trackId);
+  if (!self) return null;
+  const rank = TRACK_RENDER_RANK[self.kind];
+  const pictures = project.clips.filter(
+    (item) =>
+      item.id !== clip.id &&
+      (item.kind === 'video' || item.kind === 'image') &&
+      clipIsActive(item, time),
+  );
+  // a picture drawn before this graphic, nearest to it in the paint order
+  const below = pictures.filter((item) => {
+    const track = trackById(project, item.trackId);
+    return track ? TRACK_RENDER_RANK[track.kind] < rank : false;
+  });
+  if (below.length > 0) return below.sort((a, b) => b.start - a.start)[0];
+  // an overlay above every picture track still borrows the topmost picture
+  const any = [...pictures].sort((a, b) => b.start - a.start);
+  return any[0] ?? null;
 }
 
 /** Pre-blend a colour overlay into a solid plate colour. */

@@ -1,0 +1,350 @@
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_CLIP, type MotionInstance, type Project } from '@/core/types';
+import { createClip, createDefaultProject } from '@/core/project';
+import { renderFrame } from '@/core/render/compositor';
+import { motionDrawer } from '@/motion/drawer';
+import { motionRegistry } from '@/motion/registry';
+import { TEST_MEDIA, RecordingFrameSource } from '@/core/__tests__/testUtils';
+import {
+  PixelCanvasContext,
+  hashPixels,
+  installPixelScratchFactory,
+  pixelAt,
+  TestFrame,
+} from '@/core/__tests__/pixelCanvas';
+import {
+  SPLIT_SCREEN_PRESETS,
+  buildSplitScreenInstance,
+  captionWordTimes,
+  resetSplitScreenWarnings,
+  splitScreen,
+  splitScreenLayout,
+  splitScreenPresetFor,
+  splitScreenWarnedSizes,
+  type SplitScreenWord,
+} from '../templates/split-screen';
+
+const SIZE = { width: 960, height: 540 };
+
+const WORDS: SplitScreenWord[] = [
+  { start: 0, word: 'So' },
+  { start: 1.2, word: 'retention' },
+  { start: 2.5, word: 'holds' },
+  { start: 3.9, word: 'at' },
+  { start: 4.6, word: 'sixty' },
+  { start: 5.1, word: 'eight' },
+];
+
+function splitInstance(overrides: Parameters<typeof buildSplitScreenInstance>[0] = {}): MotionInstance {
+  return buildSplitScreenInstance({
+    words: WORDS,
+    visualAt: 'word#2',
+    captionAt: 'retention',
+    scrim: false,
+    ...overrides,
+  });
+}
+
+describe('split-screen geometry', () => {
+  it('defines only the 16:9 preset for now, all sizes in one place', () => {
+    expect(Object.keys(SPLIT_SCREEN_PRESETS)).toEqual(['16x9']);
+    expect(SPLIT_SCREEN_PRESETS['16x9'].width).toBe(1920);
+    expect(SPLIT_SCREEN_PRESETS['16x9'].height).toBe(1080);
+    expect(splitScreenPresetFor({ width: 1920, height: 1080 })).toBe('16x9');
+    expect(splitScreenPresetFor({ width: 1280, height: 720 })).toBe('16x9');
+  });
+
+  it('warns once and falls back to 16:9 for a size with no preset', () => {
+    resetSplitScreenWarnings();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const layout = splitScreenLayout({ width: 1080, height: 1080 });
+      expect(layout.presetId).toBe('16x9');
+      expect(layout.fallback).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain('1080x1080');
+      expect(String(warn.mock.calls[0][0])).toContain('falling back');
+      expect(splitScreenWarnedSizes()).toEqual(['1080x1080']);
+      // 4:3 sits 0.444 in aspect away from 16:9: past the tolerance, so it warns
+      expect(splitScreenLayout({ width: 1440, height: 1080 }).fallback).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(2);
+      // no 9:16 preset yet: a portrait export also warns and falls back
+      expect(splitScreenLayout({ width: 1080, height: 1920 }).fallback).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(3);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('solves the eye line with the reference video_top = eyeAnchor - eye_y rule', () => {
+    const layout = splitScreenLayout({ width: 1920, height: 1080 }, { eyeY: 280 });
+    expect(layout.eyeLineY).toBe(690);
+    expect(layout.speakerVideoTop).toBe(410);
+    // eyes land eyeLead below the seam, whatever the measured eye position is
+    expect(layout.speakerVideoTop + 280).toBe(layout.eyeLineY);
+    expect(layout.eyeLineY - layout.seamY).toBe(150);
+    const taller = splitScreenLayout({ width: 1920, height: 1080 }, { eyeY: 400 });
+    expect(taller.speakerVideoTop + 400).toBe(690);
+  });
+
+  it('fills the top half with the card and never crosses the seam', () => {
+    const layout = splitScreenLayout({ width: 1920, height: 1080 });
+    expect(layout.card.x).toBeGreaterThan(0);
+    expect(layout.card.x * 2 + layout.card.width).toBeCloseTo(layout.width, 6);
+    // the card spans most of its own half...
+    expect(layout.card.height).toBeGreaterThan(layout.seamY * 0.6);
+    expect(layout.card.height).toBeLessThan(layout.seamY);
+    // ...and ends above the seam, clear of the pill
+    const pillTop = layout.seamY - layout.captionBand.height / 2;
+    expect(layout.card.y + layout.card.height).toBeLessThanOrEqual(pillTop);
+    expect(layout.card.y).toBeGreaterThanOrEqual(0);
+    // 16:9 stays a symmetric band: equal air above the card and below it to the pill
+    expect(layout.card.y).toBeCloseTo(layout.seamY - (layout.card.y + layout.card.height), 6);
+  });
+
+  it('scales every size with the output width in landscape', () => {
+    const full = splitScreenLayout({ width: 1920, height: 1080 });
+    const half = splitScreenLayout({ width: 960, height: 540 });
+    expect(half.scale).toBeCloseTo(0.5, 6);
+    expect(half.seamY).toBe(full.seamY / 2);
+    expect(half.card).toEqual({
+      x: full.card.x / 2,
+      y: full.card.y / 2,
+      width: full.card.width / 2,
+      height: full.card.height / 2,
+    });
+    expect(half.captionBand.y).toBe(full.captionBand.y / 2);
+    expect(half.captionBand.height).toBe(full.captionBand.height / 2);
+    expect(half.eyeLineRatio).toBeCloseTo(full.eyeLineRatio, 6);
+  });
+});
+
+describe('split-screen word anchors', () => {
+  it('resolves the card and caption cues against the transcript', () => {
+    const instance = splitInstance();
+    expect(instance.templateId).toBe('split-screen');
+    expect(instance.params.visualAt).toBe(1.2);
+    expect(instance.params.captionAt).toBe(1.2);
+  });
+
+  it('accepts offsets, ordinals and numeric seconds', () => {
+    expect(splitInstance({ visualAt: 'word#2+0.4' }).params.visualAt).toBe(1.6);
+    expect(splitInstance({ visualAt: 2.25 }).params.visualAt).toBe(2.25);
+    expect(splitInstance({ captionAt: 'holds+0.15' }).params.captionAt).toBe(2.65);
+    expect(splitInstance({ visualAt: 'word#99' }).params.visualAt).toBe(0);
+  });
+
+  it('computes per-word caption reveal times from the matched words', () => {
+    expect(captionWordTimes('retention holds', WORDS, 1.2)).toEqual([0, 1.3]);
+    expect(captionWordTimes('at sixty eight', WORDS, 3.9)).toEqual([0, 0.7, 1.2]);
+    // a word the transcript does not contain still gets a deterministic stagger
+    expect(captionWordTimes('unknown token', [], 0)).toEqual([0, 0.2]);
+  });
+
+  it('stores the reveal times on the instance for the drawer', () => {
+    const instance = splitInstance({ caption: 'retention holds' });
+    expect(instance.params.__captionTimes).toBe('0,1.3');
+  });
+});
+
+describe('split-screen rendering', () => {
+  it('registers beside the other templates', () => {
+    const template = motionRegistry.get('split-screen');
+    expect(template?.category).toBe('overlay');
+    expect(template?.params.some((param) => param.key === 'caption')).toBe(true);
+  });
+
+  it('draws the card and seam pill but leaves the speaker window clear', () => {
+    const ctx = new PixelCanvasContext(SIZE.width, SIZE.height);
+    const instance = splitInstance() as MotionInstance;
+    // the compositor puts the origin at the frame centre before calling the drawer
+    ctx.translate(SIZE.width / 2, SIZE.height / 2);
+    motionDrawer.draw(ctx as unknown as CanvasRenderingContext2D, instance, 3, SIZE);
+
+    const card = pixelAt(ctx, 480, 120);
+    expect(card.a).toBeGreaterThan(200);
+    expect(card.r).toBeGreaterThan(200); // ivory card
+
+    const pill = pixelAt(ctx, 480, 270);
+    expect(pill.a).toBeGreaterThan(200);
+    expect(pill.r).toBeLessThan(60); // ink pill
+
+    const speaker = pixelAt(ctx, 480, 480);
+    expect(speaker.a).toBe(0);
+  });
+});
+
+describe('split-screen through the compositor', () => {
+  function meetingProject(instance: MotionInstance): Project {
+    const project = createDefaultProject('Test meeting');
+    project.settings.width = SIZE.width;
+    project.settings.height = SIZE.height;
+    project.media = [{ ...TEST_MEDIA, width: SIZE.width, height: SIZE.height }];
+    project.clips = [
+      createClip({
+        id: 'speaker',
+        trackId: 'video',
+        kind: 'video',
+        mediaId: TEST_MEDIA.id,
+        start: 0,
+        duration: 6,
+      }),
+      {
+        ...DEFAULT_CLIP,
+        id: 'split',
+        trackId: 'overlay',
+        kind: 'motion',
+        motion: instance,
+        start: 0,
+        duration: 6,
+        label: 'Split screen',
+      },
+    ];
+    return project;
+  }
+
+  function render(project: Project, time: number, frame: CanvasImageSource = px(sourceFrame())): PixelCanvasContext {
+    const ctx = new PixelCanvasContext(SIZE.width, SIZE.height);
+    renderFrame(ctx as unknown as CanvasRenderingContext2D, {
+      project,
+      time,
+      size: SIZE,
+      source: new RecordingFrameSource(frame),
+      motion: motionDrawer,
+      showGuides: false,
+    });
+    return ctx;
+  }
+
+  it('renders the card on the compositor and changes over time', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const project = meetingProject(splitInstance());
+      const early = render(project, 0.4);
+      const late = render(project, 3.5);
+      // the card carries the speaker's footage (blue centre column), not a mock
+      expect(pixelAt(late, 480, 120).a).toBeGreaterThan(200);
+      expect(pixelAt(late, 480, 120).b).toBeGreaterThan(pixelAt(late, 480, 120).r);
+      // before the card's cue the compositor background is still showing
+      expect(pixelAt(early, 480, 120).r).toBeLessThan(60);
+      expect(hashPixels(late)).not.toBe(hashPixels(early));
+      expect(hashPixels(render(project, 3.5))).toBe(hashPixels(late));
+    } finally {
+      teardown();
+    }
+  });
+});
+
+/** A small portrait source frame with real pixels: red edges, a blue centre column. */
+function sourceFrame(): TestFrame {
+  return new TestFrame(180, 320, ['#c81e1e', '#1e64c8', '#c81e1e']);
+}
+
+/** Cast a test frame to the drawable type the renderer accepts. */
+function px(frame: TestFrame): CanvasImageSource {
+  return frame as unknown as CanvasImageSource;
+}
+
+describe('split-screen card media', () => {
+  /** Draw the template on `ctx`, centred the way the drawer does it. */
+  function drawCard(ctx: PixelCanvasContext, time: number, media?: CanvasImageSource | null): void {
+    const centered = ctx as unknown as CanvasRenderingContext2D;
+    centered.translate(ctx.canvas.width / 2, ctx.canvas.height / 2);
+    splitScreen.draw(centered, splitInstance(), time, 6, { width: ctx.canvas.width, height: ctx.canvas.height }, media);
+  }
+
+  it('cover-fits the frame into the card at 16:9, keeping the card rect', () => {
+    const card = splitScreenLayout({ width: 1920, height: 1080 }).card;
+    // the card is solved from the frame: inset from the sides, resting above the seam
+    expect(card.y).toBeCloseTo(86.4, 5);
+    expect(card.width).toBeGreaterThan(1600);
+    // it fills the top half and never crosses the seam
+    expect(card.y + card.height).toBeLessThanOrEqual(1080 * 0.5);
+    expect(card.height).toBeGreaterThan(300);
+    const ctx = new PixelCanvasContext(1920, 1080);
+    drawCard(ctx, 3, px(sourceFrame()));
+    const midY = Math.round(card.y + card.height / 2);
+    // source is 9:16, card is wide: cover scales to width, so the centre column
+    // survives and the frame's red edges are cropped away.
+    expect(pixelAt(ctx, 960, midY).b).toBeGreaterThan(pixelAt(ctx, 960, midY).r);
+    // and the card is painted edge to edge, not just in the middle
+    expect(pixelAt(ctx, Math.round(card.x + 20), midY).a).toBe(255);
+    expect(pixelAt(ctx, Math.round(card.x + card.width - 20), midY).a).toBe(255);
+    // the card rect stays the layout's: a point under it is clear
+    expect(pixelAt(ctx, 960, Math.round(card.y + card.height) + 2).a).toBe(0);
+  });
+
+  it('keeps the designed card when no media is passed', () => {
+    const withMedia = new PixelCanvasContext(960, 540);
+    const without = new PixelCanvasContext(960, 540);
+    drawCard(withMedia, 3, px(sourceFrame()));
+    drawCard(without, 3);
+    // above the type band, clear of the card's own text
+    const at = { x: 300, y: 110 };
+    // no media: the slide card is still ivory, so the frame stays light
+    expect(pixelAt(without, at.x, at.y).r).toBeGreaterThan(200);
+    expect(pixelAt(without, at.x, at.y).g).toBeGreaterThan(200);
+    expect(pixelAt(without, at.x, at.y).b).toBeGreaterThan(200);
+    // media present: the footage is there instead of the ivory mock
+    expect(pixelAt(withMedia, at.x, at.y).r).not.toBe(pixelAt(without, at.x, at.y).r);
+    expect(pixelAt(withMedia, at.x, at.y).r).toBeGreaterThan(60);
+  });
+
+  it('draws the same card when the drawer is given no media at all', () => {
+    const five = new PixelCanvasContext(960, 540);
+    const six = new PixelCanvasContext(960, 540);
+    for (const ctx of [five, six]) ctx.translate(480, 270);
+    motionDrawer.draw(five as unknown as CanvasRenderingContext2D, splitInstance(), 3.5, SIZE);
+    motionDrawer.draw(six as unknown as CanvasRenderingContext2D, splitInstance(), 3.5, SIZE, 6, null);
+    expect(hashPixels(six)).toBe(hashPixels(five));
+  });
+
+  it('hands the compositor frame to the card, from the clip underneath', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const project = createDefaultProject('Media probe');
+      project.settings.width = SIZE.width;
+      project.settings.height = SIZE.height;
+      project.media = [{ ...TEST_MEDIA, width: SIZE.width, height: SIZE.height }];
+      project.clips = [
+        createClip({
+          id: 'speaker',
+          trackId: 'video',
+          kind: 'video',
+          mediaId: TEST_MEDIA.id,
+          start: 0,
+          duration: 6,
+        }),
+        {
+          ...DEFAULT_CLIP,
+          id: 'split',
+          trackId: 'overlay',
+          kind: 'motion',
+          motion: splitInstance(),
+          start: 0,
+          duration: 6,
+          label: 'Split screen',
+        },
+      ];
+      const source = new RecordingFrameSource(px(sourceFrame()));
+      const ctx = new PixelCanvasContext(SIZE.width, SIZE.height);
+      renderFrame(ctx as unknown as CanvasRenderingContext2D, {
+        project,
+        time: 3,
+        size: SIZE,
+        source,
+        motion: motionDrawer,
+        showGuides: false,
+      });
+      // the motion clip asked for the media clip's frame, at the timeline time
+      expect(source.calls.some((call) => call.clipId === 'speaker' && call.sourceTime === 3)).toBe(true);
+      // and the card shows that frame instead of the ivory mock
+      const card = splitScreenLayout(SIZE).card;
+      const probe = pixelAt(ctx, 300, Math.round(card.y + card.height * 0.35));
+      expect(probe.a).toBe(255);
+      expect(probe.r).toBeLessThan(220);
+    } finally {
+      teardown();
+    }
+  });
+});

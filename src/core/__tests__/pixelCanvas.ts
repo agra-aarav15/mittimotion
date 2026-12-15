@@ -385,6 +385,12 @@ export class PixelCanvasContext {
     this.matrix = [a, b, c, d, e, f];
   }
 
+  /** The current transform, like a real context's `getTransform()`. */
+  getTransform(): { a: number; b: number; c: number; d: number; e: number; f: number } {
+    const [a, b, c, d, e, f] = this.matrix;
+    return { a, b, c, d, e, f };
+  }
+
   translate(x: number, y: number): void {
     this.matrix = multiply(this.matrix, [1, 0, 0, 1, x, y]);
   }
@@ -485,6 +491,8 @@ export class PixelCanvasContext {
   clip(fillRule: CanvasFillRule = 'nonzero'): void {
     const scope = this.clipStack[this.clipStack.length - 1];
     if (!scope) return;
+    // moveTo/lineTo already store device pixels, so the region is frozen where
+    // the matrix put the path at the moment of the call, like a real canvas
     const subpaths = this.subpaths
       .filter((subpath) => subpath.length >= 3)
       .map((subpath) => subpath.map((point) => [...point] as [number, number]));
@@ -539,6 +547,7 @@ export class PixelCanvasContext {
     } else if (args.length <= 4) {
       this.blit(source, 0, 0, source.width, source.height, args[0], args[1], args[2], args[3]);
     } else {
+      // the 9-arg source rect is in source pixels, the destination is user space
       this.blit(source, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
     }
     this.applyFilterPass();
@@ -553,6 +562,8 @@ export class PixelCanvasContext {
   }
 
   getImageData(sx = 0, sy = 0, sw = this.canvas.width, sh = this.canvas.height): ImageData {
+    // A real context reads the backing store, which is in pixels: the current
+    // transform does not move the read window.
     const data = new Uint8ClampedArray(Math.max(1, sw * sh * 4));
     for (let y = 0; y < sh; y += 1) {
       for (let x = 0; x < sw; x += 1) {
@@ -787,22 +798,25 @@ export class PixelCanvasContext {
   ): void {
     const scaleX = sw / dw;
     const scaleY = sh / dh;
+    // device-space point -> source-image pixel: undo the transform, then map the
+    // user-space destination rect back onto the source rect
     const destToSource: Matrix = [scaleX, 0, 0, scaleY, sx - dx * scaleX, sy - dy * scaleY];
     const inverse = invert(this.matrix);
     if (!inverse) return;
-    // device-space point -> source-image pixel
     const sourceFromDevice = multiply(destToSource, inverse);
-    // Destination bounds in device space.
+    // Destination bounds in device space, clipped to the canvas.
     const corners = [
       this.toDevice(dx, dy),
       this.toDevice(dx + dw, dy),
       this.toDevice(dx + dw, dy + dh),
       this.toDevice(dx, dy + dh),
     ];
-    const minX = Math.max(0, Math.floor(Math.min(...corners.map((point) => point[0]))));
-    const maxX = Math.min(this.canvas.width - 1, Math.ceil(Math.max(...corners.map((point) => point[0]))));
-    const minY = Math.max(0, Math.floor(Math.min(...corners.map((point) => point[1]))));
-    const maxY = Math.min(this.canvas.height - 1, Math.ceil(Math.max(...corners.map((point) => point[1]))));
+    const clamp = (value: number, max: number): number =>
+      Math.min(max, Math.max(0, value));
+    const minX = Math.floor(clamp(Math.min(...corners.map((point) => point[0])), this.canvas.width - 1));
+    const maxX = Math.ceil(clamp(Math.max(...corners.map((point) => point[0])), this.canvas.width - 1));
+    const minY = Math.floor(clamp(Math.min(...corners.map((point) => point[1])), this.canvas.height - 1));
+    const maxY = Math.ceil(clamp(Math.max(...corners.map((point) => point[1])), this.canvas.height - 1));
     const filter = this.filter;
     for (let py = minY; py <= maxY; py += 1) {
       for (let px = minX; px <= maxX; px += 1) {

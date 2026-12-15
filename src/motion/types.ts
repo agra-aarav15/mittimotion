@@ -42,6 +42,12 @@ export interface MotionTemplate {
   /**
    * Draw one frame. Must be pure: same (instance, localTime, size) = same pixels.
    * `localTime` is seconds from the start of the motion graphic.
+   *
+   * `media` is the decoded source frame the template may place (the split-screen
+   * card does). It is optional: when it is absent the template draws its own
+   * design instead, so every existing caller keeps compiling and drawing.
+   * Only the source frame is passed, not its grade or transform — those belong
+   * to the media clip, not to the graphic that borrows its pixels.
    */
   draw(
     ctx: CanvasRenderingContext2D,
@@ -49,6 +55,7 @@ export interface MotionTemplate {
     localTime: number,
     duration: number,
     size: MotionSize,
+    media?: CanvasImageSource | null,
   ): void;
 }
 
