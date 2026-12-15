@@ -1,5 +1,5 @@
 /**
- * split-screen — 16:9 meeting/interview layout overlay.
+ * split-screen — meeting/interview layout overlay with 16:9 and 9:16 presets.
  *
  * Top half: an opaque "visual" card (slide, doc page or app screenshot) with a
  * small window chrome, sized from the frame so it fills the top half.
@@ -15,9 +15,8 @@
  * that value as the speaker clip's Y offset so the eyes sit `eyeLead` below the
  * seam.
  *
- * Every size lives in `SPLIT_SCREEN_PRESETS`. Only 16:9 is defined for now; a
- * 9:16 preset can be added there later. A size with no fitting preset warns and
- * falls back to 16:9.
+ * Every size lives in `SPLIT_SCREEN_PRESETS`: 16:9 (1920x1080) and 9:16
+ * (1080x1920). A size with no fitting preset warns and falls back to 16:9.
  */
 import type { MotionInstance } from '../../core/types';
 import type { EaseName } from '../types';
@@ -95,6 +94,26 @@ export const SPLIT_SCREEN_PRESETS = {
     eyeLead: 150,
     defaultEyeY: 346,
   },
+  '9x16': {
+    id: '9x16',
+    width: 1080,
+    height: 1920,
+    seamRatio: 0.5,
+    cardInset: { x: 0.05, top: 0.16, bottom: 0.16 },
+    cardClearance: 0,
+    cardPadding: 54,
+    captionHeight: 58,
+    captionMaxWidth: 960,
+    speakerScrimInset: 44,
+    // the agreed vertical numbers: seam 960, eye line 1044.375. The eye lead is
+    // the seam -> eye-line span, 84.375 at this height; the card and pill
+    // geometry are solved from the frame above.
+    eyeLead: 84.375,
+    // the eyes sit 221.625 below the top of the frame, i.e. 1044.375 - 221.625
+    // lands the eye line on 822.75. This places a 0.5625-scaled speaker frame
+    // (608.6 px tall) wholly inside the window left below the seam.
+    defaultEyeY: 221.625,
+  },
 } as const satisfies Record<string, SplitScreenPreset>;
 
 export type SplitScreenPresetId = keyof typeof SPLIT_SCREEN_PRESETS;
@@ -112,8 +131,9 @@ function presetFits(size: MotionSize, id: SplitScreenPresetId): boolean {
 
 /**
  * Pick the preset for an output size: the closest aspect in the same
- * orientation (landscape vs portrait). Only 16:9 exists for now, so other sizes
- * log one warning per size and fall back to 16:9; they never pick silently.
+ * orientation (landscape vs portrait). A size that matches neither 16:9 nor
+ * 9:16 logs one warning per size and falls back to 16:9; it never picks
+ * silently.
  */
 export function splitScreenPresetFor(size: MotionSize): SplitScreenPresetId {
   const width = Math.max(1, size.width || 0);
@@ -958,7 +978,7 @@ export const splitScreen: MotionTemplate = {
   name: 'Split Screen',
   category: 'overlay',
   description:
-    '16:9 split: a slide, document or app-screenshot card on the top half, the speaker left clear below, and an ink caption pill on the seam. Cues accept seconds or word anchors (word#2).',
+    'Split screen: a slide, document or app-screenshot card on the top half, the speaker left clear below, and an ink caption pill on the seam. Presets for 16:9 and 9:16. Cues accept seconds or word anchors (word#2).',
   defaultDuration: 6,
   minDuration: 1.2,
   maxDuration: 60,

@@ -3,6 +3,7 @@ import { DEFAULT_CLIP, type Clip, type MotionInstance, type Project } from '@/co
 import { createClip, createDefaultProject } from '@/core/project';
 import { renderFrame } from '@/core/render/compositor';
 import type { FrameSource } from '@/core/renderer';
+import type { MotionSize } from '@/motion/types';
 import { motionDrawer } from '@/motion/drawer';
 import { motionRegistry } from '@/motion/registry';
 import { TEST_MEDIA, RecordingFrameSource } from '@/core/__tests__/testUtils';
@@ -47,12 +48,17 @@ function splitInstance(overrides: Parameters<typeof buildSplitScreenInstance>[0]
 }
 
 describe('split-screen geometry', () => {
-  it('defines only the 16:9 preset for now, all sizes in one place', () => {
-    expect(Object.keys(SPLIT_SCREEN_PRESETS)).toEqual(['16x9']);
+  it('defines a 16:9 and a 9:16 preset, all sizes in one place', () => {
+    expect(Object.keys(SPLIT_SCREEN_PRESETS)).toEqual(['16x9', '9x16']);
     expect(SPLIT_SCREEN_PRESETS['16x9'].width).toBe(1920);
     expect(SPLIT_SCREEN_PRESETS['16x9'].height).toBe(1080);
+    expect(SPLIT_SCREEN_PRESETS['9x16'].width).toBe(1080);
+    expect(SPLIT_SCREEN_PRESETS['9x16'].height).toBe(1920);
     expect(splitScreenPresetFor({ width: 1920, height: 1080 })).toBe('16x9');
     expect(splitScreenPresetFor({ width: 1280, height: 720 })).toBe('16x9');
+    // a portrait export with the 9:16 aspect picks 9x16 silently
+    expect(splitScreenPresetFor({ width: 1080, height: 1920 })).toBe('9x16');
+    expect(splitScreenPresetFor({ width: 608, height: 1080 })).toBe('9x16');
   });
 
   it('warns once and falls back to 16:9 for a size with no preset', () => {
@@ -69,9 +75,14 @@ describe('split-screen geometry', () => {
       // 4:3 sits 0.444 in aspect away from 16:9: past the tolerance, so it warns
       expect(splitScreenLayout({ width: 1440, height: 1080 }).fallback).toBe(true);
       expect(warn).toHaveBeenCalledTimes(2);
-      // no 9:16 preset yet: a portrait export also warns and falls back
-      expect(splitScreenLayout({ width: 1080, height: 1920 }).fallback).toBe(true);
-      expect(warn).toHaveBeenCalledTimes(3);
+      // the square output warns once even when asked again
+      expect(splitScreenLayout({ width: 1080, height: 1080 }).fallback).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(2);
+      // the 9:16 export is a real preset now, so it does not warn
+      const portrait = splitScreenLayout({ width: 1080, height: 1920 });
+      expect(portrait.presetId).toBe('9x16');
+      expect(portrait.fallback).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(2);
     } finally {
       warn.mockRestore();
     }
@@ -101,6 +112,40 @@ describe('split-screen geometry', () => {
     expect(layout.card.y).toBeGreaterThanOrEqual(0);
     // 16:9 stays a symmetric band: equal air above the card and below it to the pill
     expect(layout.card.y).toBeCloseTo(layout.seamY - (layout.card.y + layout.card.height), 6);
+  });
+
+  it('solves the 9:16 seam and eye line to the agreed vertical numbers', () => {
+    const portrait = { width: 1080, height: 1920 };
+    const layout = splitScreenLayout(portrait);
+    expect(layout.presetId).toBe('9x16');
+    expect(layout.fallback).toBe(false);
+    expect(layout.seamY).toBe(960);
+    expect(layout.eyeLineY).toBe(1044.375);
+    // speakerVideoTop = eyeAnchor - eyeY, with eyeAnchor the eye line: the frame
+    // top moves up by exactly the measured eye position, so the eyes stay put
+    const preset = SPLIT_SCREEN_PRESETS['9x16'];
+    expect(layout.speakerVideoTop + preset.defaultEyeY * layout.heightScale).toBe(layout.eyeLineY);
+    expect(layout.speakerVideoTop).toBe(822.75);
+    expect(splitScreenLayout(portrait, { eyeY: 400 }).speakerVideoTop + 400).toBe(1044.375);
+    // the speaker window is the whole bottom half, still clear of the card
+    expect(layout.speaker).toEqual({ x: 0, y: 960, width: 1080, height: 960 });
+    expect(layout.eyeLineY - layout.seamY).toBeCloseTo(84.375, 6);
+    expect(layout.card.y + layout.card.height).toBeLessThan(layout.seamY - layout.captionBand.height / 2);
+  });
+
+  it('scales every size with the output height in portrait', () => {
+    const full = splitScreenLayout({ width: 1080, height: 1920 });
+    const half = splitScreenLayout({ width: 540, height: 960 });
+    expect(half.presetId).toBe('9x16');
+    expect(half.scale).toBeCloseTo(0.5, 6);
+    expect(half.seamY).toBe(480);
+    expect(half.eyeLineY).toBeCloseTo(522.1875, 6);
+    expect(half.card).toEqual({
+      x: full.card.x / 2,
+      y: full.card.y / 2,
+      width: full.card.width / 2,
+      height: full.card.height / 2,
+    });
   });
 
   it('scales every size with the output width in landscape', () => {
@@ -175,60 +220,62 @@ describe('split-screen rendering', () => {
   });
 });
 
+/** A meeting: the speaker footage on the video track, the graphic above it. */
+function meetingProject(instance: MotionInstance, size: MotionSize = SIZE): Project {
+  const project = createDefaultProject('Test meeting');
+  project.settings.width = size.width;
+  project.settings.height = size.height;
+  project.media = [{ ...TEST_MEDIA, width: size.width, height: size.height }];
+  project.clips = [
+    createClip({
+      id: 'speaker',
+      trackId: 'video',
+      kind: 'video',
+      mediaId: TEST_MEDIA.id,
+      start: 0,
+      duration: 6,
+    }),
+    {
+      ...DEFAULT_CLIP,
+      id: 'split',
+      trackId: 'overlay',
+      kind: 'motion',
+      motion: instance,
+      start: 0,
+      duration: 6,
+      label: 'Split screen',
+    },
+  ];
+  return project;
+}
+
+function render(
+  project: Project,
+  size: MotionSize,
+  time: number,
+  source: FrameSource = new RecordingFrameSource(px(sourceFrame())),
+): PixelCanvasContext {
+  const ctx = new PixelCanvasContext(size.width, size.height);
+  renderFrame(ctx as unknown as CanvasRenderingContext2D, {
+    project,
+    time,
+    size,
+    source,
+    motion: motionDrawer,
+    showGuides: false,
+  });
+  return ctx;
+}
+
 describe('split-screen through the compositor', () => {
-  function meetingProject(instance: MotionInstance): Project {
-    const project = createDefaultProject('Test meeting');
-    project.settings.width = SIZE.width;
-    project.settings.height = SIZE.height;
-    project.media = [{ ...TEST_MEDIA, width: SIZE.width, height: SIZE.height }];
-    project.clips = [
-      createClip({
-        id: 'speaker',
-        trackId: 'video',
-        kind: 'video',
-        mediaId: TEST_MEDIA.id,
-        start: 0,
-        duration: 6,
-      }),
-      {
-        ...DEFAULT_CLIP,
-        id: 'split',
-        trackId: 'overlay',
-        kind: 'motion',
-        motion: instance,
-        start: 0,
-        duration: 6,
-        label: 'Split screen',
-      },
-    ];
-    return project;
-  }
-
-  function render(
-    project: Project,
-    time: number,
-    source: FrameSource = new RecordingFrameSource(px(sourceFrame())),
-  ): PixelCanvasContext {
-    const ctx = new PixelCanvasContext(SIZE.width, SIZE.height);
-    renderFrame(ctx as unknown as CanvasRenderingContext2D, {
-      project,
-      time,
-      size: SIZE,
-      source,
-      motion: motionDrawer,
-      showGuides: false,
-    });
-    return ctx;
-  }
-
   it('renders the card on the compositor before and during the cue', () => {
     const teardown = installPixelScratchFactory();
     try {
-      const project = meetingProject(splitInstance());
+      const project = meetingProject(splitInstance(), SIZE);
       const video = new VideoFrameSource(30);
       // visualAt and captionAt both resolve to the word "retention" at 1.2 s
-      const early = render(project, 0.4, video);
-      const late = render(project, 3.5, video);
+      const early = render(project, SIZE, 0.4, video);
+      const late = render(project, SIZE, 3.5, video);
       // the card carries the speaker's footage (blue centre column), not a mock
       expect(pixelAt(late, 480, 120).a).toBeGreaterThan(200);
       expect(pixelAt(late, 480, 120).b).toBeGreaterThan(pixelAt(late, 480, 120).r);
@@ -237,7 +284,7 @@ describe('split-screen through the compositor', () => {
       expect(pixelAt(early, 480, 120).b).toBeGreaterThan(pixelAt(early, 480, 120).r);
       expect(hashPixels(late)).not.toBe(hashPixels(early));
       // and the render is a pure function of (project, time, source frame)
-      expect(hashPixels(render(project, 3.5, video))).toBe(hashPixels(late));
+      expect(hashPixels(render(project, SIZE, 3.5, video))).toBe(hashPixels(late));
     } finally {
       teardown();
     }
@@ -246,13 +293,13 @@ describe('split-screen through the compositor', () => {
   it('feeds a real video clip into the card, and the card frames change over time', () => {
     const teardown = installPixelScratchFactory();
     try {
-      const project = meetingProject(splitInstance());
+      const project = meetingProject(splitInstance(), SIZE);
       // A 30 fps test video: one frame per frame number, so a card that really
       // shows the clip must follow the decoded frames rather than repeat a mock.
       const video = new VideoFrameSource(30);
       const card = splitScreenLayout(SIZE).card;
       const cardMid = Math.round(card.y + card.height / 2);
-      const frames = [1.5, 2.5, 3.5, 4.5].map((time) => render(project, time, video));
+      const frames = [1.5, 2.5, 3.5, 4.5].map((time) => render(project, SIZE, time, video));
 
       // the compositor asked for the video clip at each timeline time
       for (const time of [1.5, 2.5, 3.5, 4.5]) {
@@ -266,7 +313,90 @@ describe('split-screen through the compositor', () => {
         expect(current).not.toEqual(previous);
       }
       // re-rendering the same time reproduces the same card exactly
-      expect(hashPixels(render(project, 3.5, video))).toBe(hashPixels(frames[2]));
+      expect(hashPixels(render(project, SIZE, 3.5, video))).toBe(hashPixels(frames[2]));
+    } finally {
+      teardown();
+    }
+  });
+});
+
+/** The 9:16 output: the preset's own size, so nothing is cover-fitted twice. */
+const PORTRAIT = { width: 1080, height: 1920 };
+
+describe('split-screen 9:16', () => {
+  it('builds the instance at 9:16 and renders the real clip into the card', { timeout: 120_000 }, () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      // the same builder call as 16:9: the preset follows the output size
+      const instance = buildSplitScreenInstance({
+        words: WORDS,
+        visualAt: 'word#2',
+        captionAt: 'retention',
+        kind: 'slide',
+      });
+      const project = meetingProject(instance, PORTRAIT);
+      const layout = splitScreenLayout(PORTRAIT);
+      expect(layout.presetId).toBe('9x16');
+      expect(layout.seamY).toBe(960);
+      expect(layout.eyeLineY).toBe(1044.375);
+      // the real test clip, decoded frame by frame
+      const video = new VideoFrameSource(30);
+      const frames = [1.5, 2.5, 3.5].map((time) => render(project, PORTRAIT, time, video));
+
+      // the compositor asked for the underlying video clip at each time
+      for (const time of [1.5, 2.5, 3.5]) {
+        expect(video.calls.some((call) => call.clipId === 'speaker' && call.sourceTime === time)).toBe(true);
+      }
+
+      // the card's pixels change from frame to frame
+      const card = layout.card;
+      expect(card.y + card.height).toBeLessThan(layout.seamY);
+      const probes = [
+        { x: Math.round(card.x + card.width / 2), y: Math.round(card.y + card.height * 0.25) },
+        { x: Math.round(card.x + card.width * 0.25), y: Math.round(card.y + card.height * 0.75) },
+      ];
+      const signatures = frames.map((frame) =>
+        probes.map((probe) => pixelAt(frame, probe.x, probe.y)).map((pixel) => `${pixel.r},${pixel.g},${pixel.b},${pixel.a}`).join('|'),
+      );
+      expect(new Set(signatures).size).toBe(3);
+      for (const frame of frames) {
+        for (const probe of probes) expect(pixelAt(frame, probe.x, probe.y).a).toBe(255);
+      }
+      const cardHashes = frames.map((frame) => hashPixels(frame));
+      expect(new Set(cardHashes).size).toBe(3);
+      // and re-rendering a time reproduces that frame exactly
+      expect(hashPixels(render(project, PORTRAIT, 3.5, video))).toBe(cardHashes[2]);
+
+      // the speaker window below the seam stays clear: the same clip, rendered
+      // without the graphic, is bit-for-bit what shows under the card
+      const speakerOnly = { ...project, clips: project.clips.filter((entry) => entry.kind !== 'motion') };
+      const bare = render(speakerOnly, PORTRAIT, 3.5, new VideoFrameSource(30));
+      for (const y of [1000, 1300, 1600, 1900]) {
+        for (const x of [120, 540, 960]) {
+          const under = pixelAt(frames[2], x, y);
+          // no white card, no ink pill, no alpha hole over the window
+          expect(under.a).toBe(255);
+          expect(under.r + under.g + under.b).toBeLessThan(600);
+        }
+      }
+      // the window is the clip and only the clip: the template's default speaker
+      // dim is a per-clip grade the compositor runs on the clip's own layer, so it
+      // is measured with the dim off, where the two renders must match exactly
+      const clear = buildSplitScreenInstance({
+        words: WORDS,
+        visualAt: 'word#2',
+        captionAt: 'retention',
+        kind: 'slide',
+        scrim: false,
+      });
+      const undimmed = render(meetingProject(clear, PORTRAIT), PORTRAIT, 3.5, new VideoFrameSource(30));
+      for (const y of [1000, 1300, 1600, 1900]) {
+        for (const x of [120, 540, 960]) {
+          expect(pixelAt(undimmed, x, y)).toEqual(pixelAt(bare, x, y));
+        }
+      }
+      // the pill is the only thing on the seam, and it sits on the seam
+      expect(pixelAt(frames[2], 540, Math.round(layout.seamY)).a).toBeGreaterThan(200);
     } finally {
       teardown();
     }
