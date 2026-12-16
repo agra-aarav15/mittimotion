@@ -1,0 +1,380 @@
+/*
+ * MittiMotion motion system.
+ *
+ * One vocabulary for how the studio moves: two extra durations on top of the
+ * Lead-owned ramp, a stagger rhythm, and a single set of entrance curves. Every
+ * surface below references these names - no hand-typed millisecond values.
+ *
+ * House rules (mirrors the motion-foundations contract):
+ *   - transform / opacity / scale / translate only. Never animate width, height,
+ *     top, left or margin: the timeline must never reflow mid-drag.
+ *   - Spring-ish easing is reserved for small surfaces (buttons, chips, menus).
+ *     Large panels and screens use --ease-out: no bounce on big areas.
+ *   - Durations stay short. Nothing here exceeds --dur-slow (320ms).
+ *   - `translate` and `scale` compose with the element's own `transform`, so
+ *     positioning transforms (tooltip centring, sheet slides) stay intact.
+ *   - prefers-reduced-motion is honoured twice: the global nuke in base.css
+ *     collapses durations, and the tail of this file removes the transforms
+ *     that would otherwise still snap.
+ */
+
+:root {
+  /* Extra durations the motion layer needs. The four-step ramp in tokens.css
+     (fast / default / slow / slower) stays the source of truth for everything
+     else; these fill the two gaps it has - press feedback and stagger steps. */
+  --dur-instant: 90ms;
+  --dur-press: 140ms;
+  --stagger: 28ms;
+  /* A press scale small enough to read as "the key went down", not as a jump. */
+  --press-scale: 0.985;
+}
+
+/* ---------------------------------------------------------------------------
+ * 1. Screen mount - home <-> editor
+ * Opacity only. `.ed` holds position:fixed mobile sheets, so a transform here
+ * would become their containing block and break the bottom sheet.
+ * ------------------------------------------------------------------------- */
+.launch,
+.ed {
+  animation: mm-screen-in var(--dur) var(--ease-out) both;
+}
+@keyframes mm-screen-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 2. Left drawer open (desktop only - phones slide the sheet, see editor.css)
+ * The panel is conditionally mounted, so a mount animation is the whole story.
+ * ------------------------------------------------------------------------- */
+@media (min-width: 961px) {
+  .edpanel {
+    animation: mm-drawer-in var(--dur) var(--ease-out) both;
+  }
+  @keyframes mm-drawer-in {
+    from {
+      opacity: 0;
+      transform: translateX(-10px);
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 3. Tabs - underline and segmented
+ * The selected tab settles into place instead of blinking on.
+ * ------------------------------------------------------------------------- */
+.mm-tabs--underline .mm-tabs__tab {
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur) var(--ease-out);
+}
+.mm-tabs--underline .mm-tabs__tab.is-selected {
+  animation: mm-tab-settle var(--dur) var(--ease-spring);
+}
+.mm-tabs--segmented .mm-tabs__tab {
+  transition:
+    background-color var(--dur) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out),
+    scale var(--dur-fast) var(--ease-spring);
+}
+.mm-tabs--segmented .mm-tabs__tab:active {
+  scale: var(--press-scale);
+}
+.mm-tabs--segmented .mm-tabs__tab.is-selected {
+  animation: mm-tab-settle var(--dur) var(--ease-spring);
+}
+@keyframes mm-tab-settle {
+  from {
+    opacity: 0.55;
+    scale: 0.97;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 4. Buttons and icon buttons - press + hover
+ * A 1.5% squash on press and a hair of lift on hover. Both are composited.
+ * ------------------------------------------------------------------------- */
+.mm-btn {
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-spring),
+    scale var(--dur-press) var(--ease-spring),
+    color var(--dur-fast) var(--ease-out);
+}
+.mm-btn:active:not(:disabled) {
+  transform: translateY(1px);
+  scale: var(--press-scale);
+  transition-duration: var(--dur-instant);
+}
+.mm-iconbtn {
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    scale var(--dur-press) var(--ease-spring);
+}
+.mm-iconbtn:active:not(:disabled) {
+  scale: var(--press-scale);
+}
+
+/* ---------------------------------------------------------------------------
+ * 5. Tooltip - fade + a 3px drift out of the trigger
+ * `translate` is used instead of `transform` because every bubble already
+ * carries a centring transform.
+ * ------------------------------------------------------------------------- */
+.mm-tip::after {
+  translate: 0 0;
+  transition:
+    opacity var(--dur-instant) var(--ease-out),
+    translate var(--dur-fast) var(--ease-out);
+}
+.mm-tip--top::after {
+  translate: 0 3px;
+}
+.mm-tip--bottom::after {
+  translate: 0 -3px;
+}
+.mm-tip--right::after {
+  translate: -3px 0;
+}
+.mm-tip--left::after {
+  translate: 3px 0;
+}
+.mm-tip:hover::after,
+.mm-tip:focus-within::after {
+  translate: 0 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * 6. Menu popup + command palette
+ * Spring on the small popup; the palette list staggers its rows in.
+ * ------------------------------------------------------------------------- */
+.mm-menu__popup {
+  animation: mm-menu-in var(--dur-fast) var(--ease-spring);
+}
+.mm-menu__item {
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.palette {
+  animation: mm-palette-in var(--dur) var(--ease-out) both;
+}
+@keyframes mm-palette-in {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+    scale: 0.985;
+  }
+}
+.palette__item {
+  animation: mm-row-in var(--dur-fast) var(--ease-out) both;
+}
+/* Stagger only the first screenful; the rest appears with the list. */
+.palette__list .palette__item:nth-child(n + 9) {
+  animation-delay: calc(var(--stagger) * 8);
+}
+.palette__list .palette__item:nth-child(1) {
+  animation-delay: calc(var(--stagger) * 0);
+}
+.palette__list .palette__item:nth-child(2) {
+  animation-delay: calc(var(--stagger) * 1);
+}
+.palette__list .palette__item:nth-child(3) {
+  animation-delay: calc(var(--stagger) * 2);
+}
+.palette__list .palette__item:nth-child(4) {
+  animation-delay: calc(var(--stagger) * 3);
+}
+.palette__list .palette__item:nth-child(5) {
+  animation-delay: calc(var(--stagger) * 4);
+}
+.palette__list .palette__item:nth-child(6) {
+  animation-delay: calc(var(--stagger) * 5);
+}
+.palette__list .palette__item:nth-child(7) {
+  animation-delay: calc(var(--stagger) * 6);
+}
+.palette__list .palette__item:nth-child(8) {
+  animation-delay: calc(var(--stagger) * 7);
+}
+@keyframes mm-row-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 7. Toast - enter from below, and a real exit (Toast.tsx holds the unmount for
+ * one --dur-fast beat so this can play).
+ * ------------------------------------------------------------------------- */
+@keyframes mm-toast-out {
+  to {
+    opacity: 0;
+    translate: 0 6px;
+    scale: 0.98;
+  }
+}
+.mm-toast.is-leaving {
+  animation: mm-toast-out var(--dur-fast) var(--ease-in) forwards;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------------------
+ * 8. List stagger - home grids and the project grid
+ * ------------------------------------------------------------------------- */
+.launch__grid > *,
+.projgrid > * {
+  animation: mm-row-in var(--dur) var(--ease-out) both;
+}
+.launch__grid > :nth-child(1),
+.projgrid > :nth-child(1) {
+  animation-delay: calc(var(--stagger) * 0);
+}
+.launch__grid > :nth-child(2),
+.projgrid > :nth-child(2) {
+  animation-delay: calc(var(--stagger) * 1);
+}
+.launch__grid > :nth-child(3),
+.projgrid > :nth-child(3) {
+  animation-delay: calc(var(--stagger) * 2);
+}
+.launch__grid > :nth-child(4),
+.projgrid > :nth-child(4) {
+  animation-delay: calc(var(--stagger) * 3);
+}
+.launch__grid > :nth-child(5),
+.projgrid > :nth-child(5) {
+  animation-delay: calc(var(--stagger) * 4);
+}
+.launch__grid > :nth-child(n + 6),
+.projgrid > :nth-child(n + 6) {
+  animation-delay: calc(var(--stagger) * 5);
+}
+
+/* Home project cards get a press squash on top of the existing hover lift. */
+.projcard:active {
+  scale: 0.995;
+}
+
+/* ---------------------------------------------------------------------------
+ * 9. Timeline - clip selection and drop targets
+ * Border colour and an inset ring only: the clip's box model never changes, so
+ * dragging and trimming stay pixel-exact.
+ * ------------------------------------------------------------------------- */
+.tlclip {
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out);
+}
+.tlclip.is-selected {
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.tlclip:active {
+  filter: brightness(1.08);
+}
+
+/* Junction drop target pops once when a transition is dropped on it. */
+.tljunction.is-dragover .tljunction__badge {
+  animation: mm-junction-pop var(--dur) var(--ease-spring);
+}
+@keyframes mm-junction-pop {
+  from {
+    scale: 0.86;
+    opacity: 0.6;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 10. Save state - the dot breathes while dirty, and settles when saved.
+ * ------------------------------------------------------------------------- */
+.etb__dot {
+  transition:
+    background-color var(--dur) var(--ease-out),
+    scale var(--dur-fast) var(--ease-spring);
+}
+.etb__save-dot.is-dirty .etb__dot {
+  animation: mm-dirty-pulse 2s var(--ease-io) infinite;
+}
+.etb__save-dot:not(.is-dirty) .etb__dot {
+  animation: mm-saved-pop var(--dur) var(--ease-spring);
+}
+@keyframes mm-dirty-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    scale: 1;
+  }
+  50% {
+    opacity: 0.55;
+    scale: 0.86;
+  }
+}
+@keyframes mm-saved-pop {
+  from {
+    scale: 0.6;
+    opacity: 0.4;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * 11. Empty states - a quiet rise, once, when the state first appears.
+ * ------------------------------------------------------------------------- */
+.mm-empty {
+  animation: mm-row-in var(--dur) var(--ease-out) both;
+}
+
+/* ---------------------------------------------------------------------------
+ * 12. Home drop target - the hero lifts when files are hovering it.
+ * ------------------------------------------------------------------------- */
+.launch__hero {
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out),
+    scale var(--dur) var(--ease-out);
+}
+.launch__hero.is-dragover {
+  box-shadow: 0 0 0 1px var(--accent-line), var(--shadow-2);
+  scale: 1.004;
+}
+
+/* ---------------------------------------------------------------------------
+ * Reduced motion: base.css already collapses every duration. These rules make
+ * sure nothing is left offset, scaled or pulsing when durations are 1ms.
+ * ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .mm-tip::after,
+  .mm-tip--top::after,
+  .mm-tip--bottom::after,
+  .mm-tip--right::after,
+  .mm-tip--left::after,
+  .palette,
+  .palette__item,
+  .mm-toast.is-leaving {
+    translate: 0 0 !important;
+    scale: 1 !important;
+  }
+  .mm-btn:active:not(:disabled),
+  .mm-tabs--segmented .mm-tabs__tab:active,
+  .mm-iconbtn:active:not(:disabled),
+  .projcard:active,
+  .launch__hero.is-dragover {
+    scale: 1 !important;
+  }
+  .etb__save-dot.is-dirty .etb__dot {
+    animation: none;
+  }
+  .mm-tabs--underline .mm-tabs__tab.is-selected,
+  .mm-tabs--segmented .mm-tabs__tab.is-selected,
+  .tljunction.is-dragover .tljunction__badge {
+    animation: none;
+  }
+}

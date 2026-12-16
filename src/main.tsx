@@ -7,6 +7,9 @@ import './design/base.css';
 import App from './app/App';
 // Loaded after App so it layers on top of every component stylesheet.
 import './design/surfaces.css';
+// Motion layer: durations, stagger and entrance curves. Loaded last so its
+// transitions win over the static component sheets.
+import './design/motion.css';
 import { useEditorStore } from './core/store';
 import { platform } from './platform';
 import { setAiPlatform, toAiPlatform } from './ai/platform';

@@ -29,9 +29,20 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const nextId = useRef(1);
+  // Toasts stay mounted for one exit beat so `.is-leaving` can play before the
+  // row is dropped. The value mirrors --dur-fast in design/motion.css.
+  const [leaving, setLeaving] = useState<number[]>([]);
+  const pending = useRef<Set<number>>(new Set());
 
   const dismiss = useCallback((id: number) => {
-    setItems((list) => list.filter((item) => item.id !== id));
+    if (pending.current.has(id)) return;
+    pending.current.add(id);
+    setLeaving((list) => [...list, id]);
+    window.setTimeout(() => {
+      pending.current.delete(id);
+      setItems((list) => list.filter((item) => item.id !== id));
+      setLeaving((list) => list.filter((entry) => entry !== id));
+    }, 160);
   }, []);
 
   const toast = useCallback(
@@ -57,7 +68,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="mm-toasts" role="status" aria-live="polite">
         {items.map((item) => (
-          <div key={item.id} className={`mm-toast mm-toast--${item.tone ?? 'default'}`}>
+          <div
+            key={item.id}
+            className={`mm-toast mm-toast--${item.tone ?? 'default'} ${leaving.includes(item.id) ? 'is-leaving' : ''}`.trim()}
+          >
             <span className="mm-toast__glyph" aria-hidden="true">
               {item.tone === 'danger' ? <IconAlert size={14} /> : item.tone === 'success' ? <IconCheck size={14} /> : null}
             </span>
