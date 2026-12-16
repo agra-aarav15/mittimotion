@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Chevrons">
+  <g fill="#FF6A1A">
+    <path d="M10 8 L22 8 L44 32 L22 56 L10 56 L32 32 Z"/>
+    <path d="M34 8 L46 8 L68 32 L46 56 L34 56 L56 32 Z"/>
+  </g>
+</svg>

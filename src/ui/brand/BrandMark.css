@@ -2,9 +2,8 @@
  * Signature MittiMotion emblem.
  *
  * The mark is inline SVG (see BrandMark.tsx) so it stays crisp at any size; this
- * file only handles its box, the optional wordmark lockup and the kinetic
- * animation. Motion is opt-in (`animated`) and always disabled under
- * `prefers-reduced-motion: reduce`.
+ * file only handles its box and the optional wordmark lockup. The flat mark has
+ * no shadow or glow of its own.
  */
 
 .brandmark {
@@ -22,8 +21,14 @@
   width: var(--brandmark-size);
   height: var(--brandmark-size);
   flex: none;
-  /* A hairline drop shadow lifts the badge off same-value chrome without a glow. */
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+  /* Motion is opt-in (`animated`) and only a short nudge on hover. */
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brandmark--animated:hover .brandmark__svg {
+  transform: translateX(2px);
 }
 
 .brandmark__lockup {
@@ -50,82 +55,12 @@
   white-space: nowrap;
 }
 
-/* --------------------------------------------------------------------------
- * Kinetic accents: the trails carry staggered momentum, the play/pause glyph
- * breathes. Both are pure transforms so they never blur the SVG edges.
- * ------------------------------------------------------------------------ */
-
-.brandmark__trail,
-.brandmark__bars,
-.brandmark__spark {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.brandmark--animated .brandmark__trail {
-  animation: brandmark-trail 2600ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.brandmark--animated .brandmark__trail:nth-of-type(2) {
-  animation-delay: 120ms;
-}
-
-.brandmark--animated .brandmark__trail:nth-of-type(3) {
-  animation-delay: 240ms;
-}
-
-.brandmark--animated .brandmark__bars {
-  animation: brandmark-breathe 2600ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.brandmark--animated .brandmark__spark {
-  animation: brandmark-spark 2600ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-.brandmark--animated:hover .brandmark__trail {
-  animation-duration: 1400ms;
-}
-
-@keyframes brandmark-trail {
-  0%,
-  100% {
-    transform: translateX(0);
-    opacity: 0.86;
-  }
-  45% {
-    transform: translateX(3.4px);
-    opacity: 1;
-  }
-}
-
-@keyframes brandmark-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  45% {
-    transform: scale(1.035);
-  }
-}
-
-@keyframes brandmark-spark {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(0.9);
-    opacity: 0.55;
-  }
-  40% {
-    transform: translate(1.6px, -1.4px) scale(1.08);
-    opacity: 1;
-  }
-}
-
-/* Motion is opt-in AND must respect the OS setting: with reduce, the mark is
- * simply the finished frame. */
+/* Motion is opt-in AND must respect the OS setting. */
 @media (prefers-reduced-motion: reduce) {
-  .brandmark--animated .brandmark__trail,
-  .brandmark--animated .brandmark__bars,
-  .brandmark--animated .brandmark__spark {
-    animation: none;
+  .brandmark__svg {
+    transition: none;
+  }
+  .brandmark--animated:hover .brandmark__svg {
+    transform: none;
   }
 }

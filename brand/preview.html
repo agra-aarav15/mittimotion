@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MittiMotion brand</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, sans-serif; }
+  .panel { display: flex; gap: 56px; align-items: center; padding: 40px 48px; flex-wrap: wrap; }
+  .light { background: #fff; color: #111; }
+  .dark { background: #0e0d0c; color: #fff; }
+  .sizes { display: flex; flex-direction: column; gap: 14px; }
+  .sizes img { display: block; }
+  .cap { display: block; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; opacity: .45; margin-bottom: 6px; }
+  .stack { display: flex; flex-direction: column; }
+  .m { display: block; }
+  /* wordmark.svg is pure black; invert is exact for a white-on-dark sample. */
+  .dark .on-dark-invert { filter: invert(1); }
+</style>
+</head>
+<body>
+  <div class="panel light">
+    <div class="stack"><span class="cap">Lockup</span>
+      <img src="lockup.svg" width="480" height="61" alt="MittiMotion"></div>
+    <div class="stack"><span class="cap">Wordmark</span>
+      <img src="wordmark.svg" width="368" height="53" alt="mittimotion"></div>
+    <div><span class="cap">Mark 64 / 28 / 16</span>
+      <div class="sizes">
+        <img class="m" src="mark.svg" width="64" height="64" alt="">
+        <img class="m" src="mark.svg" width="28" height="28" alt="">
+        <img class="m" src="mark.svg" width="16" height="16" alt=""></div></div>
+  </div>
+  <div class="panel dark">
+    <div class="stack"><span class="cap">Lockup (dark variant)</span>
+      <img src="lockup-dark.svg" width="480" height="61" alt="MittiMotion"></div>
+    <div class="stack"><span class="cap">Wordmark</span>
+      <img class="on-dark-invert" src="wordmark.svg" width="368" height="53" alt="mittimotion"></div>
+    <div><span class="cap">Mark 64 / 28 / 16</span>
+      <div class="sizes">
+        <img class="m" src="mark.svg" width="64" height="64" alt="">
+        <img class="m" src="mark.svg" width="28" height="28" alt="">
+        <img class="m" src="mark.svg" width="16" height="16" alt=""></div></div>
+  </div>
+</body>
+</html>
