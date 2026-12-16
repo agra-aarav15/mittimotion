@@ -38,7 +38,8 @@ import {
   selectParam,
   textParam,
 } from '../values';
-import { beginFrame, endFrame, motionFrame, stageProgress } from './helpers';
+import { beginFrame, endFrame, motionFrame } from './helpers';
+import { childEnter, drawCoverMedia, exitAccelerate, springEnter } from '../craft';
 import { getSourceSize } from '../../core/render/geometry';
 import { resolveWordAnchor } from '../../ai/wordAnchor';
 
@@ -357,6 +358,8 @@ interface CardStyle {
   headline: string;
   body: string;
   scale: number;
+  /** seconds since the card landed, for staggered child entrances */
+  elapsed?: number;
 }
 
 /** Minimal transcript word shape; `LocalWhisperWord` satisfies it. */
@@ -373,9 +376,40 @@ function drawSlideCard(
   types: ReturnType<typeof motionFrame>['types'],
 ): void {
   fillRounded(ctx, card, 14 * style.scale, style.paper, 1);
+  // thin ink edge under the card reads as depth without a per-frame blur
+  drawPlate(ctx, { x: card.x, y: card.y + card.height - 2 * style.scale, width: card.width, height: 2 * style.scale }, style.ink, 0.18);
+  // subtle top-light sheen over the paper
+  ctx.save();
+  try {
+    ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * 0.08);
+    const sheen = ctx.createLinearGradient(0, card.y, 0, card.y + card.height);
+    sheen.addColorStop(0, '#ffffff');
+    sheen.addColorStop(0.45, 'rgba(255,255,255,0)');
+    sheen.addColorStop(1, '#000000');
+    ctx.fillStyle = sheen;
+    roundRectCompat(ctx, card, 14 * style.scale);
+    ctx.fill();
+  } finally {
+    ctx.restore();
+  }
   // accent spine on the left edge
   drawPlate(ctx, { x: card.x, y: card.y, width: 10 * style.scale, height: card.height }, style.ink, 0.9);
   drawSlideText(ctx, card, style, pad, types);
+}
+
+function roundRectCompat(ctx: CanvasRenderingContext2D, rect: Rect, radius: number): void {
+  const r = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2));
+  ctx.beginPath();
+  ctx.moveTo(rect.x + r, rect.y);
+  ctx.lineTo(rect.x + rect.width - r, rect.y);
+  ctx.arcTo(rect.x + rect.width, rect.y, rect.x + rect.width, rect.y + r, r);
+  ctx.lineTo(rect.x + rect.width, rect.y + rect.height - r);
+  ctx.arcTo(rect.x + rect.width, rect.y + rect.height, rect.x + rect.width - r, rect.y + rect.height, r);
+  ctx.lineTo(rect.x + r, rect.y + rect.height);
+  ctx.arcTo(rect.x, rect.y + rect.height, rect.x, rect.y + rect.height - r, r);
+  ctx.lineTo(rect.x, rect.y + r);
+  ctx.arcTo(rect.x, rect.y, rect.x + r, rect.y, r);
+  ctx.closePath();
 }
 
 /** The slide's type, drawn over whatever the card is (paper or footage). */
@@ -388,12 +422,21 @@ function drawSlideText(
 ): void {
   const left = card.x + pad;
   const innerWidth = card.width - pad * 2;
-  drawText(ctx, 'SLIDE 04', left, card.y + pad, {
+  const elapsed = style.elapsed ?? 1;
+  const children = 5;
+  const kickerIn = clamp01(childEnter(elapsed, 0, children, { stepMs: 70, duration: 0.42 }));
+  const headlineIn = clamp01(
+    childEnter(elapsed, 1, children, { stepMs: 70, duration: 0.52, hero: true }),
+  );
+  const bodyIn = clamp01(childEnter(elapsed, 2, children, { stepMs: 70, duration: 0.42 }));
+  const ruleIn = clamp01(childEnter(elapsed, 3, children, { stepMs: 70, duration: 0.42 }));
+  const indexIn = clamp01(childEnter(elapsed, 4, children, { stepMs: 70, duration: 0.42 }));
+  drawText(ctx, 'SLIDE 04', left, card.y + pad + (1 - kickerIn) * types.micro * 0.6, {
     size: types.micro,
     weight: 500,
     family: FONT_MONO,
     color: style.ink,
-    alpha: 0.5,
+    alpha: 0.5 * kickerIn,
   });
 
   const headline = fitText(ctx, style.headline, {
@@ -403,11 +446,12 @@ function drawSlideText(
     minSize: types.lead,
     weight: 620,
   });
-  drawText(ctx, headline.lines[0] ?? style.headline, left, card.y + pad + types.micro * 2.2, {
+  drawText(ctx, headline.lines[0] ?? style.headline, left, card.y + pad + types.micro * 2.2 + (1 - headlineIn) * types.small, {
     size: headline.size,
     weight: 620,
     color: style.color,
     baseline: 'top',
+    alpha: headlineIn,
     maxWidth: innerWidth,
   });
 
@@ -418,27 +462,32 @@ function drawSlideText(
     minSize: types.micro,
     weight: 450,
   });
-  let bodyY = card.y + card.height - pad - body.height;
+  let bodyY = card.y + card.height - pad - body.height + (1 - bodyIn) * types.small * 0.6;
   for (const line of body.lines) {
     drawText(ctx, line, left, bodyY, {
       size: body.size,
       weight: 450,
       color: style.color,
       baseline: 'top',
-      alpha: 0.62,
+      alpha: 0.62 * bodyIn,
       maxWidth: innerWidth,
     });
     bodyY += body.lineHeight;
   }
 
   const ruleY = card.y + card.height - pad - body.height - types.small * 0.9;
-  drawPlate(ctx, { x: left, y: ruleY, width: innerWidth, height: Math.max(1, style.scale) }, style.ink, 0.18);
-  drawText(ctx, '01 / 12', card.x + card.width - pad, card.y + pad, {
+  drawPlate(
+    ctx,
+    { x: left, y: ruleY, width: innerWidth * ruleIn, height: Math.max(1, style.scale) },
+    style.ink,
+    0.18,
+  );
+  drawText(ctx, '01 / 12', card.x + card.width - pad, card.y + pad + (1 - indexIn) * types.micro * 0.5, {
     size: types.micro,
     family: FONT_MONO,
     color: style.ink,
     align: 'right',
-    alpha: 0.45,
+    alpha: 0.45 * indexIn,
   });
 }
 
@@ -703,32 +752,50 @@ function drawCaption(
     height: pillHeight,
   };
 
-  const enter = stageProgress(time, cue, 0.38);
+  const enter = (() => {
+    const raw = springEnter(time, cue, 0.48, { stiffness: 195, damping: 17 });
+    // On a cue at the clip start the pill is already part of the first frame;
+    // the spring only settles its small upward slide instead of hiding it.
+    return cue <= 0.0001 ? 0.8 + 0.2 * raw : raw;
+  })();
   if (enter <= 0) return;
+  const exit = exitAccelerate(time, frame.duration, 0.28);
   ctx.save();
-  ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * enter);
-  ctx.translate(0, (1 - enter) * pillHeight * 0.5);
+  ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * clamp01(enter * 1.25) * (1 - exit));
+  const pillDy = (1 - clamp01(enter)) * pillHeight * 0.55 + exit * pillHeight * 0.35;
+  if (Math.abs(pillDy) > 0.01) ctx.translate(0, pillDy);
 
   fillRounded(ctx, pill, pillHeight / 2, style.accent, 0.96);
 
-  // live dot, then the words, each brightening on its own word time
+  // live dot, then the words: current word pops, spoken/upcoming words dim
   const dotR = Math.max(1.5, 2.4 * layout.scale);
   drawDot(ctx, pill.x + padX * 0.72, pill.y + pillHeight / 2, dotR, style.color, 0.85);
 
+  const elapsed = time - cue;
+  let activeIndex = -1;
+  kept.forEach((_word, index) => {
+    const at = captionTimes[index];
+    if (at !== undefined && elapsed >= at) activeIndex = index;
+  });
+
   let cursor = pill.x + padX;
+  const baselineY = pill.y + pillHeight / 2 + size * 0.02;
   kept.forEach((word, index) => {
     const at = captionTimes[index];
-    const active = at === undefined ? 1 : clamp01((time - cue - at) / 0.12);
-    const alpha = 0.42 + 0.58 * active;
+    const local = at === undefined ? elapsed : elapsed - at;
+    const revealed = at === undefined ? true : local >= 0;
+    const active = revealed && (index === activeIndex || (activeIndex < 0 && index === 0));
     const text = word.toUpperCase();
-    drawText(ctx, text, cursor, pill.y + pillHeight / 2 + size * 0.02, {
+    const width = measureText(ctx, text, font);
+    const alpha = active ? 1 : revealed ? 0.66 : 0.34;
+    drawText(ctx, text, cursor, baselineY, {
       ...font,
       color: style.color,
       baseline: 'middle',
       alpha,
       maxWidth: maxTextWidth,
     });
-    cursor += measureText(ctx, text, font) + space;
+    cursor += width + space;
   });
 
   ctx.restore();
@@ -879,8 +946,15 @@ function draw(
   const captionAt = cueTime(p.text('captionAt'), 0.25, words);
   const storedTimes = parseTimes(p.text('__captionTimes'));
   const captionTimes = storedTimes.length > 0 ? storedTimes : captionWordTimes(p.text('caption'), words, captionAt);
+  const startsOnFrame = visualAt <= 0.0001;
+  const incomingAlpha = ctx.globalAlpha ?? 1;
 
   beginFrame(ctx, frame);
+  // A clip that opens on its visual is fully composed on frame 0; the ```in```
+  // envelope would otherwise fade the whole template from alpha 0.
+  if (startsOnFrame) {
+    ctx.globalAlpha = clamp01(incomingAlpha * (1 - clamp01(frame.life.exit)));
+  }
   // templates draw in canvas-local top-left coordinates
   ctx.translate(-size.width / 2, -size.height / 2);
 
@@ -893,6 +967,7 @@ function draw(
     headline: p.text('headline'),
     body: p.text('body'),
     scale,
+    elapsed: Math.max(0, localTime - visualAt),
   };
   const pad = preset.cardPadding * scale;
 
@@ -918,52 +993,248 @@ function draw(
     });
   }
 
-  // visual card, revealed at its cue
-  const cardEnter = stageProgress(localTime, visualAt, 0.46);
-  if (cardEnter > 0) {
+  // studio stage: two real rounded panels below a headline negative-space band
+  const cardEnter = springEnter(localTime, visualAt, 0.52, { stiffness: 200, damping: 17 });
+  // A clip that opens on its visual is fully composed at t=0: both panels and
+  // the headline are in place, while a small settle gives the first frame
+  // motion instead of holding an empty dark frame.
+  const cardProgress = startsOnFrame ? 0.7 + 0.3 * cardEnter : cardEnter;
+  if (startsOnFrame || cardEnter > 0) {
+    const cardExit = exitAccelerate(localTime, duration, 0.3);
+    const card = layout.card;
+    const cardCx = card.x + card.width / 2;
+    const cardCy = card.y + card.height / 2;
+    const seconds = Math.max(0, localTime);
+    const breathe = 1 + 0.006 * Math.sin(seconds * 1.65);
+    const floatY = Math.sin(seconds * 1.25 + 0.5) * card.height * 0.006;
     ctx.save();
-    ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * cardEnter);
-    ctx.translate(0, (1 - cardEnter) * 26 * scale);
-    if (media) {
-      // real footage: cover-fit into the same card rect, then the card's own
-      // text layer on top. Without `media` the designed card below is unchanged.
-      if (kind === 'doc') {
-        cardStyle.color = cardStyle.ink;
-        const page = {
-          x: layout.card.x + pad * 0.5,
-          y: layout.card.y + pad * 0.5,
-          width: layout.card.width - pad,
-          height: layout.card.height - pad,
-        };
-        drawMediaCard(ctx, layout.card, cardStyle, media, size);
-        fillRounded(ctx, page, 4 * scale, cardStyle.ink, 0.86);
-        drawDocText(ctx, layout.card, cardStyle, pad, frame.types);
-      } else if (kind === 'screenshot') {
-        cardStyle.color = cardStyle.paper;
-        drawMediaCard(ctx, layout.card, cardStyle, media, size);
-        drawScreenshotChrome(
-          ctx,
-          layout.card,
-          cardStyle,
-          pad,
-          frame.types,
-          Math.min(layout.card.height * 0.16, 52 * scale),
-        );
-        drawScreenshotText(
-          ctx,
-          layout.card,
-          cardStyle,
-          pad,
-          frame.types,
-          Math.min(layout.card.height * 0.16, 52 * scale),
-        );
-      } else {
-        drawMediaCard(ctx, layout.card, cardStyle, media, size);
-        drawSlideText(ctx, layout.card, cardStyle, pad, frame.types);
+    const cardAlpha = startsOnFrame ? 1 : clamp01(cardEnter * 1.3);
+    ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * cardAlpha * (1 - cardExit));
+    const cardDy = (1 - clamp01(cardProgress)) * 30 * scale - cardExit * 22 * scale + floatY;
+    const cardScale = (0.93 + 0.07 * cardProgress) * breathe;
+    ctx.translate(0, cardDy);
+    if (Math.abs(cardScale - 1) > 0.0005) {
+      ctx.translate(cardCx, cardCy);
+      ctx.scale(cardScale, cardScale);
+      ctx.translate(-cardCx, -cardCy);
+    }
+
+    const radius = 18 * scale;
+    const ink = cardStyle.ink;
+    const paper = cardStyle.paper;
+    const warm = '#ff6a1a';
+
+    // stage plate: dark rounded card that holds both text and panels
+    fillRounded(ctx, card, radius, ink, 1);
+    ctx.save();
+    try {
+      roundedPath(ctx, card, radius);
+      ctx.clip();
+
+      // headline negative space: top band with a slow warm sheen
+      const bandH = card.height * 0.22;
+      const sheenX = card.x - card.width * 0.3 + ((seconds * 0.22) % 1.6) * card.width;
+      const sheen = ctx.createLinearGradient(sheenX, 0, sheenX + card.width * 0.35, 0);
+      sheen.addColorStop(0, 'rgba(255,106,26,0)');
+      sheen.addColorStop(0.5, 'rgba(255,106,26,0.16)');
+      sheen.addColorStop(1, 'rgba(255,106,26,0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(card.x, card.y, card.width, bandH);
+      drawPlate(
+        ctx,
+        {
+          x: card.x + card.width * 0.04,
+          y: card.y + bandH,
+          width: card.width * 0.92,
+          height: Math.max(1, scale),
+        },
+        paper,
+        0.14,
+      );
+
+      const bandPadX = card.width * 0.045;
+      const bandLeft = card.x + bandPadX;
+      const bandMaxW = card.width - bandPadX * 2;
+      drawText(ctx, 'SPLIT VIEW / 01', bandLeft, card.y + bandH * 0.2, {
+        size: frame.types.micro,
+        weight: 600,
+        family: FONT_MONO,
+        color: warm,
+        alpha: 0.92,
+      });
+      const head = fitText(ctx, cardStyle.headline, {
+        maxWidth: bandMaxW * 0.78,
+        maxLines: 1,
+        startSize: frame.types.h2,
+        minSize: frame.types.micro,
+        weight: 620,
+      });
+      drawText(ctx, head.lines[0] ?? cardStyle.headline, bandLeft, card.y + bandH * 0.42, {
+        size: head.size,
+        weight: 620,
+        color: paper,
+        baseline: 'top',
+        alpha: 0.98,
+        maxWidth: bandMaxW,
+      });
+      if (card.width > 380 * scale) {
+        const bodyFit = fitText(ctx, cardStyle.body, {
+          maxWidth: bandMaxW * 0.3,
+          maxLines: 1,
+          startSize: frame.types.micro,
+          minSize: frame.types.micro * 0.85,
+          weight: 500,
+        });
+        drawText(ctx, bodyFit.lines[0] ?? cardStyle.body, card.x + card.width - bandPadX, card.y + bandH * 0.36, {
+          size: bodyFit.size,
+          weight: 500,
+          color: paper,
+          align: 'right',
+          baseline: 'top',
+          alpha: 0.62,
+          maxWidth: bandMaxW * 0.3,
+        });
       }
-    } else if (kind === 'slide') drawSlideCard(ctx, layout.card, cardStyle, pad, frame.types);
-    else if (kind === 'doc') drawDocCard(ctx, layout.card, cardStyle, pad, frame.types);
-    else drawScreenshotCard(ctx, layout.card, cardStyle, pad, frame.types);
+
+      // two real panels with rounded corner masks and a clean seam
+      const gap = card.width * 0.022;
+      const panelTop = card.y + bandH + card.height * 0.015;
+      const panelBottom = card.y + card.height - card.height * 0.03;
+      const panelH = Math.max(1, panelBottom - panelTop);
+      const leftPanel: Rect = {
+        x: card.x + card.width * 0.06,
+        y: panelTop,
+        width: card.width * 0.7,
+        height: panelH,
+      };
+      const rightPanel: Rect = {
+        x: leftPanel.x + leftPanel.width + gap,
+        y: panelTop,
+        width: Math.max(1, card.x + card.width * 0.94 - (leftPanel.x + leftPanel.width + gap)),
+        height: panelH,
+      };
+      const panelRadius = 12 * scale;
+      const panelProgress = clamp01(childEnter(localTime, visualAt, 2, { stepMs: 75, duration: 0.5 }));
+      const panelIn = startsOnFrame ? 0.72 + 0.28 * panelProgress : panelProgress;
+      ctx.save();
+      try {
+        ctx.translate((1 - panelIn) * card.width * 0.03, 0);
+
+        // panel 1: wide frame
+        ctx.save();
+        try {
+          roundedPath(ctx, leftPanel, panelRadius);
+          ctx.clip();
+          if (media) {
+            drawCoverMedia(ctx, media, leftPanel, panelRadius, {
+              zoom: 1.06 + 0.02 * Math.sin(seconds * 1.3),
+              offsetX: Math.sin(seconds * 0.7) * 10 * scale,
+            });
+            ctx.fillStyle = 'rgba(8,7,6,0.55)';
+            ctx.fillRect(leftPanel.x, leftPanel.y + leftPanel.height * 0.74, leftPanel.width, leftPanel.height * 0.26);
+            drawText(ctx, cardStyle.body, leftPanel.x + 16 * scale, leftPanel.y + leftPanel.height * 0.82, {
+              size: Math.max(frame.types.micro, frame.types.small),
+              weight: 500,
+              color: paper,
+              alpha: 0.86,
+              maxWidth: leftPanel.width - 32 * scale,
+            });
+          } else {
+            fillRounded(ctx, leftPanel, panelRadius, paper, 1);
+            for (let row = 0; row < 5; row += 1) {
+              drawPlate(
+                ctx,
+                {
+                  x: leftPanel.x + 26 * scale,
+                  y: leftPanel.y + (40 + row * 28) * scale,
+                  width: leftPanel.width * (row === 0 ? 0.4 : 0.62),
+                  height: 10 * scale,
+                },
+                ink,
+                row === 0 ? 0.7 : 0.18,
+              );
+            }
+          }
+        } finally {
+          ctx.restore();
+        }
+        ctx.save();
+        try {
+          ctx.strokeStyle = 'rgba(242,240,234,0.22)';
+          ctx.lineWidth = Math.max(1, scale);
+          roundedPath(ctx, leftPanel, panelRadius);
+          ctx.stroke();
+        } finally {
+          ctx.restore();
+        }
+
+        // panel 2: narrow second frame, counter-drifting crop
+        ctx.save();
+        try {
+          roundedPath(ctx, rightPanel, panelRadius);
+          ctx.clip();
+          if (media) {
+            drawCoverMedia(ctx, media, rightPanel, panelRadius, {
+              zoom: 1.7 + 0.03 * Math.sin(seconds * 1.7 + 1),
+              offsetX: Math.sin(seconds * 0.8) * 10 * scale,
+            });
+            ctx.fillStyle = 'rgba(255,106,26,0.2)';
+            ctx.fillRect(rightPanel.x, rightPanel.y, rightPanel.width, rightPanel.height);
+            ctx.fillStyle = 'rgba(8,7,6,0.5)';
+            ctx.fillRect(rightPanel.x, rightPanel.y + rightPanel.height * 0.82, rightPanel.width, rightPanel.height * 0.18);
+            drawText(ctx, '02', rightPanel.x + rightPanel.width / 2, rightPanel.y + rightPanel.height * 0.88, {
+              size: frame.types.micro,
+              weight: 600,
+              family: FONT_MONO,
+              color: paper,
+              align: 'center',
+              alpha: 0.9,
+            });
+          } else {
+            fillRounded(ctx, rightPanel, panelRadius, paper, 1);
+            drawPlate(
+              ctx,
+              {
+                x: rightPanel.x + 14 * scale,
+                y: rightPanel.y + 22 * scale,
+                width: Math.max(1, rightPanel.width - 28 * scale),
+                height: 8 * scale,
+              },
+              ink,
+              0.6,
+            );
+          }
+        } finally {
+          ctx.restore();
+        }
+        ctx.save();
+        try {
+          ctx.strokeStyle = 'rgba(242,240,234,0.22)';
+          ctx.lineWidth = Math.max(1, scale);
+          roundedPath(ctx, rightPanel, panelRadius);
+          ctx.stroke();
+        } finally {
+          ctx.restore();
+        }
+
+        // clean seam: thin warm hairline between the two panels
+        drawPlate(
+          ctx,
+          {
+            x: leftPanel.x + leftPanel.width + gap * 0.45,
+            y: panelTop + panelH * 0.14,
+            width: Math.max(1, scale),
+            height: panelH * 0.72,
+          },
+          warm,
+          0.75,
+        );
+      } finally {
+        ctx.restore();
+      }
+    } finally {
+      ctx.restore();
+    }
     ctx.restore();
   }
 

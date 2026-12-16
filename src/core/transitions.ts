@@ -58,6 +58,8 @@ export interface TransitionEffect {
   rotate: number;
   /** px blur applied to the clip's own layer */
   blur: number;
+  /** horizontal motion-smear radius (px) for directional pan transitions */
+  panBlur?: number;
   /** shape clip (circle/iris/split), applied in output space */
   clip: TransitionClip | null;
   /** flat colour overlay (flash / light-leak / film-burn scorch) */
@@ -79,6 +81,7 @@ export const IDENTITY_EFFECT: TransitionEffect = {
   matteAlpha: 0,
   rotate: 0,
   blur: 0,
+  panBlur: 0,
   clip: null,
   overlay: null,
   mode: 'source-over',
@@ -254,22 +257,29 @@ export function transitionCharacter(
       };
     case 'page-turn':
       return { ...base, alpha: 1, mode: 'copy', scale: 1 - 0.18 * gone, rotate: (incoming ? -1 : 1) * 18 * gone };
-    case 'whip-pan-right':
-      return {
-        ...base,
-        alpha: 1,
-        mode: 'copy',
-        offsetX: (incoming ? 1 : -1) * width * gone,
-        blur: Math.max(width, height) * 0.06 * envelope(progress),
-      };
-    case 'whip-pan-left':
+    case 'whip-pan-right': {
+      const punch = 1 + 0.05 * Math.sin(Math.PI * progress);
       return {
         ...base,
         alpha: 1,
         mode: 'copy',
         offsetX: (incoming ? -1 : 1) * width * gone,
-        blur: Math.max(width, height) * 0.06 * envelope(progress),
+        scale: punch,
+        panBlur: width * 0.016 * Math.sin(Math.PI * progress),
       };
+    }
+    case 'whip-pan-left': {
+      // incoming slides in from the right and moves left; outgoing exits left
+      const punch = 1 + 0.05 * Math.sin(Math.PI * progress);
+      return {
+        ...base,
+        alpha: 1,
+        mode: 'copy',
+        offsetX: (incoming ? 1 : -1) * width * gone,
+        scale: punch,
+        panBlur: width * 0.016 * Math.sin(Math.PI * progress),
+      };
+    }
     case 'flash':
       return {
         ...base,
@@ -448,16 +458,18 @@ export function crossPanelEffect(
         ...base,
         alpha: 1,
         mode: 'copy',
-        offsetX: -width * progress,
-        blur: Math.max(width, height) * 0.06 * env,
+        offsetX: width * progress,
+        scale: 1 + 0.05 * env,
+        panBlur: width * 0.016 * env,
       };
     case 'whip-pan-left':
       return {
         ...base,
         alpha: 1,
         mode: 'copy',
-        offsetX: width * progress,
-        blur: Math.max(width, height) * 0.06 * env,
+        offsetX: -width * progress,
+        scale: 1 + 0.05 * env,
+        panBlur: width * 0.016 * env,
       };
     case 'film-burn':
       return {
@@ -515,6 +527,7 @@ export function mergeTransitionEffects(a: TransitionEffect, b: TransitionEffect)
     matteColor: b.matteColor ?? a.matteColor,
     rotate: a.rotate + b.rotate,
     blur: Math.max(a.blur, b.blur),
+    panBlur: Math.max(a.panBlur ?? 0, b.panBlur ?? 0),
     clip: mergeClips(a.clip, b.clip),
     overlay: mergeOverlay(a.overlay, b.overlay),
     mode: a.mode === 'copy' || b.mode === 'copy' ? 'copy' : 'source-over',

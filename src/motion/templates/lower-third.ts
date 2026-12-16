@@ -6,7 +6,7 @@
  */
 import type { MotionInstance } from '../../core/types';
 import type { MotionParam, MotionSize, MotionTemplate } from '../types';
-import { clamp } from '../anim';
+import { clamp, clamp01 } from '../anim';
 import {
   clipRect,
   drawIndexMark,
@@ -32,9 +32,9 @@ import {
   beginFrame,
   endFrame,
   motionFrame,
-  stageProgress,
   drawPlateWipe,
 } from './helpers';
+import { childEnter, exitAccelerate, springEnter } from '../craft';
 
 const PARAMS: MotionParam[] = [
   textParam('text', 'Name', 'Maya Fernandes'),
@@ -105,99 +105,129 @@ function draw(
   const textX = plateX + spineWidth + pad;
   const nameTop = plateY + padTop + eyebrowHeight;
 
-  beginFrame(ctx, frame, {
-    x: -16 * scale,
-    y: (position === 'bottom' ? 24 : -24) * scale,
-  });
+  beginFrame(ctx, frame, {});
+  ctx.translate(-size.width / 2, -size.height / 2);
 
-  const plateProgress = stageProgress(localTime, 0.04, 0.4);
-  if (usePlate) {
-    drawPlateWipe(ctx, plateRect, style.accent, plateProgress, 'left', 0.94);
-  } else {
-    // No plate: keep an editorial hairline so the type still has a ground.
-    drawRule(ctx, plateX, plateY, plateX + plateWidth * plateProgress, plateY, {
-      color: style.color,
-      width: Math.max(1, types.hairline),
-      alpha: 0.72,
-    });
-  }
+  const exit = exitAccelerate(localTime, duration, 0.28);
+  const master = springEnter(localTime, 0, 0.5, { stiffness: 190, damping: 17 });
+  const children = 5;
+  const plateSpring = childEnter(localTime, 0, children, { stepMs: 70, duration: 0.46, hero: true });
+  const plateProgress = clamp01(childEnter(localTime, 0, children, { stepMs: 70, duration: 0.42 }));
+  const eyebrowProgress = clamp01(childEnter(localTime, 1, children, { stepMs: 70, duration: 0.42 }));
+  const nameProgress = clamp01(childEnter(localTime, 2, children, { stepMs: 70, duration: 0.52, hero: true }));
+  const roleProgress = clamp01(childEnter(localTime, 3, children, { stepMs: 70, duration: 0.42 }));
+  const indexProgress = clamp01(childEnter(localTime, 4, children, { stepMs: 70, duration: 0.42 }));
 
-  // type-colour spine
-  const spineProgress = stageProgress(localTime, 0.12, 0.32);
-  const spineY = plateY + padTop * 0.9;
-  const spineHeight = (plateHeight - padTop * 0.9 - padBottom * 0.9) * spineProgress;
-  if (spineHeight > 0) {
-    drawPlate(ctx, { x: plateX, y: spineY, width: spineWidth, height: spineHeight }, style.color, 0.92);
-  }
+  ctx.save();
+  try {
+    // hero spring settles from below with a slight overshoot; exit accelerates away.
+    // After landing the plate keeps a slow float so the frame is never fully still.
+    const seconds = Math.max(0, localTime);
+    const ambientX = Math.sin(seconds * 1.25 + 0.3) * 3 * scale;
+    const ambientY = Math.sin(seconds * 1.6) * 4 * scale;
+    const ambientScale = 1 + 0.004 * Math.sin(seconds * 1.35);
+    ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * clamp01(master * 1.3) * (1 - exit));
+    const dx = (1 - clamp01(master)) * 18 * scale + ambientX;
+    const dy = (1 - clamp01(master)) * 26 * scale + exit * 22 * scale + ambientY;
+    const pop = (0.94 + 0.06 * plateSpring) * ambientScale;
+    const transformed = Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01 || Math.abs(pop - 1) > 0.0005;
+    if (transformed) {
+      ctx.translate(dx, dy);
+      if (Math.abs(pop - 1) > 0.0005) {
+        const anchorX = plateX;
+        const anchorY = plateY + plateHeight;
+        ctx.translate(anchorX, anchorY);
+        ctx.scale(pop, pop);
+        ctx.translate(-anchorX, -anchorY);
+      }
+    }
 
-  const contentAlpha = usePlate ? 1 : 1;
-  const eyebrowProgress = stageProgress(localTime, 0.14, 0.3);
-  if (eyebrow) {
-    const eyebrowText = truncateText(ctx, eyebrow, textMaxWidth, {
-      size: types.micro,
-      weight: 500,
-      family: FONT_MONO,
-    });
-    drawTrackedText(ctx, eyebrowText, textX, plateY + padTop + types.micro * 0.86, {
-      size: types.micro,
-      weight: 500,
-      family: FONT_MONO,
-      color: style.color,
-      alpha: (usePlate ? 0.68 : 0.8) * eyebrowProgress,
-      tracking: types.micro * 0.16,
-      uppercase: true,
-    });
-  }
+    if (usePlate) {
+      drawPlateWipe(ctx, plateRect, style.accent, plateProgress, 'left', 0.94);
+    } else {
+      // No plate: keep an editorial hairline so the type still has a ground.
+      drawRule(ctx, plateX, plateY, plateX + plateWidth * plateProgress, plateY, {
+        color: style.color,
+        width: Math.max(1, types.hairline),
+        alpha: 0.72,
+      });
+    }
 
-  const nameProgress = stageProgress(localTime, 0.18, 0.38);
-  const nameLine = nameLayout.lines[0];
-  if (nameLine && nameProgress > 0) {
-    clipRect(
-      ctx,
-      {
-        x: textX,
-        y: nameTop - nameSize * 0.12,
-        width: Math.max(1, textMaxWidth * nameProgress),
-        height: nameSize * 1.24,
-      },
-      () => {
-        drawText(ctx, nameLine, textX + (1 - nameProgress) * pad * 0.5, nameTop, {
-          size: nameSize,
-          weight: 520,
-          color: style.color,
-          baseline: 'top',
-          alpha: 0.98 * contentAlpha,
-        });
-      },
-    );
-  }
+    // type-colour spine grows after the plate lands
+    const spineY = plateY + padTop * 0.9;
+    const spineHeight = (plateHeight - padTop * 0.9 - padBottom * 0.9) * clamp01(plateSpring * 0.88);
+    if (spineHeight > 0) {
+      drawPlate(ctx, { x: plateX, y: spineY, width: spineWidth, height: spineHeight }, style.color, 0.92);
+    }
 
-  if (subtext) {
-    const role = truncateText(ctx, subtext, textMaxWidth, { size: roleSize, weight: 450 });
-    drawText(ctx, role, textX, nameTop + nameSize * 1.18, {
-      size: roleSize,
-      weight: 450,
-      color: style.color,
-      baseline: 'top',
-      alpha: 0.62 * stageProgress(localTime, 0.3, 0.34),
-    });
-  }
+    const contentAlpha = usePlate ? 1 : 1;
+    if (eyebrow) {
+      const eyebrowText = truncateText(ctx, eyebrow, textMaxWidth, {
+        size: types.micro,
+        weight: 500,
+        family: FONT_MONO,
+      });
+      drawTrackedText(ctx, eyebrowText, textX, plateY + padTop + types.micro * 0.86 + (1 - eyebrowProgress) * types.micro * 0.5, {
+        size: types.micro,
+        weight: 500,
+        family: FONT_MONO,
+        color: style.color,
+        alpha: (usePlate ? 0.68 : 0.8) * eyebrowProgress,
+        tracking: types.micro * 0.16,
+        uppercase: true,
+      });
+    }
 
-  const indexProgress = stageProgress(localTime, 0.34, 0.32);
-  if (indexProgress > 0) {
-    drawIndexMark(
-      ctx,
-      plateX + plateWidth - pad * 0.62,
-      plateY + (plateHeight - indexSize) / 2,
-      '01',
-      {
-        size: indexSize,
-        color: usePlate ? style.accent : style.color,
-        accent: usePlate ? style.color : style.accent,
-        alpha: indexProgress,
-        align: 'right',
-      },
-    );
+    const nameLine = nameLayout.lines[0];
+    if (nameLine && nameProgress > 0) {
+      clipRect(
+        ctx,
+        {
+          x: textX,
+          y: nameTop - nameSize * 0.12,
+          width: Math.max(1, textMaxWidth * nameProgress),
+          height: nameSize * 1.24,
+        },
+        () => {
+          drawText(ctx, nameLine, textX + (1 - nameProgress) * pad * 0.5, nameTop, {
+            size: nameSize,
+            weight: 520,
+            color: style.color,
+            baseline: 'top',
+            alpha: 0.98 * contentAlpha,
+          });
+        },
+      );
+    }
+
+    if (subtext) {
+      const role = truncateText(ctx, subtext, textMaxWidth, { size: roleSize, weight: 450 });
+      drawText(ctx, role, textX, nameTop + nameSize * 1.18 + (1 - roleProgress) * roleSize * 0.4, {
+        size: roleSize,
+        weight: 450,
+        color: style.color,
+        baseline: 'top',
+        alpha: 0.62 * roleProgress,
+      });
+    }
+
+    if (indexProgress > 0) {
+      drawIndexMark(
+        ctx,
+        plateX + plateWidth - pad * 0.62,
+        plateY + (plateHeight - indexSize) / 2,
+        '01',
+        {
+          size: indexSize,
+          color: usePlate ? style.accent : style.color,
+          accent: usePlate ? style.color : style.accent,
+          alpha: indexProgress,
+          align: 'right',
+        },
+      );
+    }
+  } finally {
+    ctx.restore();
   }
 
   endFrame(ctx);

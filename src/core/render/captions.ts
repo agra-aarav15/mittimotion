@@ -8,7 +8,7 @@
  */
 import type { FrameSize } from '../renderer';
 import type { CaptionCue, CaptionStyle, CaptionWord, Clip, Project } from '../types';
-import { clamp01 } from '../util';
+import { clamp, clamp01 } from '../util';
 import { projectScale, type Rect } from './geometry';
 // Pure geometry: the AI layer owns the platform chrome table and the caption
 // ladder, and the renderer is the only thing that knows the output canvas.
@@ -28,6 +28,20 @@ interface CaptionToken {
   text: string;
   width: number;
   active: boolean;
+  /** timeline seconds the word starts / ends (from real word anchors when present) */
+  start: number;
+  end: number;
+  /** sequential index for stagger fallback */
+  order: number;
+}
+
+/** EaseOutBack pop for the active caption word: 1 -> ~1.14 -> 1. */
+export function wordPopScale(elapsedSec: number, introSec = 0.18, amount = 0.14): number {
+  const p = clamp01(elapsedSec / Math.max(0.01, introSec));
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  const eased = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+  return 1 + amount * clamp(eased - 1, -0.2, 1.25) * (1 - p * 0.15);
 }
 
 interface CaptionLine {
@@ -107,27 +121,33 @@ function buildCaptionLines(
   const forceUpper = style.uppercase || style.preset === 'hormozi';
   const uppercase = (text: string): string => (forceUpper ? text.toUpperCase() : text);
 
-  const isAnimatedWordPreset =
-    style.preset === 'hormozi' || style.preset === 'bounce' || style.preset === 'karaoke';
-  const words = isAnimatedWordPreset
-    ? resolveCueWords(cue)
-    : style.highlightColor && cue.words && cue.words.length > 0
-      ? cue.words
-      : null;
+  // Word-level reveal works from real word anchors for every preset; cues
+  // without word timings get a deterministic even split so nothing stalls.
+  const words = resolveCueWords(cue);
 
   const tokens: CaptionToken[] = words
-    ? words.map((word) => {
+    ? words.map((word, index) => {
         const text = uppercase(word.text);
         return {
           text,
           width: measure(ctx, text),
           active: time >= word.start && time < word.end,
+          start: word.start,
+          end: word.end,
+          order: index,
         };
       })
     : uppercase(cue.text)
         .split(/\s+/)
         .filter((word) => word.length > 0)
-        .map((text) => ({ text, width: measure(ctx, text), active: false }));
+        .map((text, index, all) => ({
+          text,
+          width: measure(ctx, text),
+          active: false,
+          start: cue.start + ((cue.end - cue.start) * index) / Math.max(1, all.length),
+          end: cue.start + ((cue.end - cue.start) * (index + 1)) / Math.max(1, all.length),
+          order: index,
+        }));
 
   const lines: CaptionLine[] = [];
   let current: CaptionToken[] = [];
@@ -396,9 +416,26 @@ export function drawCaptionClip(
               drawOutlinedText(ctx, token.text, x, y, layout.fontSizePx, style.color);
             }
           } else {
-            ctx.fillStyle =
-              token.active && style.highlightColor ? style.highlightColor : style.color;
-            ctx.fillText(token.text, x, y);
+            // Studio word reveal: active word pops with an overshoot, spoken
+            // words settle dimmer, upcoming words stay dim until their anchor.
+            const revealed = time >= token.start;
+            const popScale = token.active ? wordPopScale(time - token.start) : revealed ? 1 : 0.94;
+            const alpha = token.active ? 1 : revealed ? 0.72 : 0.36;
+            const cx = x + token.width / 2;
+            ctx.save();
+            try {
+              ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * alpha);
+              if (popScale !== 1) {
+                ctx.translate(cx, y);
+                ctx.scale(popScale, popScale);
+                ctx.translate(-cx, -y);
+              }
+              ctx.fillStyle =
+                token.active && style.highlightColor ? style.highlightColor : style.color;
+              ctx.fillText(token.text, x, y);
+            } finally {
+              ctx.restore();
+            }
           }
         }
         x += token.width + (tokenIndex < line.tokens.length - 1 ? layout.spaceWidth : 0);

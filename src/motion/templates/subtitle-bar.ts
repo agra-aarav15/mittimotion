@@ -5,7 +5,7 @@
  */
 import type { MotionInstance } from '../../core/types';
 import type { MotionParam, MotionSize, MotionTemplate } from '../types';
-import { clamp } from '../anim';
+import { clamp, clamp01 } from '../anim';
 import {
   drawPlate,
   drawRevealParagraph,
@@ -30,8 +30,13 @@ import {
   drawPlateWipe,
   endFrame,
   motionFrame,
-  stageProgress,
 } from './helpers';
+import {
+  childEnter,
+  drawSoftPlateShadow,
+  exitAccelerate,
+  springEnter,
+} from '../craft';
 
 const PARAMS: MotionParam[] = [
   textParam('text', 'Caption', 'We shot the whole thing in one afternoon.'),
@@ -88,85 +93,114 @@ function draw(
   const plateRect = { x: plateX, y: plateY, width: plateWidth, height: plateHeight };
   const textTop = plateY + pad * 0.66 + speakerHeight;
 
-  beginFrame(ctx, frame, {
-    y: (position === 'bottom' ? 26 : position === 'top' ? -26 : 12) * scale,
-  });
+  beginFrame(ctx, frame, {});
+  ctx.translate(-size.width / 2, -size.height / 2);
 
-  // speaker tag row sits outside the plate, on the side with more free space
-  const metaAbove = position !== 'top';
-  const metaY = metaAbove ? plateY - types.micro * 1.15 : plateY + plateHeight + types.micro * 1.45;
-  const speakerAlpha = stageProgress(localTime, 0.02, 0.3);
-  if (speaker) {
-    const speakerText = truncateText(ctx, speaker, plateWidth * 0.6, {
-      size: types.micro,
-      weight: 500,
-      family: FONT_MONO,
-    });
-    const speakerWidth = drawTrackedText(ctx, speakerText, plateX, metaY, {
-      size: types.micro,
-      weight: 500,
+  const exit = exitAccelerate(localTime, duration, 0.28);
+  const master = springEnter(localTime, 0, 0.5, { stiffness: 190, damping: 17 });
+  const children = 4;
+  const plateSpring = childEnter(localTime, 0, children, { stepMs: 75, duration: 0.46, hero: true });
+  const speakerAlpha = clamp01(childEnter(localTime, 1, children, { stepMs: 75, duration: 0.4 }));
+  const copyProgress = clamp01(childEnter(localTime, 2, children, { stepMs: 75, duration: 0.48 }));
+  const ruleProgress = clamp01(childEnter(localTime, 3, children, { stepMs: 75, duration: 0.42 }));
+
+  ctx.save();
+  try {
+    ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * clamp01(master * 1.3) * (1 - exit));
+    const dir = position === 'bottom' ? 1 : position === 'top' ? -1 : 0.45;
+    const seconds = Math.max(0, localTime);
+    const ambientX = Math.sin(seconds * 1.2 + 0.4) * 3 * scale;
+    const ambientY = Math.sin(seconds * 1.55) * 3 * scale;
+    ctx.translate(
+      (1 - clamp01(master)) * 14 * scale + ambientX,
+      ((1 - clamp01(master)) * 24 + exit * 20) * scale * dir + ambientY,
+    );
+
+    // speaker tag row sits outside the plate, on the side with more free space
+    const metaAbove = position !== 'top';
+    const metaY = metaAbove ? plateY - types.micro * 1.15 : plateY + plateHeight + types.micro * 1.45;
+    if (speaker) {
+      const speakerText = truncateText(ctx, speaker, plateWidth * 0.6, {
+        size: types.micro,
+        weight: 500,
+        family: FONT_MONO,
+      });
+      const speakerWidth = drawTrackedText(ctx, speakerText, plateX, metaY, {
+        size: types.micro,
+        weight: 500,
+        family: FONT_MONO,
+        color: style.color,
+        alpha: 0.7 * speakerAlpha,
+        tracking: types.micro * 0.18,
+        uppercase: true,
+      });
+      drawRuleReveal(
+        ctx,
+        plateX + speakerWidth + types.small * 0.7,
+        metaY - types.micro * 0.28,
+        Math.max(1, plateWidth - speakerWidth - types.small * 0.7 - types.mono * 1.6),
+        speakerAlpha,
+        { color: style.color, width: Math.max(1, types.hairline * 0.8), alpha: 0.3, from: 'left' },
+      );
+    }
+    drawText(ctx, 'CC', plateX + plateWidth, metaY, {
+      size: types.micro * 0.86,
+      weight: 600,
       family: FONT_MONO,
       color: style.color,
-      alpha: 0.7 * speakerAlpha,
-      tracking: types.micro * 0.18,
-      uppercase: true,
+      align: 'right',
+      alpha: 0.5 * speakerAlpha,
     });
-    drawRuleReveal(
-      ctx,
-      plateX + speakerWidth + types.small * 0.7,
-      metaY - types.micro * 0.28,
-      Math.max(1, plateWidth - speakerWidth - types.small * 0.7 - types.mono * 1.6),
-      stageProgress(localTime, 0.08, 0.36),
-      { color: style.color, width: Math.max(1, types.hairline * 0.8), alpha: 0.3, from: 'left' },
-    );
-  }
-  drawText(ctx, 'CC', plateX + plateWidth, metaY, {
-    size: types.micro * 0.86,
-    weight: 600,
-    family: FONT_MONO,
-    color: style.color,
-    align: 'right',
-    alpha: 0.5 * speakerAlpha,
-  });
 
-  // plate: solid ink behind the caption
-  if (usePlate) {
-    drawPlateWipe(
-      ctx,
-      plateRect,
-      style.accent,
-      stageProgress(localTime, 0.04, 0.34),
-      position === 'bottom' ? 'up' : 'down',
-      0.92,
-    );
-  }
+    // plate: solid ink behind the caption, springing up with a soft shadow
+    if (usePlate) {
+      if (plateSpring > 0) {
+        drawSoftPlateShadow(ctx, plateRect, 4 * scale, {
+          spread: 14 * scale,
+          offsetY: 8 * scale,
+          alpha: 0.28 * clamp01(plateSpring),
+          layers: 3,
+        });
+      }
+      drawPlateWipe(
+        ctx,
+        plateRect,
+        style.accent,
+        clamp01(plateSpring),
+        position === 'bottom' ? 'up' : 'down',
+        0.92,
+      );
+    }
 
-  // caption copy
-  drawRevealParagraph(ctx, text, plateX + plateWidth / 2, textTop, {
-    maxWidth: textMaxWidth,
-    font: { size: textLayout.size, weight: 480 },
-    color: style.color,
-    align: 'center',
-    lineHeight: textLayout.lineHeight,
-    progress: stageProgress(localTime, 0.12, 0.42),
-    reveal: 'rise',
-    uppercase,
-    alpha: usePlate ? 0.97 : 1,
-  });
+    // caption copy rises with a stagger inside the plate
+    drawRevealParagraph(ctx, text, plateX + plateWidth / 2, textTop + (1 - copyProgress) * types.small * 0.5, {
+      maxWidth: textMaxWidth,
+      font: { size: textLayout.size, weight: 480 },
+      color: style.color,
+      align: 'center',
+      lineHeight: textLayout.lineHeight,
+      progress: copyProgress,
+      reveal: 'rise',
+      uppercase,
+      alpha: (usePlate ? 0.97 : 1) * clamp01(copyProgress * 1.5),
+    });
 
-  // thin type-colour rule under the plate, inset from both ends
-  if (!usePlate) {
-    drawPlate(
-      ctx,
-      {
-        x: plateX,
-        y: plateY + plateHeight,
-        width: plateWidth * stageProgress(localTime, 0.2, 0.4),
-        height: Math.max(1, types.hairline),
-      },
-      style.color,
-      0.7,
-    );
+    // thin type-colour rule under the plate, inset from both ends
+    if (!usePlate) {
+      drawPlate(
+        ctx,
+        {
+          x: plateX,
+          y: plateY + plateHeight,
+          width: plateWidth * ruleProgress,
+          height: Math.max(1, types.hairline),
+        },
+        style.color,
+        0.7,
+      );
+    }
+  } finally {
+    ctx.restore();
   }
 
   endFrame(ctx);

@@ -275,14 +275,15 @@ export class CanvasFrameRenderer implements FrameRenderer {
 
       // A blurred transition needs its own layer, because ctx.filter applies to
       // the content draw, not to the frame that is already there.
-      const wantsLayer = needsLayer(clip) || effect.blur > 0.5;
+      const wantsLayer = needsLayer(clip) || effect.blur > 0.5 || (effect.panBlur ?? 0) > 0.5;
       let bounds: Rect | null = null;
       if (wantsLayer) {
         const layer = this.acquireLayer(host, input, state);
         if (layer) {
           try {
             this.drawContent(layer.ctx, clip, time, localTime, input, effect, state);
-            if (effect.blur > 0.5) applyBlurLayer(layer.ctx, size, effect.blur);
+            if ((effect.panBlur ?? 0) > 0.5) applyPanBlur(layer.ctx, size, effect.panBlur ?? 0);
+            else if (effect.blur > 0.5) applyBlurLayer(layer.ctx, size, effect.blur);
             ctx.filter = 'none';
             // Per-clip blend modes composite the finished layer onto what is
             // underneath it; the content itself is always drawn source-over.
@@ -572,15 +573,31 @@ export class CanvasFrameRenderer implements FrameRenderer {
         ctx.translate(-centreX, -centreY);
       }
       // The opaque card for a hard transition lives inside the panel's region,
-      // so it never paints over the other panel.
-      const plate = panelPlate(effect, background);
+      // so it never paints over the other panel. Overlay clips (motion, text,
+      // caption) are transparent by nature: they must composite over the lower
+      // tracks instead of painting a solid plate that hides them.
+      const opaqueContent = clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'shape';
+      const plate = opaqueContent ? panelPlate(effect, background) : null;
       if (plate) {
         ctx.globalAlpha = 1;
         ctx.fillStyle = plate;
         ctx.fillRect(0, 0, size.width, size.height);
       }
+      // A panel sampled at the cut sits on the outgoing clip's end (exit alpha 0)
+      // or the incoming clip's first frame (enter alpha 0). Hold motion overlays
+      // inside their visible window during a whip so both scenes show content.
+      let panelLocalTime = localTime;
+      if (
+        clip.kind === 'motion' &&
+        (effect.type === 'whip-pan-left' || effect.type === 'whip-pan-right')
+      ) {
+        const edge = clamp(clip.duration * 0.3, 0.14, 0.55);
+        const visibleStart = Math.min(clip.duration, edge + 0.02);
+        const visibleEnd = Math.max(visibleStart, clip.duration - edge - 0.02);
+        panelLocalTime = clamp(localTime, visibleStart, visibleEnd);
+      }
       ctx.globalAlpha = alpha;
-      this.drawContentDirect(ctx, clip, sampleTime, localTime, input, effect, state);
+      this.drawContentDirect(ctx, clip, sampleTime, panelLocalTime, input, effect, state);
       // Clip-local passes (chroma, mask, grade, effects) run in layer space,
       // not through the panel transform.
       ctx.save();
@@ -590,7 +607,8 @@ export class CanvasFrameRenderer implements FrameRenderer {
       } finally {
         ctx.restore();
       }
-      if (effect.blur > 0.5) applyBlurLayer(ctx, size, effect.blur);
+      if ((effect.panBlur ?? 0) > 0.5) applyPanBlur(ctx, size, effect.panBlur ?? 0);
+      else if (effect.blur > 0.5) applyBlurLayer(ctx, size, effect.blur);
       if (effect.overlay && effect.overlay.alpha > 0) {
         ctx.save();
         try {
@@ -840,6 +858,47 @@ function applyBlurLayer(ctx: CanvasRenderingContext2D, size: FrameSize, radius: 
     scratch.filter = `blur(${radius.toFixed(2)}px)`;
     scratch.drawImage(ctx.canvas as unknown as CanvasImageSource, 0, 0, size.width, size.height);
     scratch.filter = 'none';
+    ctx.save();
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'copy';
+      ctx.filter = 'none';
+      ctx.drawImage(layer.canvas as unknown as CanvasImageSource, 0, 0, size.width, size.height);
+    } finally {
+      ctx.restore();
+    }
+  } finally {
+    releaseScratch(host, layer);
+  }
+}
+
+/**
+ * Horizontal motion smear for whip pans: keeps the opaque plate as the base
+ * and adds weighted left/right trail copies, so the panel never loses alpha
+ * and no background gap opens at the seam.
+ */
+function applyPanBlur(ctx: CanvasRenderingContext2D, size: FrameSize, radius: number): void {
+  if (radius <= 0.5) return;
+  const host = ctx as unknown as ScratchContext;
+  const layer = acquireScratch(host, size.width, size.height);
+  if (!layer) return;
+  try {
+    const scratch = layer.ctx as unknown as ScratchContext;
+    scratch.setTransform(1, 0, 0, 1, 0, 0);
+    scratch.globalAlpha = 1;
+    scratch.globalCompositeOperation = 'source-over';
+    scratch.filter = 'none';
+    scratch.clearRect(0, 0, size.width, size.height);
+    scratch.drawImage(ctx.canvas as unknown as CanvasImageSource, 0, 0, size.width, size.height);
+    const taps = 2;
+    for (let tap = 1; tap <= taps; tap += 1) {
+      const dx = (radius * tap) / taps;
+      scratch.globalAlpha = 0.22 * (1 - tap / (taps + 1));
+      scratch.drawImage(ctx.canvas as unknown as CanvasImageSource, dx, 0, size.width, size.height);
+      scratch.drawImage(ctx.canvas as unknown as CanvasImageSource, -dx, 0, size.width, size.height);
+    }
+    scratch.globalAlpha = 1;
     ctx.save();
     try {
       ctx.setTransform(1, 0, 0, 1, 0, 0);

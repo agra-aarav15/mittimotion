@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import {
+  childEnter,
+  drawDepthBackdrop,
+  exitAccelerate,
+  hasBeatSyncedCuts,
+  planBeatCuts,
+  signatureCutIndex,
+  springEnter,
+  staggerDelay,
+  transitionForCut,
+  wordRevealStates,
+} from '../craft';
+class GradientStub {
+  stops: Array<[number, string]> = [];
+  addColorStop(offset: number, color: string): void {
+    this.stops.push([offset, color]);
+  }
+}
+
+class DepthCtx {
+  ops: Array<{ op: string; args: unknown[] }> = [];
+  globalAlpha = 1;
+  fillStyle: unknown = '#000';
+  strokeStyle: unknown = '#000';
+  lineWidth = 1;
+  save(): void { this.ops.push({ op: 'save', args: [] }); }
+  restore(): void { this.ops.push({ op: 'restore', args: [] }); }
+  fillRect(...args: unknown[]): void { this.ops.push({ op: 'fillRect', args }); }
+  beginPath(): void { this.ops.push({ op: 'beginPath', args: [] }); }
+  moveTo(...args: unknown[]): void { this.ops.push({ op: 'moveTo', args }); }
+  lineTo(...args: unknown[]): void { this.ops.push({ op: 'lineTo', args }); }
+  stroke(): void { this.ops.push({ op: 'stroke', args: [] }); }
+  createLinearGradient(): GradientStub { return new GradientStub(); }
+  createRadialGradient(): GradientStub { return new GradientStub(); }
+}
+
+describe('studio motion primitives', () => {
+  it('hero spring overshoots past 1 and settles back to 1', () => {
+    const samples = [0.25, 0.4, 0.55, 0.8, 1].map((p) => springEnter(p, 0, 1));
+    expect(Math.max(...samples)).toBeGreaterThan(1.02);
+    expect(samples[samples.length - 1]).toBeCloseTo(1, 3);
+    expect(springEnter(0, 0, 0.5)).toBe(0);
+  });
+
+  it('staggers children 60-90 ms apart and caps the spread', () => {
+    expect(staggerDelay(1, 4, 75) - staggerDelay(0, 4, 75)).toBeCloseTo(0.075, 6);
+    expect(staggerDelay(1, 5, 70) - staggerDelay(0, 5, 70)).toBeCloseTo(0.07, 6);
+    // ten children still finish within ~700 ms
+    expect(staggerDelay(9, 10, 80)).toBeLessThanOrEqual(0.7 + 1e-9);
+    // a late child is still behind the hero
+    expect(childEnter(0.1, 2, 4)).toBeLessThan(childEnter(0.1, 0, 4));
+    expect(childEnter(1.2, 2, 4)).toBeCloseTo(1, 3);
+  });
+
+  it('exits accelerate out and finish at the clip end', () => {
+    expect(exitAccelerate(0.5, 4, 0.3)).toBe(0);
+    const early = exitAccelerate(3.82, 4, 0.3);
+    const mid = exitAccelerate(3.9, 4, 0.3);
+    expect(mid - early).toBeGreaterThan(early);
+    expect(exitAccelerate(4, 4, 0.3)).toBeCloseTo(1, 5);
+  });
+
+  it('draws three-depth backdrop layers and a word reveal with active pop', () => {
+    const ctx = new DepthCtx();
+    drawDepthBackdrop(ctx as unknown as CanvasRenderingContext2D, { width: 640, height: 360 }, {
+      progress: 0.4,
+      accent: '#ff6a1a',
+    });
+    // gradient base, radial glow and grid strokes
+    expect(ctx.ops.filter((entry) => entry.op === 'fillRect').length).toBeGreaterThanOrEqual(2);
+    expect(ctx.ops.some((entry) => entry.op === 'stroke')).toBe(true);
+
+    const states = wordRevealStates(
+      [
+        { start: 0, text: 'THIS' },
+        { start: 0.5, text: 'IS' },
+        { start: 1.0, text: 'THE' },
+      ],
+      0.56,
+    );
+    expect(states[1].active).toBe(true);
+    expect(states[0].active).toBe(false);
+    expect(states[0].alpha).toBeLessThan(1);
+    expect(states[2].revealed).toBe(false);
+    expect(states[2].alpha).toBeLessThan(states[0].alpha);
+    expect(states[1].scale).toBeGreaterThan(0.95);
+  });
+
+  it('plans scene cuts on real beat onsets, not a fixed grid', () => {
+    const beats = [0.58, 1.17, 1.9, 2.54, 3.13];
+    const cuts = planBeatCuts(beats, 4, { maxScenes: 3, minSceneDuration: 0.5 });
+    expect(cuts).toHaveLength(2);
+    for (const cut of cuts) expect(beats).toContain(cut);
+    expect(planBeatCuts([], 4)).toEqual([]);
+    const project = {
+      clips: [
+        { start: 0, kind: 'video' },
+        { start: cuts[0], kind: 'video' },
+        { start: cuts[1], kind: 'video' },
+      ],
+    } as never;
+    expect(hasBeatSyncedCuts(project, beats)).toBe(true);
+    expect(hasBeatSyncedCuts({ clips: [{ start: 0, kind: 'video' }, { start: 1.333, kind: 'video' }] } as never, beats)).toBe(
+      false,
+    );
+  });
+
+  it('uses the signature whip-pan on only one cut', () => {
+    expect(signatureCutIndex(0)).toBe(-1);
+    const transitions = [0, 1, 2].map((index) => transitionForCut(index, 3));
+    const signature = transitions.filter((transition) => transition.type !== 'cut');
+    expect(signature).toHaveLength(1);
+    expect(signature[0].type).toBe('whip-pan-left');
+    expect(signature[0].duration).toBeGreaterThan(0.15);
+    expect(transitions.filter((transition) => transition.type === 'cut')).toHaveLength(2);
+  });
+});
