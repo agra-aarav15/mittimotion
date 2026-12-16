@@ -23,6 +23,7 @@ export function createMotionDrawer(): MotionDrawer {
       size,
       duration?: number,
       media?: CanvasImageSource | null,
+      words?: readonly import('../core/renderer').MotionWord[],
     ): void {
       const template = getMotionTemplate(instance.templateId);
       if (!template) return;
@@ -30,7 +31,7 @@ export function createMotionDrawer(): MotionDrawer {
       ctx.save();
       try {
         // `media` reaches every template; only the ones that accept it draw it
-        template.draw(ctx, instance, localTime, total, size, media);
+        template.draw(ctx, instance, localTime, total, size, media, words);
       } finally {
         ctx.restore();
       }

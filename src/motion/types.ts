@@ -3,6 +3,7 @@
  * Owned by motion-graphics (src/motion). The compositor calls MotionDrawer.
  */
 import type { EaseName, MotionInstance } from '../core/types';
+import type { MotionWord } from '../core/renderer';
 
 export type MotionCategory =
   | 'title'
@@ -56,6 +57,8 @@ export interface MotionTemplate {
     duration: number,
     size: MotionSize,
     media?: CanvasImageSource | null,
+    /** transcript word timings for word-anchored cues; optional */
+    words?: readonly MotionWord[],
   ): void;
 }
 

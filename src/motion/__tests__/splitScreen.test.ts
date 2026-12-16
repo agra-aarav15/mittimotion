@@ -318,6 +318,92 @@ describe('split-screen through the compositor', () => {
       teardown();
     }
   });
+
+  it('resolves word anchors from the project transcript on the real render path', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      // Raw template params, as the Motion panel and inspector create them:
+      // visualAt/captionAt stay strings until the draw path resolves them.
+      const params: Record<string, string | number | boolean> = {};
+      for (const param of splitScreen.params) params[param.key] = param.default;
+      params.visualAt = 'word#2';
+      params.captionAt = 'retention';
+      params.caption = 'retention holds';
+      params.scrim = false;
+      const rawInstance: MotionInstance = {
+        templateId: 'split-screen',
+        params,
+        in: 'easeOut',
+        out: 'easeIn',
+      };
+      const project = createDefaultProject('Word anchor render');
+      project.settings.width = SIZE.width;
+      project.settings.height = SIZE.height;
+      project.media = [{ ...TEST_MEDIA, width: SIZE.width, height: SIZE.height }];
+      project.clips = [
+        createClip({
+          id: 'speaker',
+          trackId: 'video',
+          kind: 'video',
+          mediaId: TEST_MEDIA.id,
+          start: 0,
+          duration: 6,
+        }),
+        createClip({
+          id: 'captions',
+          trackId: 'caption',
+          kind: 'caption',
+          start: 0,
+          duration: 6,
+          caption: {
+            cues: [
+              {
+                start: 0,
+                end: 6,
+                text: WORDS.map((word) => word.word).join(' '),
+                words: WORDS.map((word) => ({
+                  start: word.start,
+                  end: word.start + 0.3,
+                  text: word.word,
+                })),
+              },
+            ],
+          },
+        }),
+        {
+          ...DEFAULT_CLIP,
+          id: 'split',
+          trackId: 'overlay',
+          kind: 'motion',
+          motion: rawInstance,
+          start: 0,
+          duration: 6,
+          label: 'Split screen',
+        },
+      ];
+      const video = new VideoFrameSource(30);
+      const bare: Project = { ...project, clips: project.clips.filter((clip) => clip.id !== 'split') };
+      const seam = Math.round(splitScreenLayout(SIZE).seamY);
+      const before = render(project, SIZE, 0.4, video);
+      const beforeBare = render(bare, SIZE, 0.4, video);
+      const during = render(project, SIZE, 3.5, video);
+      const duringBare = render(bare, SIZE, 3.5, video);
+      // before the anchored cues (word#2 / "retention" at 1.2 s) the graphic
+      // has not drawn anything yet: the frame matches the bare timeline
+      expect(hashPixels(before)).toBe(hashPixels(beforeBare));
+      // after the anchors resolve, the graphic draws and its ink caption pill
+      // sits on the seam
+      expect(hashPixels(during)).not.toBe(hashPixels(duringBare));
+      let darkest = 255;
+      for (let x = 320; x <= 640; x += 8) {
+        const pixel = pixelAt(during, x, seam);
+        if (pixel.a > 200) darkest = Math.min(darkest, pixel.r);
+      }
+      expect(darkest).toBeLessThan(60);
+    } finally {
+      teardown();
+    }
+  });
 });
 
 /** The 9:16 output: the preset's own size, so nothing is cover-fitted twice. */

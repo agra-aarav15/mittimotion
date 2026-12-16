@@ -22,6 +22,11 @@ export interface FrameSource {
 }
 
 /** Injected motion-graphics renderer (implemented by src/motion). */
+export interface MotionWord {
+  start: number;
+  word: string;
+}
+
 export interface MotionDrawer {
   draw(
     ctx: CanvasRenderingContext2D,
@@ -32,6 +37,8 @@ export interface MotionDrawer {
     duration?: number,
     /** decoded source frame a template may draw (split-screen card); optional */
     media?: CanvasImageSource | null,
+    /** transcript word timings for word-anchored template cues; optional */
+    words?: readonly MotionWord[],
   ): void;
   has(templateId: string): boolean;
 }

@@ -20,7 +20,7 @@
  * Layer order is the timeline row order, bottom-to-top: video, overlay,
  * text/shape/motion, captions. Audio clips are not drawn.
  */
-import { clipsAtTime, clipIsActive, DEFAULT_TEXT_STYLE, trackById, TRACK_RENDER_RANK } from '../project';
+import { clipsAtTime, DEFAULT_TEXT_STYLE, trackById } from '../project';
 import { resolveNumericProp } from '../keyframes';
 import { resolveGrade } from '../types';
 import {
@@ -32,7 +32,7 @@ import {
   type CrossTransition,
   type TransitionEffect,
 } from '../transitions';
-import type { FrameRenderer, FrameSize, RenderInput } from '../renderer';
+import type { FrameRenderer, FrameSize, MotionWord, RenderInput } from '../renderer';
 import type { BlendMode, Clip, Grade, Project } from '../types';
 import { clamp, clamp01 } from '../util';
 import {
@@ -728,7 +728,16 @@ export class CanvasFrameRenderer implements FrameRenderer {
       // same seek time the media clips use, so preview, export and the test
       // canvas all pass a real frame — or null, and the template draws its design.
       const media = this.motionMediaFrame(clip, time, input);
-      input.motion.draw(ctx, instance, localTime, input.size, clip.duration, media ?? undefined);
+      const words = motionTranscriptWords(input.project);
+      input.motion.draw(
+        ctx,
+        instance,
+        localTime,
+        input.size,
+        clip.duration,
+        media ?? undefined,
+        words.length > 0 ? words : undefined,
+      );
     } finally {
       ctx.restore();
     }
@@ -882,6 +891,20 @@ function panelPlate(effect: TransitionEffect, background: string): string | null
   return background;
 }
 
+/** Transcript words from every caption clip, for word-anchored motion cues. */
+function motionTranscriptWords(project: Project): MotionWord[] {
+  const words: MotionWord[] = [];
+  for (const clip of project.clips) {
+    if (clip.kind !== 'caption' || !clip.caption) continue;
+    for (const cue of clip.caption.cues) {
+      for (const word of cue.words ?? []) {
+        if (Number.isFinite(word.start) && word.text) words.push({ start: word.start, word: word.text });
+      }
+    }
+  }
+  return words.sort((a, b) => a.start - b.start);
+}
+
 /**
  * The picture a motion clip borrows: the topmost video/image clip under it, or
  * — when the overlay sits on its own track above the picture — the topmost
@@ -889,24 +912,19 @@ function panelPlate(effect: TransitionEffect, background: string): string | null
  * rule clipsAtTime uses, so the choice never disagrees with the frame.
  */
 function underlyingMediaClip(clip: Clip, project: Project, time: number): Clip | null {
-  const self = trackById(project, clip.trackId);
-  if (!self) return null;
-  const rank = TRACK_RENDER_RANK[self.kind];
-  const pictures = project.clips.filter(
-    (item) =>
-      item.id !== clip.id &&
-      (item.kind === 'video' || item.kind === 'image') &&
-      clipIsActive(item, time),
-  );
-  // a picture drawn before this graphic, nearest to it in the paint order
-  const below = pictures.filter((item) => {
-    const track = trackById(project, item.trackId);
-    return track ? TRACK_RENDER_RANK[track.kind] < rank : false;
-  });
-  if (below.length > 0) return below.sort((a, b) => b.start - a.start)[0];
+  const ordered = clipsAtTime(project, time);
+  const selfIndex = ordered.findIndex((item) => item.id === clip.id);
+  const isPicture = (item: Clip): boolean =>
+    item.id !== clip.id && (item.kind === 'video' || item.kind === 'image');
+  // nearest picture below this graphic in paint order
+  for (let index = selfIndex - 1; selfIndex > 0 && index >= 0; index -= 1) {
+    if (isPicture(ordered[index])) return ordered[index];
+  }
   // an overlay above every picture track still borrows the topmost picture
-  const any = [...pictures].sort((a, b) => b.start - a.start);
-  return any[0] ?? null;
+  for (let index = ordered.length - 1; index >= 0; index -= 1) {
+    if (isPicture(ordered[index])) return ordered[index];
+  }
+  return null;
 }
 
 /** Pre-blend a colour overlay into a solid plate colour. */

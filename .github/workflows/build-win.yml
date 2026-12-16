@@ -43,7 +43,7 @@ jobs:
         run: pnpm build:web
 
       - name: Package Windows (NSIS installer + portable exe)
-        run: npx electron-builder --win --publish never
+        run: pnpm exec electron-builder --win --publish never
         env:
           # No code signing certificate in CI: produce unsigned artifacts honestly.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

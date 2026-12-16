@@ -6,19 +6,22 @@
  * ------------------------------------------------------------------------- */
 
 .launch {
-  min-height: 100%;
-  /* The real visual viewport on Android Chrome, where 100% is the layout
-     viewport and the URL bar eats the difference. */
-  min-height: 100dvh;
+  height: 100%;
   width: 100%;
   max-width: 100%;
   overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
   background: var(--surface-1);
   color: var(--fg);
   display: flex;
   flex-direction: column;
+}
+
+.launch:focus {
+  outline: none;
 }
 
 /* ------------------------------- top bar --------------------------------- */

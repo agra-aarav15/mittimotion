@@ -7,9 +7,7 @@
  * MittiMotion's stacked-pair clip layout. On the seam: an ink caption pill whose
  * words brighten one by one.
  *
- * The template cannot read timeline media (the `MotionTemplate.draw` contract
- * only receives the canvas, params, time and size), so the visual is a designed
- * mock rather than a live screen capture. The speaker eye line is solved by
+ * The speaker eye line is solved by
  * `splitScreenLayout().speakerVideoTop`, the same `300 - eye_y` rule as the
  * reference `skills/split-screen/build.py`, scaled for the chosen preset. Use
  * that value as the speaker clip's Y offset so the eyes sit `eyeLead` below the
@@ -290,13 +288,12 @@ const PARAMS: MotionParam[] = [
   accentParam(),
 ];
 
-/** Seconds for a cue that may be a number or a built-in `word#N` anchor. */
-function cueTime(value: string, fallback: number): number {
+/** Seconds for a cue that may be a number or a word anchor. */
+function cueTime(value: string, fallback: number, words: readonly SplitScreenWord[]): number {
   const trimmed = value.trim();
   if (!trimmed) return fallback;
-  const numeric = Number(trimmed);
-  if (Number.isFinite(numeric)) return Math.max(0, numeric);
-  return fallback;
+  const resolved = resolveWordAnchor(trimmed, words);
+  return resolved === null ? fallback : Math.max(0, resolved);
 }
 
 /** Comma-separated relative word times; empty when the builder gave none. */
@@ -866,6 +863,7 @@ function draw(
   duration: number,
   size: MotionSize,
   media?: CanvasImageSource | null,
+  words: readonly SplitScreenWord[] = [],
 ): void {
   // no size to cover-fit into, or a frame without pixels: draw the design card
   if (!hasPixels(media, size)) media = null;
@@ -877,9 +875,10 @@ function draw(
   const kind = p.select('kind', ['slide', 'doc', 'screenshot'], 'slide') as SplitScreenKind;
   const scrim = p.bool('scrim', true);
   const guide = p.bool('guide', false);
-  const visualAt = cueTime(p.text('visualAt'), 0);
-  const captionAt = cueTime(p.text('captionAt'), 0.25);
-  const captionTimes = parseTimes(p.text('__captionTimes'));
+  const visualAt = cueTime(p.text('visualAt'), 0, words);
+  const captionAt = cueTime(p.text('captionAt'), 0.25, words);
+  const storedTimes = parseTimes(p.text('__captionTimes'));
+  const captionTimes = storedTimes.length > 0 ? storedTimes : captionWordTimes(p.text('caption'), words, captionAt);
 
   beginFrame(ctx, frame);
   // templates draw in canvas-local top-left coordinates

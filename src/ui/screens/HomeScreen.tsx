@@ -6,7 +6,7 @@
  * a compositor frame when clips exist, a clean aspect outline when empty. No
  * sample projects, no mock rows, no fabricated thumbnails.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '@/ui/primitives';
 import { shortcutHint } from '@/ui/shell/ScreenChrome';
 import { IconFilm, IconImport, IconKey, IconPlus, IconWand } from '@/ui/icons';
@@ -61,6 +61,7 @@ export default function HomeScreen({
   onOpenProjectFile,
 }: HomeScreenProps) {
   const { toast } = useToast();
+  const launchRef = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState<LaunchAspect>('landscape');
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -68,6 +69,11 @@ export default function HomeScreen({
   const [projects, setProjects] = useState<Project[]>(() => listProjects());
   const refresh = useCallback(() => setProjects(listProjects()), []);
   useEffect(() => refresh(), [refresh]);
+  // The launcher is its own scroll container (body stays overflow:hidden for
+  // the editor); focus it on mount so the keyboard can scroll it immediately.
+  useEffect(() => {
+    launchRef.current?.focus({ preventScroll: true });
+  }, []);
   // The library is written from several places (import flush, autosave, delete),
   // so follow its event instead of trusting a single snapshot in time.
   useEffect(() => {
@@ -173,7 +179,7 @@ export default function HomeScreen({
   );
 
   return (
-    <div className="launch">
+    <div className="launch" ref={launchRef} tabIndex={-1}>
       <header className="launch__bar">
         <span className="launch__brand">
           <BrandMark size="lg" animated />
