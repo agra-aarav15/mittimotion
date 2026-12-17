@@ -29,6 +29,7 @@ import type {
   MasterPacing,
 } from './types';
 import { MASTER_STYLES } from './types';
+import { planBeatCuts, transitionForCut } from '../../motion/craft';
 
 function round2(v: number): number {
   return Math.round(v * 100) / 100;
@@ -44,6 +45,40 @@ const PACING_BOUNDS: Record<MasterPacing, [number, number]> = {
   dynamic: [1.8, 3.4],
   hyper: [0.6, 1.6],
 };
+
+/**
+ * Plan cut times from detected beats with the shared beat planner. When no
+ * beat qualifies (or none were detected) fall back to even pacing inside the
+ * style's bounds, never random lengths.
+ */
+function planSceneCuts(
+  beats: readonly number[],
+  duration: number,
+  minCut: number,
+  maxCut: number,
+): number[] {
+  if (!Number.isFinite(duration) || duration <= 0) return [];
+  const nominal = (minCut + maxCut) / 2;
+  const maxScenes = Math.max(1, Math.round(duration / nominal));
+  const beatCuts = planBeatCuts(beats, duration, { maxScenes, minSceneDuration: minCut });
+  if (beatCuts.length > 0) return beatCuts;
+  if (maxScenes <= 1) return [];
+  return Array.from({ length: maxScenes - 1 }, (_, index) =>
+    round3((duration * (index + 1)) / maxScenes),
+  ).filter((cut, index, cuts) => cut > 0 && cut < duration && (index === 0 || cut > cuts[index - 1]));
+}
+
+function sceneDurations(cuts: readonly number[], duration: number): number[] {
+  const durations: number[] = [];
+  let previous = 0;
+  for (const cut of cuts) {
+    const clamped = Math.min(duration, Math.max(previous, cut));
+    if (clamped > previous) durations.push(clamped - previous);
+    previous = clamped;
+  }
+  if (duration > previous) durations.push(duration - previous);
+  return durations;
+}
 
 /**
  * Nominal source length for a still image, in seconds. A still has no intrinsic
@@ -170,18 +205,15 @@ export function buildMasterFilmGrammarPlan(
     techniques.push('Dynamic punch-in zooms (1.25x scale pops on drops)');
     techniques.push('High-velocity whip and zoom-in transitions');
 
-    // Build cuts synced to beats
+    // Build cuts synced to beats via the shared beat planner.
     let lastSourceOffset = 0;
+    const plannedCuts = planSceneCuts(beats, targetDuration, minCut, maxCut);
+    const durations = sceneDurations(plannedCuts, targetDuration);
+    const cutCount = durations.length - 1;
 
-    while (currentTimelineTime < targetDuration - 0.5) {
+    for (let sceneIndex = 0; sceneIndex < durations.length; sceneIndex += 1) {
       const source = sources[videoAssetIndex % sources.length];
-      const nominalCut = minCut + Math.random() * (maxCut - minCut);
-
-      // Find nearest beat ahead of currentTimelineTime + nominalCut
-      const targetTime = currentTimelineTime + nominalCut;
-      const nearestBeat = beats.find((b) => Math.abs(b - targetTime) <= 0.22);
-      const cutDuration = nearestBeat ? Math.max(0.6, nearestBeat - currentTimelineTime) : nominalCut;
-      const actualDuration = Math.min(cutDuration, targetDuration - currentTimelineTime);
+      const actualDuration = durations[sceneIndex];
 
       if (actualDuration < 0.3) break;
 
@@ -195,12 +227,11 @@ export function buildMasterFilmGrammarPlan(
         ? { x: 0, y: -25, scale: 1.25, rotation: 0 }
         : { x: 0, y: 0, scale: 1.0, rotation: 0 };
 
-      // Transition selection
+      // Signature transition from the shared craft helper: one whip pan, else a hard cut.
       let transitionIn: Transition | null = null;
-      if (cutIndex > 0) {
-        const transTypes: Array<Transition['type']> = ['zoom-in', 'wipe-right', 'slide-up', 'fade'];
-        const chosen = transTypes[cutIndex % transTypes.length];
-        transitionIn = { type: chosen, duration: Math.min(0.35, actualDuration * 0.4) };
+      if (sceneIndex > 0) {
+        const planned = transitionForCut(sceneIndex - 1, cutCount);
+        transitionIn = planned.type === 'cut' ? null : planned;
       }
 
       const clipOp: AddClipOp = {
@@ -308,12 +339,13 @@ export function buildMasterFilmGrammarPlan(
     techniques.push('Atmospheric cross-fades & dip-to-black');
 
     let lastSourceOffset = 0;
+    const plannedCuts = planSceneCuts(beats, targetDuration, minCut, maxCut);
+    const durations = sceneDurations(plannedCuts, targetDuration);
 
-    while (currentTimelineTime < targetDuration - 1.0) {
+    for (let sceneIndex = 0; sceneIndex < durations.length; sceneIndex += 1) {
       const source = sources[videoAssetIndex % sources.length];
       // Longer takes for documentary breath
-      const cutDuration = minCut + Math.random() * (maxCut - minCut);
-      const actualDuration = Math.min(cutDuration, targetDuration - currentTimelineTime);
+      const actualDuration = Math.min(durations[sceneIndex], targetDuration - currentTimelineTime);
 
       if (actualDuration < 1.0) break;
 
@@ -430,7 +462,6 @@ export function buildMasterFilmGrammarPlan(
     techniques.push('Simulated multi-cam angle alternation (1.0x Wide vs 1.18x Punch-in)');
     techniques.push('Anti-pop audio edge smoothing (0.04s)');
 
-    let sourceTime = 0;
     const source = sources[0];
     const sourceDuration = source.duration;
 
@@ -449,11 +480,16 @@ export function buildMasterFilmGrammarPlan(
         speechChunks.push({ start: prevEnd, duration: sourceDuration - prevEnd });
       }
     } else {
-      // Chunk evenly
-      while (sourceTime < sourceDuration - 0.5 && currentTimelineTime < targetDuration) {
-        const chunkDur = minCut + Math.random() * (maxCut - minCut);
-        speechChunks.push({ start: sourceTime, duration: Math.min(chunkDur, sourceDuration - sourceTime) });
-        sourceTime += chunkDur + 0.3; // simulate cutting out small pauses
+      // Plan speech chunks on beats; without beats use even pacing in bounds.
+      const plannedDuration = Math.min(sourceDuration, targetDuration);
+      const cuts = planSceneCuts(beats, plannedDuration, minCut, maxCut);
+      let previous = 0;
+      for (const cut of cuts) {
+        if (cut > previous) speechChunks.push({ start: previous, duration: cut - previous });
+        previous = cut;
+      }
+      if (plannedDuration > previous) {
+        speechChunks.push({ start: previous, duration: plannedDuration - previous });
       }
     }
 
