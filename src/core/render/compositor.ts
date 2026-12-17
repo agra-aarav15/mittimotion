@@ -746,7 +746,7 @@ export class CanvasFrameRenderer implements FrameRenderer {
       // same seek time the media clips use, so preview, export and the test
       // canvas all pass a real frame — or null, and the template draws its design.
       const media = this.motionMediaFrame(clip, time, input);
-      const words = motionTranscriptWords(input.project);
+      const words = motionTranscriptWords(input.project, clip);
       input.motion.draw(
         ctx,
         instance,
@@ -950,8 +950,21 @@ function panelPlate(effect: TransitionEffect, background: string): string | null
   return background;
 }
 
-/** Transcript words from every caption clip, for word-anchored motion cues. */
-function motionTranscriptWords(project: Project): MotionWord[] {
+interface TranscriptWordCache {
+  /** caption clips array that produced `absolute`; a new array invalidates the cache */
+  clips: Project['clips'];
+  /** project-absolute word starts, sorted once */
+  absolute: MotionWord[];
+  /** clip-local lists keyed by the motion clip, reused across draw frames */
+  local: WeakMap<Clip, { start: number; words: MotionWord[] }>;
+}
+
+const transcriptWordCache = new WeakMap<Project, TranscriptWordCache>();
+
+/** Transcript words from every caption clip, sorted once per project transcript. */
+function transcriptWordsFor(project: Project): TranscriptWordCache {
+  const cached = transcriptWordCache.get(project);
+  if (cached && cached.clips === project.clips) return cached;
   const words: MotionWord[] = [];
   for (const clip of project.clips) {
     if (clip.kind !== 'caption' || !clip.caption) continue;
@@ -961,7 +974,28 @@ function motionTranscriptWords(project: Project): MotionWord[] {
       }
     }
   }
-  return words.sort((a, b) => a.start - b.start);
+  words.sort((a, b) => a.start - b.start);
+  const entry: TranscriptWordCache = { clips: project.clips, absolute: words, local: new WeakMap() };
+  transcriptWordCache.set(project, entry);
+  return entry;
+}
+
+/**
+ * Transcript words for a motion clip, in clip-local time. Templates compare
+ * word anchors with clip-local time, so subtract the clip's timeline start.
+ * The absolute list and each clip's shifted list are computed once and reused.
+ */
+function motionTranscriptWords(project: Project, clip: Clip): MotionWord[] {
+  const entry = transcriptWordsFor(project);
+  if (clip.start === 0) return entry.absolute;
+  const cached = entry.local.get(clip);
+  if (cached && cached.start === clip.start) return cached.words;
+  const words = entry.absolute.map((word) => ({
+    start: Math.round((word.start - clip.start) * 1e6) / 1e6,
+    word: word.word,
+  }));
+  entry.local.set(clip, { start: clip.start, words });
+  return words;
 }
 
 /**

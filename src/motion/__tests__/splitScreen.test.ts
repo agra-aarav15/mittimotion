@@ -404,6 +404,94 @@ describe('split-screen through the compositor', () => {
       teardown();
     }
   });
+
+  it('resolves word anchors in clip-local time for a split clip that starts at 4s', () => {
+    const teardown = installPixelScratchFactory();
+    try {
+      const params: Record<string, string | number | boolean> = {};
+      for (const param of splitScreen.params) params[param.key] = param.default;
+      params.visualAt = 'word#2';
+      params.captionAt = 'retention';
+      params.caption = 'retention holds';
+      params.scrim = false;
+      const rawInstance: MotionInstance = {
+        templateId: 'split-screen',
+        params,
+        in: 'easeOut',
+        out: 'easeIn',
+      };
+      const project = createDefaultProject('Shifted word anchor');
+      project.settings.width = SIZE.width;
+      project.settings.height = SIZE.height;
+      project.media = [{ ...TEST_MEDIA, width: SIZE.width, height: SIZE.height }];
+      // Timeline-absolute words: word#2 starts 0.42s into the 4s clip.
+      const shiftedWords = [
+        { start: 4.0, word: 'So' },
+        { start: 4.42, word: 'retention' },
+        { start: 4.9, word: 'holds' },
+      ];
+      project.clips = [
+        createClip({
+          id: 'speaker',
+          trackId: 'video',
+          kind: 'video',
+          mediaId: TEST_MEDIA.id,
+          start: 0,
+          duration: 8,
+        }),
+        createClip({
+          id: 'captions',
+          trackId: 'caption',
+          kind: 'caption',
+          start: 4,
+          duration: 4,
+          caption: {
+            cues: [
+              {
+                start: 4,
+                end: 8,
+                text: shiftedWords.map((word) => word.word).join(' '),
+                words: shiftedWords.map((word) => ({
+                  start: word.start,
+                  end: word.start + 0.3,
+                  text: word.word,
+                })),
+              },
+            ],
+          },
+        }),
+        {
+          ...DEFAULT_CLIP,
+          id: 'split',
+          trackId: 'overlay',
+          kind: 'motion',
+          motion: rawInstance,
+          start: 4,
+          duration: 4,
+          label: 'Split screen',
+        },
+      ];
+      const video = new VideoFrameSource(30);
+      const bare: Project = { ...project, clips: project.clips.filter((clip) => clip.id !== 'split') };
+      // Timeline 4.1s is local 0.1s, before word#2 (local 0.42s).
+      const before = render(project, SIZE, 4.1, video);
+      const beforeBare = render(bare, SIZE, 4.1, video);
+      expect(hashPixels(before)).toBe(hashPixels(beforeBare));
+      // Timeline 4.8s is local 0.8s, after word#2 (local 0.42s).
+      const during = render(project, SIZE, 4.8, video);
+      const duringBare = render(bare, SIZE, 4.8, video);
+      expect(hashPixels(during)).not.toBe(hashPixels(duringBare));
+      const seam = Math.round(splitScreenLayout(SIZE).seamY);
+      let darkest = 255;
+      for (let x = 320; x <= 640; x += 8) {
+        const pixel = pixelAt(during, x, seam);
+        if (pixel.a > 200) darkest = Math.min(darkest, pixel.r);
+      }
+      expect(darkest).toBeLessThan(60);
+    } finally {
+      teardown();
+    }
+  });
 });
 
 /** The 9:16 output: the preset's own size, so nothing is cover-fitted twice. */
