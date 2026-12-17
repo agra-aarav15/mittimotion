@@ -34,6 +34,9 @@ blob-report/
 coverage/
 *.tsbuildinfo
 
+# quality bench renders (MP4s and contact sheets)
+review/
+
 # OS / editor
 .DS_Store
 Thumbs.db
