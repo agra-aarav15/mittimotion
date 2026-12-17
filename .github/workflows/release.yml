@@ -49,7 +49,7 @@ jobs:
         run: pnpm build:web
 
       - name: Package Windows (NSIS Setup EXE + Portable EXE)
-        run: npx electron-builder --win --publish never
+        run: pnpm exec electron-builder --win --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           GH_TOKEN: ''
@@ -164,7 +164,7 @@ jobs:
           pnpm build:web
 
       - name: Package Linux (AppImage + deb)
-        run: npx electron-builder --linux AppImage deb --publish never
+        run: pnpm exec electron-builder --linux AppImage deb --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           GH_TOKEN: ''
