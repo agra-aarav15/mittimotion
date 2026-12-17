@@ -11,7 +11,7 @@
 import type { MotionInstance } from '../../core/types';
 import type { MotionParam, MotionSize, MotionTemplate } from '../types';
 import type { Rect } from '../anim';
-import { clamp, clamp01 } from '../anim';
+import { clamp, clamp01, ease } from '../anim';
 import {
   clipRect,
   drawRule,
@@ -46,7 +46,11 @@ import {
   drawDepthBackdrop,
   drawRoundedShadow,
   drawVignette,
+  entranceOffset,
   exitAccelerate,
+  exitDurationFor,
+  MOTION,
+  panelEnter,
   roundRectPath,
   springEnter,
   withColorAlpha,
@@ -171,14 +175,16 @@ function draw(
   // templates draw in top-left canvas coordinates
   ctx.translate(-size.width / 2, -size.height / 2);
 
-  const progress = duration > 0 ? clamp01(localTime / duration) : 0;
-  const exit = exitAccelerate(localTime, duration, 0.3);
+  const progress = duration > 0 ? ease('easeInOut', clamp01(localTime / duration)) : 0;
+  // The exit is sized from the panel entrance it answers, not an arbitrary 0.42.
+  const exit = exitAccelerate(localTime, duration, exitDurationFor(MOTION.panel.duration));
   const seconds = Math.max(0, localTime);
   const titleFloat = Math.sin(seconds * 1.4 + 0.4) * size.height * 0.004;
   const titleBreath = 1 + 0.005 * Math.sin(seconds * 1.15);
 
   // ---- depth layers: backdrop / mid card / foreground subject -------------
-  const subjectEnter = springEnter(localTime, 0, 0.62, { stiffness: 170, damping: 16 });
+  // Full-bleed subject is a big surface: it lands, it does not bounce.
+  const subjectEnter = panelEnter(localTime, 0);
   const subjectProgress = clamp01(subjectEnter);
 
   // layer 1 (back): gradient + drifting glow + perspective grid, plus vignette
@@ -347,14 +353,25 @@ function draw(
     }
     ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * (1 - exit));
 
+    // One rhythm for the whole block: 70 ms standard stagger, hero type keeps
+    // its small spring, everything supporting decelerates with no bounce.
     const children = 5;
-    const eyebrowEase = clamp01(childEnter(localTime, 0, children, { stepMs: 75, duration: 0.44 }));
-    const headlineProgress = clamp01(
-      childEnter(localTime, 1, children, { stepMs: 75, duration: 0.62, hero: true }),
+    const step = MOTION.stagger.standard * 1000;
+    const eyebrowEase = clamp01(childEnter(localTime, 0, children, { stepMs: step }));
+    // Hero: the raw spring is NOT clamped to 0..1 — the overshoot is the
+    // follow-through that makes the headline land instead of stopping dead.
+    const headlineProgress = childEnter(localTime, 1, children, {
+      stepMs: step,
+      duration: MOTION.hero.duration,
+      hero: true,
+    });
+    const subProgress = clamp01(childEnter(localTime, 2, children, { stepMs: step }));
+    const ruleProgress = clamp01(
+      childEnter(localTime, 3, children, { stepMs: step, duration: MOTION.micro.duration }),
     );
-    const subProgress = clamp01(childEnter(localTime, 2, children, { stepMs: 75, duration: 0.42 }));
-    const ruleProgress = clamp01(childEnter(localTime, 3, children, { stepMs: 75, duration: 0.44 }));
-    const footProgress = clamp01(childEnter(localTime, 4, children, { stepMs: 75, duration: 0.44 }));
+    const footProgress = clamp01(
+      childEnter(localTime, 4, children, { stepMs: step, duration: MOTION.micro.duration }),
+    );
 
     // vertical folio on portrait frames only — the margins are too tight on 16:9
     if (isPortrait(size)) {
@@ -401,14 +418,8 @@ function draw(
       let y = cursorY;
       for (let index = 0; index < lineCount; index += 1) {
         const line = headline.lines[index];
-        const lineProgress = clamp01(
-          springEnter(
-            localTime,
-            0.05 + (index * Math.min(75, 700 / Math.max(1, lineCount - 1))) / 1000,
-            0.58,
-            { stiffness: 190, damping: 17 },
-          ),
-        );
+        const lineDelay = 0.05 + (index * (MOTION.stagger.standard * 1000)) / 1000;
+        const lineProgress = clamp01(springEnter(localTime, lineDelay, MOTION.hero.duration));
         const lineRect: Rect = {
           x: ruleX,
           y: y - lineHeight * 0.1,
@@ -416,7 +427,11 @@ function draw(
           height: lineHeight * 1.16,
         };
         if (line && lineProgress > 0) {
-          const drawY = y + (1 - clamp01(headlineProgress)) * lineHeight * 0.32;
+          // The line rises into place and the wipe rides the same eased value,
+          // with a short anticipation dip first so the rise has an inside.
+          const lineRaw = clamp01((localTime - lineDelay) / MOTION.hero.duration);
+          const rise = entranceOffset(lineRaw, lineProgress, lineHeight * 0.32);
+          const drawY = y + rise;
           clipRect(ctx, { ...lineRect, width: Math.max(1, lineRect.width * clamp01(lineProgress * 1.35)) }, () => {
             if (index % 2 === 1) {
               drawOutlinedText(ctx, line, x, drawY, {

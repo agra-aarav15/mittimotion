@@ -54,14 +54,16 @@ export function motionFrame(
   };
 }
 
-/** Eased progress of a sub-animation starting `delay` seconds into the clip. */
+/** Eased progress of a sub-animation starting `delay` seconds into the clip.
+ * Spans are capped at 350 ms so every staged entrance stays inside the
+ * motion-design card-entrance ceiling. */
 export function stageProgress(
   localTime: number,
   delay: number,
   span: number,
   easeName: EaseName = 'easeOut',
 ): number {
-  return stage(localTime, delay, span, easeName);
+  return stage(localTime, delay, Math.min(0.35, Math.max(0.001, span)), easeName);
 }
 
 export interface EnterOptions {

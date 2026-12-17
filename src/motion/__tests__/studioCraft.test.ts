@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  anticipation,
+  captionPop,
   childEnter,
   drawDepthBackdrop,
+  entranceOffset,
   exitAccelerate,
+  exitDurationFor,
   hasBeatSyncedCuts,
+  MOTION,
+  panelEnter,
   planBeatCuts,
+  settleEnter,
   signatureCutIndex,
   springEnter,
   staggerDelay,
@@ -43,14 +50,74 @@ describe('studio motion primitives', () => {
     expect(springEnter(0, 0, 0.5)).toBe(0);
   });
 
-  it('staggers children 60-90 ms apart and caps the spread', () => {
-    expect(staggerDelay(1, 4, 75) - staggerDelay(0, 4, 75)).toBeCloseTo(0.075, 6);
+  it('keeps the hero overshoot in a deliberate band (5-10%)', () => {
+    const peak = Math.max(...Array.from({ length: 201 }, (_, i) => springEnter(i / 200, 0, 1)));
+    expect(peak).toBeGreaterThan(1.05);
+    expect(peak).toBeLessThan(1.1);
+  });
+
+  it('never bounces a big surface: panel overshoot stays under 1%', () => {
+    const peak = Math.max(...Array.from({ length: 201 }, (_, i) => panelEnter(i / 200, 0, 1)));
+    expect(peak).toBeLessThan(1.01);
+    expect(panelEnter(1, 0, 1)).toBe(1);
+    // a panel entrance is longer than a support entrance: weight reads as mass
+    expect(MOTION.panel.duration).toBeGreaterThan(MOTION.support.duration);
+  });
+
+  it('runs every entrance faster than its exit is long (65-75% ratio)', () => {
+    expect(MOTION.exitRatio).toBeGreaterThanOrEqual(0.65);
+    expect(MOTION.exitRatio).toBeLessThanOrEqual(0.75);
+    expect(exitDurationFor(MOTION.panel.duration)).toBeCloseTo(
+      MOTION.panel.duration * MOTION.exitRatio,
+      6,
+    );
+    expect(exitDurationFor(0.01)).toBeGreaterThan(0); // clamped, never zero-length
+  });
+
+  it('winds up before travelling without ever moving backwards', () => {
+    expect(anticipation(0)).toBe(0);
+    expect(anticipation(0.45)).toBe(0);
+    const dip = Math.min(...Array.from({ length: 100 }, (_, i) => anticipation(i / 100)));
+    expect(dip).toBeLessThan(-0.2); // there is a real wind-up
+    expect(dip).toBeGreaterThan(-0.75); // but it never swallows the budget
+    // The applied offset only ever shrinks toward the target: 0..distance.
+    const distance = 40;
+    for (let i = 0; i <= 200; i += 1) {
+      const p = i / 200;
+      const offset = entranceOffset(p, springEnter(p, 0, MOTION.hero.duration), distance);
+      expect(offset).toBeGreaterThanOrEqual(-1e-9);
+      expect(offset).toBeLessThanOrEqual(distance + 1e-9);
+    }
+    // start at the full distance, settle exactly on target
+    expect(entranceOffset(0, 0, distance)).toBeCloseTo(distance, 6);
+    expect(entranceOffset(1, 1, distance)).toBe(0);
+  });
+
+  it('staggers children 60-90 ms apart and caps the spread at 500 ms', () => {
+    expect(staggerDelay(1, 4, 70) - staggerDelay(0, 4, 70)).toBeCloseTo(0.07, 6);
     expect(staggerDelay(1, 5, 70) - staggerDelay(0, 5, 70)).toBeCloseTo(0.07, 6);
-    // ten children still finish within ~700 ms
-    expect(staggerDelay(9, 10, 80)).toBeLessThanOrEqual(0.7 + 1e-9);
+    // no group may spread wider than the 500 ms stagger budget
+    expect(staggerDelay(9, 10, 80)).toBeLessThanOrEqual(MOTION.staggerBudget + 1e-9);
+    expect(staggerDelay(11, 12, 70)).toBeCloseTo(MOTION.staggerBudget, 6);
     // a late child is still behind the hero
     expect(childEnter(0.1, 2, 4)).toBeLessThan(childEnter(0.1, 0, 4));
     expect(childEnter(1.2, 2, 4)).toBeCloseTo(1, 3);
+  });
+
+  it('supports reverse, centre-out and wave stagger patterns', () => {
+    const seq = [0, 1, 2, 3, 4].map((i) => staggerDelay(i, 5, 70));
+    const rev = [0, 1, 2, 3, 4].map((i) => staggerDelay(i, 5, 70, 'reverse'));
+    const centre = [0, 1, 2, 3, 4].map((i) => staggerDelay(i, 5, 70, 'center-out'));
+    expect(seq).toEqual([...seq].sort((a, b) => a - b));
+    expect(rev[0]).toBeCloseTo(seq[4], 6);
+    expect(rev[4]).toBeCloseTo(seq[0], 6);
+    // centre-out starts the middle child first
+    expect(centre[2]).toBe(0);
+    expect(centre[0]).toBeCloseTo(centre[4], 6);
+    // wave is deterministic and stays inside the budget
+    const wave = [0, 1, 2, 3, 4].map((i) => staggerDelay(i, 5, 70, 'wave'));
+    expect(wave).toEqual([0, 1, 2, 3, 4].map((i) => staggerDelay(i, 5, 70, 'wave')));
+    expect(Math.max(...wave)).toBeLessThanOrEqual(MOTION.staggerBudget + 1e-9);
   });
 
   it('exits accelerate out and finish at the clip end', () => {
@@ -59,6 +126,18 @@ describe('studio motion primitives', () => {
     const mid = exitAccelerate(3.9, 4, 0.3);
     expect(mid - early).toBeGreaterThan(early);
     expect(exitAccelerate(4, 4, 0.3)).toBeCloseTo(1, 5);
+  });
+
+  it('pops a caption word a few percent past 1, then settles', () => {
+    expect(captionPop(0)).toBe(0);
+    expect(captionPop(MOTION.captionPop.duration)).toBe(0);
+    const peak = Math.max(
+      ...Array.from({ length: 201 }, (_, i) => captionPop((i / 200) * MOTION.captionPop.duration)),
+    );
+    // a 4-6% overshoot: visible, never an elastic bounce
+    expect(peak).toBeGreaterThan(0.035);
+    expect(peak).toBeLessThan(0.06);
+    expect(settleEnter(1)).toBe(1);
   });
 
   it('draws three-depth backdrop layers and a word reveal with active pop', () => {

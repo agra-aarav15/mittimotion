@@ -9,6 +9,7 @@
 import type { FrameSize } from '../renderer';
 import type { CaptionCue, CaptionStyle, CaptionWord, Clip, Project } from '../types';
 import { clamp, clamp01 } from '../util';
+import { captionPop, MOTION } from '../../motion/craft';
 import { projectScale, type Rect } from './geometry';
 // Pure geometry: the AI layer owns the platform chrome table and the caption
 // ladder, and the renderer is the only thing that knows the output canvas.
@@ -35,13 +36,18 @@ interface CaptionToken {
   order: number;
 }
 
-/** EaseOutBack pop for the active caption word: 1 -> ~1.14 -> 1. */
-export function wordPopScale(elapsedSec: number, introSec = 0.18, amount = 0.14): number {
-  const p = clamp01(elapsedSec / Math.max(0.01, introSec));
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  const eased = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
-  return 1 + amount * clamp(eased - 1, -0.2, 1.25) * (1 - p * 0.15);
+/**
+ * Damped-spring pop for the active caption word: 1 -> ~1.05 -> 1.
+ *
+ * Reads the shared `MOTION.captionPop` token so a caption word pops on exactly
+ * the curve the subtitle-bar template uses — a small overshoot that settles,
+ * not an elastic bounce. `elapsedSec` is time since the word started.
+ */
+export function wordPopScale(elapsedSec: number, introSec = MOTION.captionPop.duration, amount = MOTION.captionPop.amount): number {
+  // Scale the shared overshoot by the caller's requested amplitude so presets
+  // stay tunable, but the *shape* is always the one house curve.
+  const scaled = amount / MOTION.captionPop.amount;
+  return 1 + captionPop(elapsedSec * (MOTION.captionPop.duration / Math.max(0.05, introSec))) * scaled;
 }
 
 interface CaptionLine {

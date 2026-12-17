@@ -34,7 +34,13 @@ import {
   motionFrame,
   drawPlateWipe,
 } from './helpers';
-import { childEnter, exitAccelerate, springEnter } from '../craft';
+import {
+  childEnter,
+  exitAccelerate,
+  exitDurationFor,
+  MOTION,
+  panelEnter,
+} from '../craft';
 
 const PARAMS: MotionParam[] = [
   textParam('text', 'Name', 'Maya Fernandes'),
@@ -108,15 +114,27 @@ function draw(
   beginFrame(ctx, frame, {});
   ctx.translate(-size.width / 2, -size.height / 2);
 
-  const exit = exitAccelerate(localTime, duration, 0.28);
-  const master = springEnter(localTime, 0, 0.5, { stiffness: 190, damping: 17 });
+  // Entrance rhythm is shared with every other template: the plate lands (big
+  // surface, no bounce), the name follows as the hero spring, the role and
+  // index marks snap in on the micro curve.
+  const exit = exitAccelerate(localTime, duration, exitDurationFor(MOTION.panel.duration));
+  const master = panelEnter(localTime, 0);
   const children = 5;
-  const plateSpring = childEnter(localTime, 0, children, { stepMs: 70, duration: 0.46, hero: true });
-  const plateProgress = clamp01(childEnter(localTime, 0, children, { stepMs: 70, duration: 0.42 }));
-  const eyebrowProgress = clamp01(childEnter(localTime, 1, children, { stepMs: 70, duration: 0.42 }));
-  const nameProgress = clamp01(childEnter(localTime, 2, children, { stepMs: 70, duration: 0.52, hero: true }));
-  const roleProgress = clamp01(childEnter(localTime, 3, children, { stepMs: 70, duration: 0.42 }));
-  const indexProgress = clamp01(childEnter(localTime, 4, children, { stepMs: 70, duration: 0.42 }));
+  const step = MOTION.stagger.standard * 1000;
+  const plateSpring = panelEnter(localTime, 0);
+  const plateProgress = clamp01(childEnter(localTime, 0, children, { stepMs: step }));
+  const eyebrowProgress = clamp01(childEnter(localTime, 1, children, { stepMs: step }));
+  const nameProgress = clamp01(
+    childEnter(localTime, 2, children, {
+      stepMs: step,
+      duration: MOTION.hero.duration,
+      hero: true,
+    }),
+  );
+  const roleProgress = clamp01(childEnter(localTime, 3, children, { stepMs: step }));
+  const indexProgress = clamp01(
+    childEnter(localTime, 4, children, { stepMs: step, duration: MOTION.micro.duration }),
+  );
 
   ctx.save();
   try {

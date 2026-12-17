@@ -39,7 +39,15 @@ import {
   textParam,
 } from '../values';
 import { beginFrame, endFrame, motionFrame } from './helpers';
-import { childEnter, drawCoverMedia, exitAccelerate, springEnter } from '../craft';
+import {
+  childEnter,
+  drawCoverMedia,
+  exitAccelerate,
+  exitDurationFor,
+  MOTION,
+  panelEnter,
+  springEnter,
+} from '../craft';
 import { getSourceSize } from '../../core/render/geometry';
 import { resolveWordAnchor } from '../../ai/wordAnchor';
 
@@ -424,13 +432,22 @@ function drawSlideText(
   const innerWidth = card.width - pad * 2;
   const elapsed = style.elapsed ?? 1;
   const children = 5;
-  const kickerIn = clamp01(childEnter(elapsed, 0, children, { stepMs: 70, duration: 0.42 }));
+  const step = MOTION.stagger.standard * 1000;
+  const kickerIn = clamp01(childEnter(elapsed, 0, children, { stepMs: step }));
   const headlineIn = clamp01(
-    childEnter(elapsed, 1, children, { stepMs: 70, duration: 0.52, hero: true }),
+    childEnter(elapsed, 1, children, {
+      stepMs: step,
+      duration: MOTION.hero.duration,
+      hero: true,
+    }),
   );
-  const bodyIn = clamp01(childEnter(elapsed, 2, children, { stepMs: 70, duration: 0.42 }));
-  const ruleIn = clamp01(childEnter(elapsed, 3, children, { stepMs: 70, duration: 0.42 }));
-  const indexIn = clamp01(childEnter(elapsed, 4, children, { stepMs: 70, duration: 0.42 }));
+  const bodyIn = clamp01(childEnter(elapsed, 2, children, { stepMs: step }));
+  const ruleIn = clamp01(
+    childEnter(elapsed, 3, children, { stepMs: step, duration: MOTION.micro.duration }),
+  );
+  const indexIn = clamp01(
+    childEnter(elapsed, 4, children, { stepMs: step, duration: MOTION.micro.duration }),
+  );
   drawText(ctx, 'SLIDE 04', left, card.y + pad + (1 - kickerIn) * types.micro * 0.6, {
     size: types.micro,
     weight: 500,
@@ -753,13 +770,14 @@ function drawCaption(
   };
 
   const enter = (() => {
-    const raw = springEnter(time, cue, 0.48, { stiffness: 195, damping: 17 });
+    // The pill is a large surface: it lands without a bounce.
+    const raw = panelEnter(time, cue);
     // On a cue at the clip start the pill is already part of the first frame;
     // the spring only settles its small upward slide instead of hiding it.
     return cue <= 0.0001 ? 0.8 + 0.2 * raw : raw;
   })();
   if (enter <= 0) return;
-  const exit = exitAccelerate(time, frame.duration, 0.28);
+  const exit = exitAccelerate(time, frame.duration, exitDurationFor(MOTION.panel.duration));
   ctx.save();
   ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * clamp01(enter * 1.25) * (1 - exit));
   const pillDy = (1 - clamp01(enter)) * pillHeight * 0.55 + exit * pillHeight * 0.35;
@@ -994,13 +1012,13 @@ function draw(
   }
 
   // studio stage: two real rounded panels below a headline negative-space band
-  const cardEnter = springEnter(localTime, visualAt, 0.52, { stiffness: 200, damping: 17 });
+  const cardEnter = panelEnter(localTime, visualAt);
   // A clip that opens on its visual is fully composed at t=0: both panels and
   // the headline are in place, while a small settle gives the first frame
   // motion instead of holding an empty dark frame.
   const cardProgress = startsOnFrame ? 0.7 + 0.3 * cardEnter : cardEnter;
   if (startsOnFrame || cardEnter > 0) {
-    const cardExit = exitAccelerate(localTime, duration, 0.3);
+    const cardExit = exitAccelerate(localTime, duration, exitDurationFor(MOTION.panel.duration));
     const card = layout.card;
     const cardCx = card.x + card.width / 2;
     const cardCy = card.y + card.height / 2;
@@ -1114,15 +1132,21 @@ function draw(
         height: panelH,
       };
       const panelRadius = 12 * scale;
-      const panelProgress = clamp01(childEnter(localTime, visualAt, 2, { stepMs: 75, duration: 0.5 }));
+      // The two panels are the dramatic pair: 120 ms apart, left then right,
+      // so one lands before the other starts (1/3 rule) instead of both sliding.
+      const panelProgress = clamp01(
+        childEnter(localTime, 0, 2, { stepMs: MOTION.stagger.dramatic * 1000 }),
+      );
+      const rightPanelProgress = clamp01(
+        childEnter(localTime, 1, 2, { stepMs: MOTION.stagger.dramatic * 1000 }),
+      );
       const panelIn = startsOnFrame ? 0.72 + 0.28 * panelProgress : panelProgress;
-      ctx.save();
-      try {
-        ctx.translate((1 - panelIn) * card.width * 0.03, 0);
-
-        // panel 1: wide frame
+      const rightPanelIn = startsOnFrame ? 0.72 + 0.28 * rightPanelProgress : rightPanelProgress;
+      // panel 1: wide frame — travels on its own eased value
         ctx.save();
         try {
+          ctx.translate((1 - panelIn) * card.width * 0.03, 0);
+          ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * clamp01(panelIn * 1.6));
           roundedPath(ctx, leftPanel, panelRadius);
           ctx.clip();
           if (media) {
@@ -1168,9 +1192,11 @@ function draw(
           ctx.restore();
         }
 
-        // panel 2: narrow second frame, counter-drifting crop
+        // panel 2: narrow second frame — lands after panel 1, counter-drifting crop
         ctx.save();
         try {
+          ctx.translate((1 - rightPanelIn) * card.width * 0.03, 0);
+          ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * clamp01(rightPanelIn * 1.6));
           roundedPath(ctx, rightPanel, panelRadius);
           ctx.clip();
           if (media) {
@@ -1229,9 +1255,6 @@ function draw(
           warm,
           0.75,
         );
-      } finally {
-        ctx.restore();
-      }
     } finally {
       ctx.restore();
     }

@@ -173,8 +173,12 @@ export function lifecycle(
   duration: number,
 ): MotionLifecycle {
   const total = Math.max(duration, 0.0001);
+  // Entrance: ~30% of the clip but held inside the duration table so a short
+  // caption still gets a readable 140 ms and a hero card never drags past 550.
   const enterDuration = clamp(total * 0.3, 0.14, 0.55);
-  const exitDuration = clamp(total * 0.3, 0.14, 0.55);
+  // Exit = 70% of that entrance (duration table: exit is 65-75% of entrance) so
+  // the pair reads as one gesture rather than two unrelated fades.
+  const exitDuration = clamp(enterDuration * 0.7, 0.12, 0.4);
   const time = clamp(localTime, 0, total);
 
   const enter =

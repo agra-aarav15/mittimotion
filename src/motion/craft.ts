@@ -3,13 +3,14 @@
  *
  * Every function is pure and deterministic. It encodes the house animation
  * language: springs with a small overshoot for hero entrances, decelerating
- * settles for support elements, 60-90 ms stagger between children, accelerating
- * exits, layered parallax depth, soft shadows, a subtle vignette, word-level
- * caption pops, and scene cuts that land on detected audio beats.
+ * settles for support elements, 50-100 ms stagger between children (total
+ * under 500 ms), accelerating exits at 65-75% of the entrance, layered
+ * parallax depth, soft shadows, a subtle vignette, word-level caption pops,
+ * and scene cuts that land on detected audio beats.
  */
 import type { Clip, Project, Track, Transition } from '../core/types';
 import { getSourceSize } from '../core/render/geometry';
-import { clamp, clamp01, ease, lerp } from './anim';
+import { clamp, clamp01, ease, hash01, lerp } from './anim';
 import { solveSpring } from './sceneDsl/spring';
 import type { MotionSize } from './types';
 
@@ -23,19 +24,67 @@ export interface SpringEnterOptions {
   mass?: number;
 }
 
-/** Hero entrance: 0 -> 1 with a controlled about-10% overshoot, then settles. */
+/**
+ * The house motion tokens — one table that captions, titles and panels all read.
+ *
+ * Durations follow the motion-design duration table (card enter 200-350 ms,
+ * dramatic reveal 600-1200 ms) and the "Premium" personality: the big surfaces
+ * (plates, panels, full-bleed media) carry no visible bounce, while the hero
+ * type keeps a small spring overshoot for follow-through. Exits run at 70% of
+ * their entrance so the entrance always owns the moment.
+ */
+export interface MotionTokens {
+  hero: { duration: number; stiffness: number; damping: number };
+  panel: { duration: number; stiffness: number; damping: number };
+  support: { duration: number };
+  micro: { duration: number };
+  exitRatio: number;
+  exit: number;
+  anticipation: number;
+  stagger: { micro: number; standard: number; dramatic: number };
+  staggerBudget: number;
+  rest: number;
+  captionPop: { duration: number; stiffness: number; damping: number; amount: number };
+}
+
+export const MOTION: MotionTokens = {
+  /** display type: the one element the eye is meant to land on */
+  hero: { duration: 0.42, stiffness: 300, damping: 22 },
+  /** large surfaces — plate, card, panel, full-bleed subject (no cheap bounce) */
+  panel: { duration: 0.46, stiffness: 260, damping: 28 },
+  /** supporting copy, eyebrows, roles, rules */
+  support: { duration: 0.26 },
+  /** micro marks: index numbers, ticks, hairlines */
+  micro: { duration: 0.18 },
+  /** exits are 65-75% of the entrance */
+  exitRatio: 0.7,
+  /** default exit length when a caller does not derive it from an entrance */
+  exit: 0.3,
+  /** raise-to-target in the same direction before travelling (Disney anticipation) */
+  anticipation: 0.1,
+  /** stagger presets, seconds between children */
+  stagger: { micro: 0.03, standard: 0.07, dramatic: 0.12 },
+  /** no group may spread its starts wider than this */
+  staggerBudget: 0.5,
+  /** stillness after a group settles before the next beat starts */
+  rest: 0.12,
+  /** word-level caption pop: a 4-5% overshoot, never a bounce */
+  captionPop: { duration: 0.24, stiffness: 320, damping: 26, amount: 0.05 },
+};
+
+/** Hero entrance: 0 -> 1 with a controlled small overshoot, then settles. */
 export function springEnter(
   time: number,
   delay = 0,
-  duration = 0.55,
+  duration = MOTION.hero.duration,
   options: SpringEnterOptions = {},
 ): number {
   const p = clamp01((time - delay) / Math.max(0.001, duration));
   if (p <= 0) return 0;
   if (p >= 1) return 1;
   const value = solveSpring(p, {
-    stiffness: options.stiffness ?? 190,
-    damping: options.damping ?? 17,
+    stiffness: options.stiffness ?? MOTION.hero.stiffness,
+    damping: options.damping ?? MOTION.hero.damping,
     mass: options.mass ?? 1,
     from: 0,
     to: 1,
@@ -43,25 +92,116 @@ export function springEnter(
   return Math.abs(value - 1) < 0.002 ? 1 : value;
 }
 
+/**
+ * Big-surface entrance: spring-damped but critically so, the way a heavy plate
+ * lands. Deliberately near-zero overshoot — a bouncing panel reads cheap.
+ */
+export function panelEnter(time: number, delay = 0, duration = MOTION.panel.duration): number {
+  return springEnter(time, delay, duration, {
+    stiffness: MOTION.panel.stiffness,
+    damping: MOTION.panel.damping,
+  });
+}
+
 /** Support entrance: fast decelerate, no bounce (cubic-bezier 0.16, 1, 0.3, 1 feel). */
-export function settleEnter(time: number, delay = 0, duration = 0.38): number {
+export function settleEnter(time: number, delay = 0, duration = MOTION.support.duration): number {
   const p = clamp01((time - delay) / Math.max(0.001, duration));
   return 1 - Math.pow(1 - p, 4);
 }
 
+/** Micro entrance: same decelerate family, shorter, so small marks snap in. */
+export function microEnter(time: number, delay = 0): number {
+  return settleEnter(time, delay, MOTION.micro.duration);
+}
+
+/**
+ * Anticipation curve for the first slice of an entrance: 0 at the start, dips
+ * negative just before the element travels, back to 0 by 45% of the move.
+ * Returns 0..-1; multiply by a distance and add it to the travel offset.
+ */
+export function anticipation(progress: number): number {
+  const p = clamp01(progress);
+  if (p <= 0 || p >= 0.45) return 0;
+  const u = p / 0.45;
+  // A shallow, rounded dip (~55% of the budget): enough to read as a wind-up,
+  // never enough to look like the element twitched the wrong way.
+  return -0.55 * Math.sin(Math.PI * u);
+}
+
+/**
+ * Pixel offset an element still owes its final position, including the small
+ * anticipation dip that precedes the travel. `progress` is the raw 0..1 time
+ * ratio and `enter` the eased 0..1(+overshoot) value for the same instant.
+ */
+export function entranceOffset(
+  progress: number,
+  enter: number,
+  distance: number,
+  options: { anticipation?: number } = {},
+): number {
+  const travel = 1 - enter;
+  // Never cross the target: the wind-up may only eat travel that is still
+  // ahead of the element at this instant, so it reads as a held breath rather
+  // than a twitch the wrong way. `travel` refers to the final eased position,
+  // which is why the dip is capped against the whole start-to-target span.
+  const dip = Math.min(-anticipation(progress), Math.max(0, 1 - enter));
+  return Math.max(0, travel + (options.anticipation ?? MOTION.anticipation) * dip) * distance;
+}
+
 /** Deliberate exit: starts at `duration - exitDuration`, accelerates out to 1. */
-export function exitAccelerate(time: number, duration: number, exitDuration = 0.3): number {
+export function exitAccelerate(
+  time: number,
+  duration: number,
+  exitDuration = MOTION.exit,
+): number {
   const span = Math.max(0.001, Math.min(exitDuration, duration * 0.45));
   const start = Math.max(0, duration - span);
   const p = clamp01((time - start) / span);
   return p * p * p;
 }
 
-/** Stagger delay in seconds, capped so a group finishes inside ~700 ms. */
-export function staggerDelay(index: number, count: number, stepMs = 75): number {
+/**
+ * Exit length derived from the matching entrance, so the pair always reads as
+ * one gesture: an entrance that takes 460 ms exits in about 320 ms.
+ */
+export function exitDurationFor(enterDuration: number): number {
+  return clamp(enterDuration * MOTION.exitRatio, 0.16, 0.45);
+}
+
+export type ChoreoPreset = 'sequential' | 'reverse' | 'center-out' | 'wave';
+
+/**
+ * Delay in seconds for child `index` of `count`, using one of the choreography
+ * stagger patterns. The spread is always capped at `MOTION.staggerBudget` so a
+ * group never dribbles in for longer than half a second.
+ */
+export function staggerDelay(
+  index: number,
+  count: number,
+  stepMs = 70,
+  preset: ChoreoPreset = 'sequential',
+): number {
   const safeCount = Math.max(1, count);
-  const step = Math.min(Math.max(0, stepMs), 700 / Math.max(1, safeCount - 1));
-  return (Math.max(0, index) * step) / 1000;
+  const rank =
+    preset === 'reverse'
+      ? safeCount - 1 - clamp(index, 0, safeCount - 1)
+      : preset === 'center-out'
+        ? Math.abs(clamp(index, 0, safeCount - 1) - (safeCount - 1) / 2)
+        : clamp(index, 0, safeCount - 1);
+  // A wave keeps reading order but lets each child drift 25% around its slot.
+  const jitter = preset === 'wave' ? 0.75 + 0.5 * hash01(index + 1) : 1;
+  const budgetMs = MOTION.staggerBudget * 1000;
+  const step = Math.min(Math.max(0, stepMs) * jitter, budgetMs / Math.max(1, safeCount - 1));
+  return (Math.max(0, rank) * step) / 1000;
+}
+
+export interface ChildEnterOptions {
+  stepMs?: number;
+  duration?: number;
+  /** hero children spring; everything else decelerates with no bounce */
+  hero?: boolean;
+  baseDelay?: number;
+  preset?: ChoreoPreset;
 }
 
 /** Progress of a staggered child: spring for the hero, settle for the rest. */
@@ -69,13 +209,14 @@ export function childEnter(
   time: number,
   index: number,
   count: number,
-  options: { stepMs?: number; duration?: number; hero?: boolean; baseDelay?: number } = {},
+  options: ChildEnterOptions = {},
 ): number {
-  const delay = (options.baseDelay ?? 0) + staggerDelay(index, count, options.stepMs ?? 75);
-  const duration = options.duration ?? 0.5;
+  const delay =
+    (options.baseDelay ?? 0) + staggerDelay(index, count, options.stepMs ?? 70, options.preset);
+  const duration = options.duration ?? (options.hero ? MOTION.hero.duration : MOTION.support.duration);
   return options.hero
     ? springEnter(time, delay, duration)
-    : settleEnter(time, delay, Math.min(0.42, duration));
+    : settleEnter(time, delay, duration);
 }
 
 /** Scale an overshooting 0..1 spring value into a 1 -> 0.88 pop. */
@@ -445,6 +586,24 @@ export interface WordRevealState {
  * The current word pops with a spring overshoot; spoken words settle slightly
  * dimmer; upcoming words stay dim so the eye lands on the active word.
  */
+/**
+ * The caption word pop, in seconds since the word started: 0 -> a few percent
+ * past 1 -> settles at 0. Shared by templates and the caption renderer so the
+ * same word pops identically in both paths.
+ */
+export function captionPop(elapsedSeconds: number): number {
+  const { duration, stiffness, damping, amount } = MOTION.captionPop;
+  const p = clamp01(elapsedSeconds / Math.max(0.05, duration));
+  if (p <= 0 || p >= 1) return 0;
+  const omega0 = Math.sqrt(stiffness);
+  const zeta = clamp(damping / (2 * omega0), 0.0001, 0.9999);
+  const omegaD = omega0 * Math.sqrt(1 - zeta * zeta);
+  const t = p * duration;
+  const envelope = Math.exp(-zeta * omega0 * t);
+  const phase = Math.cos(omegaD * t) + ((zeta * omega0) / omegaD) * Math.sin(omegaD * t);
+  return amount * (1 - envelope * phase);
+}
+
 export function wordRevealStates(words: readonly WordTiming[], elapsed: number): WordRevealState[] {
   if (words.length === 0) return [];
   let activeIndex = -1;
@@ -455,8 +614,10 @@ export function wordRevealStates(words: readonly WordTiming[], elapsed: number):
     const local = elapsed - word.start;
     const revealed = local >= 0;
     const active = index === activeIndex;
-    const pop = revealed ? springEnter(local, 0, 0.24, { stiffness: 240, damping: 15 }) : 0;
-    const scale = active ? 0.92 + 0.28 * pop : revealed ? 0.98 + 0.02 * clamp01(pop) : 0.94;
+    // One shared caption-pop curve (same tokens the burned-in caption renderer
+    // reads): a small 4-6% overshoot that settles, never an elastic bounce.
+    const pop = revealed ? captionPop(local) : 0;
+    const scale = active ? 1 + pop : revealed ? 0.98 + 0.02 * clamp01(pop / MOTION.captionPop.amount) : 0.94;
     const alpha = active ? 1 : revealed ? 0.74 : 0.36;
     return { index, text: word.text, revealed, active, scale, alpha };
   });
@@ -467,7 +628,7 @@ export function wordRevealStates(words: readonly WordTiming[], elapsed: number):
 // ---------------------------------------------------------------------------
 
 export const SIGNATURE_TRANSITION_TYPE = 'whip-pan-left' as const;
-export const SIGNATURE_TRANSITION_DURATION = 0.26;
+export const SIGNATURE_TRANSITION_DURATION = 0.42;
 
 export interface BeatCutOptions {
   /** desired scene count; the planner returns at most this many scenes */

@@ -35,7 +35,9 @@ import {
   childEnter,
   drawSoftPlateShadow,
   exitAccelerate,
-  springEnter,
+  exitDurationFor,
+  MOTION,
+  panelEnter,
 } from '../craft';
 
 const PARAMS: MotionParam[] = [
@@ -96,13 +98,17 @@ function draw(
   beginFrame(ctx, frame, {});
   ctx.translate(-size.width / 2, -size.height / 2);
 
-  const exit = exitAccelerate(localTime, duration, 0.28);
-  const master = springEnter(localTime, 0, 0.5, { stiffness: 190, damping: 17 });
+  const exit = exitAccelerate(localTime, duration, exitDurationFor(MOTION.panel.duration));
+  // The pill is the master surface: it lands once, then the copy inside it.
+  const master = panelEnter(localTime, 0);
   const children = 4;
-  const plateSpring = childEnter(localTime, 0, children, { stepMs: 75, duration: 0.46, hero: true });
-  const speakerAlpha = clamp01(childEnter(localTime, 1, children, { stepMs: 75, duration: 0.4 }));
-  const copyProgress = clamp01(childEnter(localTime, 2, children, { stepMs: 75, duration: 0.48 }));
-  const ruleProgress = clamp01(childEnter(localTime, 3, children, { stepMs: 75, duration: 0.42 }));
+  const step = MOTION.stagger.standard * 1000;
+  const plateSpring = clamp01(childEnter(localTime, 0, children, { stepMs: step }));
+  const speakerAlpha = clamp01(childEnter(localTime, 1, children, { stepMs: step }));
+  const copyProgress = clamp01(childEnter(localTime, 2, children, { stepMs: step }));
+  const ruleProgress = clamp01(
+    childEnter(localTime, 3, children, { stepMs: step, duration: MOTION.micro.duration }),
+  );
 
   ctx.save();
   try {
