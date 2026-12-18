@@ -120,16 +120,18 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare versioned APKs
+      - name: Prepare versioned release APK
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          mkdir -p release-android
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-android/MittiMotion-${VERSION}-android-debug.apk"
-          if [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release-unsigned.apk "release-android/MittiMotion-${VERSION}-android-release-unsigned.apk"
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "Expected signed release APK at $APK but it was not produced"
+            exit 1
           fi
+          mkdir -p release-android
+          cp "$APK" "release-android/MittiMotion-${VERSION}-android-release.apk"
           ls -lh release-android
 
       - uses: actions/upload-artifact@v4
@@ -192,7 +194,7 @@ jobs:
       - name: Generate SHA256SUMS
         working-directory: artifacts
         run: |
-          sha256sum MittiMotion-* > SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish or update GitHub Release
@@ -212,7 +214,7 @@ jobs:
           ### Downloads
           - **Windows Installer (recommended):** \`MittiMotion-Setup-${VERSION}.exe\`
           - **Windows Portable (no install):** \`MittiMotion-${VERSION}-win-x64.exe\`
-          - **Android APK (debug build, sideload):** \`MittiMotion-${VERSION}-android-debug.apk\` — this is a debug build of the Android wrapper. It is signed with the project's fixed sideload key, so it installs over an earlier build.
+          - **Android APK (release build, sideload):** \`MittiMotion-${VERSION}-android-release.apk\` — built from the signed release variant with the project's fixed sideload key, so it installs over an earlier build.
           - **Linux:** \`MittiMotion-${VERSION}-linux-x86_64.AppImage\` & \`MittiMotion-${VERSION}-linux-amd64.deb\`
 
           ### What changed in ${VERSION}
