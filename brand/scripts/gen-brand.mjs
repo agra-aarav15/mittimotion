@@ -53,7 +53,8 @@ const wordmark = `<svg xmlns="http://www.w3.org/2000/svg" color="#111111" viewBo
 // raster pipeline in scripts/generate-icons.mjs.
 const MARK = 'M10 54 V10 H21 L32 26 L43 10 H54 V54 H44 V32 L32 46 L20 32 V54 Z';
 const CHIP = '<rect fill="#FF6A1A" x="23" y="33" width="18" height="18"/>';
-const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" color="#0B0A09" role="img" aria-label="MittiMotion">
+const INK = 'color="#0B0A09"';
+const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" ${INK} role="img" aria-label="MittiMotion">
   <path fill="currentColor" d="${MARK}"/>
   ${CHIP}
 </svg>
@@ -63,7 +64,7 @@ const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width=
 // in the 64-cell: translate(64+72, (64 - 112*0.5)/2)  scale(0.5).
 const GAP_L = 72;
 const LK_W = 64 + GAP_L + wm.width * 0.5;
-const lockup = `<svg xmlns="http://www.w3.org/2000/svg" color="#0B0A09" viewBox="0 0 ${LK_W} 64" width="${LK_W}" height="64" role="img" aria-label="MittiMotion">
+const lockup = `<svg xmlns="http://www.w3.org/2000/svg" ${INK} viewBox="0 0 ${LK_W} 64" width="${LK_W}" height="64" role="img" aria-label="MittiMotion">
   <path fill="currentColor" d="${MARK}"/>
   ${CHIP}
   <g transform="translate(${64 + GAP_L} 4) scale(0.5)" >
@@ -76,7 +77,11 @@ writeFileSync(join(OUT, 'mark.svg'), mark);
 writeFileSync(join(OUT, 'wordmark.svg'), wordmark);
 writeFileSync(join(OUT, 'lockup.svg'), lockup);
 console.log('wm', wm.width);
-// Dark-surface lockup: white wordmark, same orange mark.
+// Dark-surface variants: white wordmark and white M, same orange chip. Derived
+// from the same `color` constant the light art uses so the two can't drift.
+writeFileSync(join(OUT, 'mark-dark.svg'), mark
+  .replace(INK, 'color="#FFFFFF"')
+  .replace('aria-label="MittiMotion"', 'aria-label="MittiMotion" data-surface="dark"'));
 writeFileSync(join(OUT, 'lockup-dark.svg'), lockup
-  .replace('color="#111111"', 'color="#FFFFFF"')
+  .replace(INK, 'color="#FFFFFF"')
   .replace('aria-label="MittiMotion"', 'aria-label="MittiMotion" data-surface="dark"'));
