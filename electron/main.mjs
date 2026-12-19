@@ -195,12 +195,26 @@ const MIME_BY_EXT = {
   '.txt': 'text/plain',
 };
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-  'Access-Control-Allow-Headers': 'Range, Content-Type',
-  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
-};
+// Explicit loopback/app origins only: the Vite dev renderer, the packaged
+// file:// renderer (whose Origin serializes as "null" in Chromium), and file://.
+const ALLOWED_MEDIA_ORIGINS = new Set([
+  DEV_URL,
+  'http://localhost:5174',
+  'file://',
+  'null',
+]);
+
+function corsHeadersFor(request) {
+  const origin = request?.headers?.get('Origin') || '';
+  const headers = {
+    'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+    'Access-Control-Allow-Headers': 'Range, Content-Type',
+    'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
+    'Vary': 'Origin',
+  };
+  if (ALLOWED_MEDIA_ORIGINS.has(origin)) headers['Access-Control-Allow-Origin'] = origin;
+  return headers;
+}
 
 function mimeForPath(filePath) {
   return MIME_BY_EXT[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
@@ -271,7 +285,7 @@ function streamFileResponse(filePath, stat, request, mime) {
   const method = (request.method || 'GET').toUpperCase();
 
   if (method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: { ...CORS_HEADERS } });
+    return new Response(null, { status: 204, headers: { ...corsHeadersFor(request) } });
   }
 
   const rangeHeader = request.headers.get('Range');
@@ -279,7 +293,7 @@ function streamFileResponse(filePath, stat, request, mime) {
     return new Response(null, {
       status: 200,
       headers: {
-        ...CORS_HEADERS,
+        ...corsHeadersFor(request),
         'Content-Type': mime,
         'Content-Length': String(size),
         'Accept-Ranges': 'bytes',
@@ -293,7 +307,7 @@ function streamFileResponse(filePath, stat, request, mime) {
     if (!range) {
       return new Response(null, {
         status: 416,
-        headers: { ...CORS_HEADERS, 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes' },
+        headers: { ...corsHeadersFor(request), 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes' },
       });
     }
     const { start, end } = range;
@@ -301,7 +315,7 @@ function streamFileResponse(filePath, stat, request, mime) {
     return new Response(stream, {
       status: 206,
       headers: {
-        ...CORS_HEADERS,
+        ...corsHeadersFor(request),
         'Content-Type': mime,
         'Content-Length': String(end - start + 1),
         'Content-Range': `bytes ${start}-${end}/${size}`,
@@ -315,7 +329,7 @@ function streamFileResponse(filePath, stat, request, mime) {
   return new Response(stream, {
     status: 200,
     headers: {
-      ...CORS_HEADERS,
+      ...corsHeadersFor(request),
       'Content-Type': mime,
       'Content-Length': String(size),
       'Accept-Ranges': 'bytes',
@@ -329,20 +343,20 @@ function registerMediaProtocol() {
     try {
       const filePath = pathForMediaUrl(request.url);
       if (!filePath || !path.isAbsolute(filePath)) {
-        return new Response('mitti-media: absolute file path required', { status: 400, headers: CORS_HEADERS });
+        return new Response('mitti-media: absolute file path required', { status: 400, headers: corsHeadersFor(request) });
       }
       if (!isPathAllowed(filePath)) {
         logLine('error', `mitti-media: blocked unauthorized path: ${filePath}`);
-        return new Response('Forbidden', { status: 403, headers: CORS_HEADERS });
+        return new Response('Forbidden', { status: 403, headers: corsHeadersFor(request) });
       }
       const stat = await fs.stat(filePath).catch(() => null);
       if (!stat || !stat.isFile()) {
-        return new Response(`mitti-media: file not found: ${filePath}`, { status: 404, headers: CORS_HEADERS });
+        return new Response(`mitti-media: file not found: ${filePath}`, { status: 404, headers: corsHeadersFor(request) });
       }
       return await streamFileResponse(filePath, stat, request, mimeForPath(filePath));
     } catch (error) {
       logLine('error', `media protocol error for ${request.url}: ${error?.stack || error}`);
-      return new Response(`mitti-media: ${error?.message || error}`, { status: 500, headers: CORS_HEADERS });
+      return new Response(`mitti-media: ${error?.message || error}`, { status: 500, headers: corsHeadersFor(request) });
     }
   });
 }
