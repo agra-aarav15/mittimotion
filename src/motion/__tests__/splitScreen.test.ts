@@ -213,7 +213,12 @@ describe('split-screen rendering', () => {
 
     const pill = pixelAt(ctx, 480, 270);
     expect(pill.a).toBeGreaterThan(200);
-    expect(pill.r).toBeLessThan(60); // ink pill
+    // The seam caption is warm accent furniture, not a charcoal UI slab.
+    // #ff6a1a over the stage: full red, mid green, near-zero blue.
+    expect(pill.r).toBeGreaterThan(200);
+    expect(pill.g).toBeGreaterThan(60);
+    expect(pill.g).toBeLessThan(170);
+    expect(pill.b).toBeLessThan(90);
 
     const speaker = pixelAt(ctx, 480, 480);
     expect(speaker.a).toBe(0);
@@ -641,7 +646,10 @@ describe('split-screen card media', () => {
     drawCard(withMedia, 3, px(sourceFrame()));
     drawCard(without, 3);
     // above the type band, clear of the card's own text
-    const at = { x: 300, y: 110 };
+    // Inside panel 1, between two placeholder bars: the panel is what differs
+    // between the two draws, so the probe must land on panel, not on a bar
+    // drawn over it. On a 540px canvas the bars sit at y≈106 and y≈120.
+    const at = { x: 300, y: 115 };
     // no media: the slide card is still ivory, so the frame stays light
     expect(pixelAt(without, at.x, at.y).r).toBeGreaterThan(200);
     expect(pixelAt(without, at.x, at.y).g).toBeGreaterThan(200);

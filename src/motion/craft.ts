@@ -258,12 +258,14 @@ export function withSoftShadow(
 export function drawSoftPlateShadow(
   ctx: CanvasRenderingContext2D,
   rect: { x: number; y: number; width: number; height: number },
-  _radius: number,
+  radius: number,
   options: { spread?: number; offsetY?: number; alpha?: number; layers?: number; color?: string } = {},
 ): void {
   // One translucent offset plate is much cheaper than blur/stacked paths and
-  // keeps the frame cost flat on a slow laptop.
-  const spread = options.spread ?? 10;
+  // keeps the frame cost flat on a slow laptop. It is still a *rounded* plate:
+  // a square shadow under a rounded card shows four hard corners poking out
+  // from behind the fill, which is the giveaway the eye catches first.
+  const spread = Math.max(0, options.spread ?? 10);
   const offsetY = options.offsetY ?? spread * 0.6;
   const alpha = options.alpha ?? 0.16;
   const color = options.color ?? '#000000';
@@ -271,7 +273,17 @@ export function drawSoftPlateShadow(
   try {
     ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * alpha);
     ctx.fillStyle = color;
-    ctx.fillRect(rect.x - spread, rect.y + offsetY - spread, rect.width + spread * 2, rect.height + spread * 2);
+    roundRectPath(
+      ctx,
+      {
+        x: rect.x - spread,
+        y: rect.y + offsetY - spread,
+        width: rect.width + spread * 2,
+        height: rect.height + spread * 2,
+      },
+      Math.max(0, radius + spread),
+    );
+    ctx.fill();
   } finally {
     ctx.restore();
   }
@@ -437,21 +449,25 @@ export function drawDepthBackdrop(
     ctx.fillStyle = glow;
     ctx.fillRect(-width * 0.2 + (progress - 0.5) * distance * 0.6, 0, width * 1.4, height);
 
-    // layer 3 (front, ~1.1x): faint perspective grid drifting with the scene
+    // layer 3 (front, ~1.1x): a very faint drifting texture.
+    //
+    // This used to be a full-frame graph-paper grid. At any real size the line
+    // spacing is visible in the black margins and reads as a wireframe mock-up,
+    // which is the opposite of a finished studio frame. What is left is a
+    // sparse set of vertical hairlines at roughly a third of the old density,
+    // one-tenth of the old opacity, and clipped to the upper third where the
+    // glow already lives — enough to keep the parallax layer moving without
+    // ever resolving into visible squares.
     ctx.save();
-    ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * 0.1);
+    ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * 0.03);
     ctx.strokeStyle = '#f3ede4';
-    ctx.lineWidth = Math.max(1, Math.min(width, height) / 720);
-    const offset = ((progress - 0.5) * distance * 1.1) % Math.max(1, width * 0.14);
-    const step = Math.max(18, width * 0.085);
+    ctx.lineWidth = Math.max(1, Math.min(width, height) / 900);
+    const offset = ((progress - 0.5) * distance * 1.1) % Math.max(1, width * 0.3);
+    const step = Math.max(64, width * 0.24);
     ctx.beginPath();
     for (let x = -step + offset; x < width + step; x += step) {
       ctx.moveTo(x, 0);
-      ctx.lineTo(x + height * 0.12, height);
-    }
-    for (let y = offset * 0.6; y < height + step; y += step) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y - width * 0.03);
+      ctx.lineTo(x + height * 0.12, height * 0.66);
     }
     ctx.stroke();
     ctx.restore();

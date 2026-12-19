@@ -275,14 +275,15 @@ export class CanvasFrameRenderer implements FrameRenderer {
 
       // A blurred transition needs its own layer, because ctx.filter applies to
       // the content draw, not to the frame that is already there.
-      const wantsLayer = needsLayer(clip) || effect.blur > 0.5 || (effect.panBlur ?? 0) > 0.5;
+      const smear = panBlurAmount(clip, effect);
+      const wantsLayer = needsLayer(clip) || effect.blur > 0.5 || smear > 0.5;
       let bounds: Rect | null = null;
       if (wantsLayer) {
         const layer = this.acquireLayer(host, input, state);
         if (layer) {
           try {
             this.drawContent(layer.ctx, clip, time, localTime, input, effect, state);
-            if ((effect.panBlur ?? 0) > 0.5) applyPanBlur(layer.ctx, size, effect.panBlur ?? 0);
+            if (smear > 0.5) applyPanBlur(layer.ctx, size, smear);
             else if (effect.blur > 0.5) applyBlurLayer(layer.ctx, size, effect.blur);
             ctx.filter = 'none';
             // Per-clip blend modes composite the finished layer onto what is
@@ -607,7 +608,8 @@ export class CanvasFrameRenderer implements FrameRenderer {
       } finally {
         ctx.restore();
       }
-      if ((effect.panBlur ?? 0) > 0.5) applyPanBlur(ctx, size, effect.panBlur ?? 0);
+      const panelSmear = panBlurAmount(clip, effect);
+      if (panelSmear > 0.5) applyPanBlur(ctx, size, panelSmear);
       else if (effect.blur > 0.5) applyBlurLayer(ctx, size, effect.blur);
       if (effect.overlay && effect.overlay.alpha > 0) {
         ctx.save();
@@ -874,37 +876,94 @@ function applyBlurLayer(ctx: CanvasRenderingContext2D, size: FrameSize, radius: 
 }
 
 /**
- * Horizontal motion smear for whip pans: keeps the opaque plate as the base
- * and adds weighted left/right trail copies, so the panel never loses alpha
- * and no background gap opens at the seam.
+ * Pan-blur radius for one clip.
+ *
+ * Footage takes the full shutter smear: that is what sells the whip. Overlay
+ * type (motion, text, caption) rides the pan on the transition's own offset and
+ * takes a lighter smear, so the headline stays readable through the pass
+ * instead of dissolving into the band. Melting the type is the single thing
+ * that most makes a whip pan look like a glitch rather than motion.
  */
+export function panBlurAmount(clip: Clip, effect: TransitionEffect): number {
+  const radius = effect.panBlur ?? 0;
+  if (radius <= 0.5) return 0;
+  if (clip.kind === 'motion' || clip.kind === 'text' || clip.kind === 'caption') {
+    return radius * 0.4;
+  }
+  return radius;
+}
+
+/**
+ * Horizontal motion smear for whip pans, integrated like an open shutter.
+ *
+ * Two hard-offset trail copies read as a printed double: crisp type gains a
+ * second ghost glyph 15 px to the side instead of smearing. A real pan blur is
+ * a dense integration across the shutter interval, so this walks a set of taps
+ * from -radius to +radius and blends them as a weighted average with a
+ * triangular falloff (the centre sample strongest, tails fading) — the alpha
+ * profile a real shutter produces.
+ *
+ * Taps are accumulated at half resolution. A smear carries no detail finer than
+ * a couple of pixels, so full-res copies buy nothing and cost four times the
+ * fill; the bilinear upscale at the end also fuses neighbouring tap edges so
+ * high-contrast type reads as continuous motion rather than striped slices.
+ * Taps are spaced ~1.5 px apart in that half-res space and accumulate
+ * additively against the total weight, so the result is the exact weighted mean
+ * and an opaque panel stays opaque at the seam.
+ */
+const PAN_BLUR_SAMPLE_SCALE = 0.5;
+const PAN_BLUR_MAX_TAPS = 21;
+
+function panBlurTapCount(radius: number): number {
+  const taps = Math.ceil((radius * 2 * PAN_BLUR_SAMPLE_SCALE) / 1.5) + 1;
+  // Odd count so the centre of the shutter is sampled exactly.
+  const odd = taps % 2 === 0 ? taps - 1 : taps;
+  return clamp(odd, 5, PAN_BLUR_MAX_TAPS);
+}
+
 function applyPanBlur(ctx: CanvasRenderingContext2D, size: FrameSize, radius: number): void {
   if (radius <= 0.5) return;
   const host = ctx as unknown as ScratchContext;
-  const layer = acquireScratch(host, size.width, size.height);
+  const accWidth = Math.max(1, Math.round(size.width * PAN_BLUR_SAMPLE_SCALE));
+  const accHeight = Math.max(1, Math.round(size.height * PAN_BLUR_SAMPLE_SCALE));
+  const layer = acquireScratch(host, accWidth, accHeight);
   if (!layer) return;
   try {
     const scratch = layer.ctx as unknown as ScratchContext;
+    const source = ctx.canvas as unknown as CanvasImageSource;
     scratch.setTransform(1, 0, 0, 1, 0, 0);
     scratch.globalAlpha = 1;
-    scratch.globalCompositeOperation = 'source-over';
+    // Additive accumulation of normalised taps is an exact weighted average of
+    // the samples, so an opaque panel stays exactly opaque instead of thinning
+    // out across the source-over passes.
+    scratch.globalCompositeOperation = 'lighter';
     scratch.filter = 'none';
-    scratch.clearRect(0, 0, size.width, size.height);
-    scratch.drawImage(ctx.canvas as unknown as CanvasImageSource, 0, 0, size.width, size.height);
-    const taps = 2;
-    for (let tap = 1; tap <= taps; tap += 1) {
-      const dx = (radius * tap) / taps;
-      scratch.globalAlpha = 0.22 * (1 - tap / (taps + 1));
-      scratch.drawImage(ctx.canvas as unknown as CanvasImageSource, dx, 0, size.width, size.height);
-      scratch.drawImage(ctx.canvas as unknown as CanvasImageSource, -dx, 0, size.width, size.height);
+    scratch.clearRect(0, 0, accWidth, accHeight);
+    const taps = panBlurTapCount(radius);
+    const weights: number[] = [];
+    let total = 0;
+    for (let tap = 0; tap < taps; tap += 1) {
+      const w = 1 - Math.abs((tap / (taps - 1)) * 2 - 1) * 0.85;
+      weights.push(w);
+      total += w;
+    }
+    for (let tap = 0; tap < taps; tap += 1) {
+      const t = tap / (taps - 1);
+      const dx = radius * (t * 2 - 1) * PAN_BLUR_SAMPLE_SCALE;
+      scratch.globalAlpha = clamp01(weights[tap] / total);
+      scratch.drawImage(source, dx, 0, accWidth, accHeight);
     }
     scratch.globalAlpha = 1;
+    scratch.globalCompositeOperation = 'source-over';
     ctx.save();
     try {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'copy';
+      // No filter on the final blit: a blurred draw would fade the frame edges
+      // to transparent and open a dark ring around the whole picture mid-whip.
       ctx.filter = 'none';
+      ctx.imageSmoothingEnabled = true;
       ctx.drawImage(layer.canvas as unknown as CanvasImageSource, 0, 0, size.width, size.height);
     } finally {
       ctx.restore();

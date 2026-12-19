@@ -4,6 +4,7 @@ import {
   captionPop,
   childEnter,
   drawDepthBackdrop,
+  drawSoftPlateShadow,
   entranceOffset,
   exitAccelerate,
   exitDurationFor,
@@ -40,6 +41,9 @@ class DepthCtx {
   stroke(): void { this.ops.push({ op: 'stroke', args: [] }); }
   createLinearGradient(): GradientStub { return new GradientStub(); }
   createRadialGradient(): GradientStub { return new GradientStub(); }
+  arcTo(...args: unknown[]): void { this.ops.push({ op: 'arcTo', args }); }
+  closePath(): void { this.ops.push({ op: 'closePath', args: [] }); }
+  fill(): void { this.ops.push({ op: 'fill', args: [] }); }
 }
 
 describe('studio motion primitives', () => {
@@ -164,6 +168,21 @@ describe('studio motion primitives', () => {
     expect(states[2].revealed).toBe(false);
     expect(states[2].alpha).toBeLessThan(states[0].alpha);
     expect(states[1].scale).toBeGreaterThan(0.95);
+  });
+
+  it('shadows a rounded plate with a rounded path, not a square slab', () => {
+    const ctx = new DepthCtx();
+    drawSoftPlateShadow(
+      ctx as unknown as CanvasRenderingContext2D,
+      { x: 40, y: 60, width: 300, height: 180 },
+      12,
+    );
+    // A square fillRect under a rounded card shows four hard corners behind
+    // the fill. The plate must be a closed rounded path instead.
+    expect(ctx.ops.filter((entry) => entry.op === 'fillRect')).toHaveLength(0);
+    expect(ctx.ops.filter((entry) => entry.op === 'arcTo').length).toBeGreaterThanOrEqual(4);
+    expect(ctx.ops.some((entry) => entry.op === 'closePath')).toBe(true);
+    expect(ctx.ops.some((entry) => entry.op === 'fill')).toBe(true);
   });
 
   it('plans scene cuts on real beat onsets, not a fixed grid', () => {

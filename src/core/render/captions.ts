@@ -159,6 +159,10 @@ function buildCaptionLines(
   let current: CaptionToken[] = [];
   let currentWidth = 0;
   for (const token of tokens) {
+    // Punctuation-only tokens (a lone dash, an ellipsis from a transcript
+    // segment) carry no reading weight but do consume a line slot. Drop them
+    // rather than let them start a line.
+    if (!/\p{L}|\p{N}/u.test(token.text)) continue;
     const added = current.length === 0 ? token.width : spaceWidth + token.width;
     if (current.length > 0 && currentWidth + added > maxWidth) {
       lines.push({ tokens: current, width: currentWidth });
@@ -170,6 +174,25 @@ function buildCaptionLines(
     }
   }
   if (current.length > 0) lines.push({ tokens: current, width: currentWidth });
+
+  // Orphan guard: a wrapped last line holding one short word ("BEAT" alone
+  // under "CUT ON THE") is the most visible wrap flaw in a stacked caption.
+  // Pull the preceding word down so the last line carries at least two, as
+  // long as the pair still fits the measure.
+  if (lines.length > 1) {
+    const last = lines[lines.length - 1];
+    const prev = lines[lines.length - 2];
+    if (last.tokens.length === 1 && prev.tokens.length > 1) {
+      const carry = prev.tokens[prev.tokens.length - 1];
+      const carriedWidth = carry.width + spaceWidth + last.width;
+      if (carriedWidth <= maxWidth) {
+        prev.tokens.pop();
+        prev.width -= carry.width + spaceWidth;
+        last.tokens.unshift(carry);
+        last.width = carriedWidth;
+      }
+    }
+  }
   return lines.length > 0 ? lines : [{ tokens: [], width: 0 }];
 }
 
@@ -294,6 +317,11 @@ function drawOutlinedText(
   ctx.restore();
 }
 
+/** Accelerating cue exit curve (`t^2.2`): starts slow, leaves decisively. */
+function easeExit(t: number): number {
+  return Math.pow(clamp01(t), 2.2);
+}
+
 /**
  * Draw every caption cue that is live at `time`.
  * Returns the output-space rects that were painted.
@@ -357,6 +385,21 @@ export function drawCaptionClip(
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
 
+    // Cue exit. A caption that is simply absent on the next frame reads as a
+    // dropped frame; a short fade under the same accelerating curve the motion
+    // templates use reads as intent. The ramp is deliberately short (a caption
+    // must stay legible until the words stop) and only applies to held cue
+    // boundaries, never to a cue that ends because the clip ends.
+    const cueExitDuration = Math.min(0.18, (cue.end - cue.start) * 0.3);
+    const cueExit = cueExitDuration > 0
+      ? clamp01((time - (cue.end - cueExitDuration)) / cueExitDuration)
+      : 0;
+    if (cueExit > 0) {
+      ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * (1 - easeExit(cueExit)));
+      // Drop a hair as it leaves so the plate does not shear off flat.
+      ctx.translate(0, easeExit(cueExit) * layout.fontSizePx * 0.18);
+    }
+
     if (style.preset === 'bounce') {
       const bounce = computeBounceScale(time - cue.start);
       const cx = blockCenterX;
@@ -368,11 +411,10 @@ export function drawCaptionClip(
 
     if (style.background) {
       ctx.fillStyle = style.background;
-      if (style.preset === 'boxed' || style.preset === 'hormozi' || style.preset === 'bounce') {
-        drawRoundedPill(ctx, left, top, layout.blockWidth, layout.blockHeight, layout.fontSizePx * 0.2);
-      } else {
-        ctx.fillRect(left, top, layout.blockWidth, layout.blockHeight);
-      }
+      // Every preset with a plate gets the same soft-cornered shape. A square
+      // slab under rounded type is the single cheapest tell of an amateur
+      // caption, so the plate radius is part of the house style, not a preset.
+      drawRoundedPill(ctx, left, top, layout.blockWidth, layout.blockHeight, layout.fontSizePx * 0.26);
     }
 
     const highlight = style.highlightColor ?? DEFAULT_HORMOZI_HIGHLIGHT;
@@ -422,25 +464,45 @@ export function drawCaptionClip(
               drawOutlinedText(ctx, token.text, x, y, layout.fontSizePx, style.color);
             }
           } else {
-            // Studio word reveal: active word pops with an overshoot, spoken
-            // words settle dimmer, upcoming words stay dim until their anchor.
+            // Studio word reveal: the active word pops with an overshoot, spoken
+            // words settle at a still-readable weight, and the *next* word or
+            // two wait at a dim look-ahead level. The floor used to be 0.55,
+            // which left the unspoken tail of a cue reading as a second, ghosted
+            // caption under the live one — the most common "why does this look
+            // broken" tell. Dropping it to 0.28 helped but still drew the whole
+            // remaining cue: a full future line of grey type hung in empty
+            // space until it was spoken, which reads as a render bug, not an
+            // anticipation. Only words inside a short horizon are drawn at all,
+            // so the caption looks like it is being written a word ahead
+            // instead of leaking a subtitle nobody has said yet.
+            // Bare type has nothing around it to frame a future word, so the horizon
+            // is short. Inside a plate the box is the frame: a dim run of upcoming
+            // words reads as a caption being written, not as stray grey type in
+            // open space, so plated cues keep the full look-ahead.
+            const LOOKAHEAD_WINDOW = 0.45;
             const revealed = time >= token.start;
-            const popScale = token.active ? wordPopScale(time - token.start) : revealed ? 1 : 0.94;
-            const alpha = token.active ? 1 : revealed ? 0.72 : 0.36;
+            const lookAhead = !revealed && token.start - time <= LOOKAHEAD_WINDOW;
+            const popScale = token.active ? wordPopScale(time - token.start) : 1;
+            const aheadAlpha = style.background || lookAhead ? 0.28 : 0;
+            // Beyond the horizon the token is neither spoken nor anticipated:
+            // draw nothing, but still advance x so later tokens keep their place.
+            const alpha = token.active ? 1 : revealed ? 0.86 : aheadAlpha;
             const cx = x + token.width / 2;
-            ctx.save();
-            try {
-              ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * alpha);
-              if (popScale !== 1) {
-                ctx.translate(cx, y);
-                ctx.scale(popScale, popScale);
-                ctx.translate(-cx, -y);
+            if (alpha > 0) {
+              ctx.save();
+              try {
+                ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * alpha);
+                if (popScale !== 1) {
+                  ctx.translate(cx, y);
+                  ctx.scale(popScale, popScale);
+                  ctx.translate(-cx, -y);
+                }
+                ctx.fillStyle =
+                  token.active && style.highlightColor ? style.highlightColor : style.color;
+                ctx.fillText(token.text, x, y);
+              } finally {
+                ctx.restore();
               }
-              ctx.fillStyle =
-                token.active && style.highlightColor ? style.highlightColor : style.color;
-              ctx.fillText(token.text, x, y);
-            } finally {
-              ctx.restore();
             }
           }
         }

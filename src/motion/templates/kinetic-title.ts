@@ -11,10 +11,9 @@
 import type { MotionInstance } from '../../core/types';
 import type { MotionParam, MotionSize, MotionTemplate } from '../types';
 import type { Rect } from '../anim';
-import { clamp, clamp01, ease } from '../anim';
+import { clamp, clamp01, ease, smoothstep } from '../anim';
 import {
   clipRect,
-  drawRule,
   drawRuleReveal,
   drawText,
   drawTicks,
@@ -22,7 +21,6 @@ import {
   fitText,
   FONT_MONO,
   isPortrait,
-  setFont,
   type TextLayout,
 } from '../draw';
 import {
@@ -66,32 +64,6 @@ const PARAMS: MotionParam[] = [
   alignParam('left'),
   positionParam('center', ['top', 'center', 'bottom']),
 ];
-
-function drawOutlinedText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  options: {
-    size: number;
-    weight: number;
-    color: string;
-    align: 'left' | 'center' | 'right';
-    lineWidth: number;
-    alpha: number;
-  },
-): void {
-  if (!text) return;
-  ctx.save();
-  setFont(ctx, { size: options.size, weight: options.weight });
-  ctx.strokeStyle = options.color;
-  ctx.lineWidth = options.lineWidth;
-  ctx.globalAlpha = Math.max(0, Math.min(1, (ctx.globalAlpha ?? 1) * options.alpha));
-  ctx.textAlign = options.align;
-  ctx.textBaseline = 'top';
-  ctx.strokeText(text, x, y);
-  ctx.restore();
-}
 
 /** Cover-fit the subject footage into the full frame with a spring zoom-in. */
 function drawSubject(
@@ -169,7 +141,17 @@ function draw(
   const ruleWidth = Math.min(maxWidth, safe.width);
   const ruleX =
     align === 'left' ? x : align === 'right' ? x - ruleWidth : x - ruleWidth / 2;
-  const ruleY = blockTop + eyebrowHeight + headlineHeight + types.small * 0.55;
+  // The rule hangs off the *last line's cap bottom*, not off the text box.
+  // `headline.height` is lines x lineHeight and the glyphs are drawn at
+  // baseline 'top', so the final line's caps end well above the box bottom.
+  // Parking the rule on the box left a ~60px void under the headline and
+  // pushed the subtext down into the rule.
+  const capBottomInset = lineHeight - headline.size * 0.72;
+  const headlineCapBottom = blockTop + eyebrowHeight + headlineHeight - capBottomInset;
+  const ruleY = headlineCapBottom + types.small * 0.78;
+  // Subtext keeps its own measure below the rule rather than being positioned
+  // as a multiple of the rule's y: the two rows must never share pixels.
+  const subBaselineY = ruleY + types.small * 1.55;
 
   beginFrame(ctx, frame, {});
   // templates draw in top-left canvas coordinates
@@ -179,8 +161,11 @@ function draw(
   // The exit is sized from the panel entrance it answers, not an arbitrary 0.42.
   const exit = exitAccelerate(localTime, duration, exitDurationFor(MOTION.panel.duration));
   const seconds = Math.max(0, localTime);
-  const titleFloat = Math.sin(seconds * 1.4 + 0.4) * size.height * 0.004;
-  const titleBreath = 1 + 0.005 * Math.sin(seconds * 1.15);
+  // Idle drift resolves. A card that breathes forever looks unsteady; a card
+  // that settles shows the motion was designed and then decided to stop.
+  const settle = 1 - smoothstep(clamp01((seconds - 0.5) / 1.8));
+  const titleFloat = Math.sin(seconds * 1.4 + 0.4) * size.height * 0.004 * settle;
+  const titleBreath = 1 + 0.005 * Math.sin(seconds * 1.15) * settle;
 
   // ---- depth layers: backdrop / mid card / foreground subject -------------
   // Full-bleed subject is a big surface: it lands, it does not bounce.
@@ -197,7 +182,7 @@ function draw(
 
   // layer 2 (mid): accent card drifting opposite to the backdrop
   const midShiftX = -(progress - 0.5) * size.width * 0.05;
-  const midShiftY = Math.sin(seconds * 0.9 + 0.8) * size.height * 0.012;
+  const midShiftY = Math.sin(seconds * 0.9 + 0.8) * size.height * 0.012 * settle;
   const ghost = media
     ? {
         x: size.width * (landscape ? 0.07 : 0.05) + midShiftX,
@@ -236,14 +221,19 @@ function draw(
   }
 
   // layer 3 (foreground): footage card with soft shadow, breathing and counter-drift
-  const breathe = 1 + 0.012 * Math.sin(seconds * 1.7);
-  const floatY = Math.sin(seconds * 1.25) * size.height * 0.006;
+  const breathe = 1 + 0.012 * Math.sin(seconds * 1.7) * settle;
+  const floatY = Math.sin(seconds * 1.25) * size.height * 0.006 * settle;
   if (media) {
     const cardW = size.width * (landscape ? 0.82 : 0.88);
-    const cardH = size.height * (landscape ? 0.72 : 0.5);
+    // Portrait used to run a half-height card nudged above centre (`0.42`).
+    // On a 1080x1920 frame that ended the footage around y=1590 and left a
+    // ~250 px band of empty backdrop between the card and the tick row, so the
+    // card looked placed rather than composed. The card now matches the
+    // landscape framing — 0.72 tall on the frame's midline — which leaves the
+    // same margin top and bottom and lets the type block sit inside the image.
+    const cardH = size.height * 0.72;
     const cardCx = size.width / 2 - (progress - 0.5) * size.width * 0.03;
-    const cardCy =
-      size.height * (landscape ? 0.5 : position === 'top' ? 0.57 : 0.42) + floatY;
+    const cardCy = size.height * 0.5 + floatY;
     const cardPop = (0.9 + 0.1 * subjectEnter) * breathe;
     const cardRect = { x: -cardW / 2, y: -cardH / 2, width: cardW, height: cardH };
     ctx.save();
@@ -297,36 +287,34 @@ function draw(
     }
   }
 
-  // darkened rounded scrim behind the type block so type separates from depth
+  // Soft elliptical scrim behind the type block. A rounded rectangle here
+  // reads as a floating card with a hard cut where it meets the frame; a
+  // radial falloff has no visible edge anywhere, so the type separates from
+  // the depth layers without announcing a shape.
   ctx.save();
   try {
-    const pad = types.small * 1.1;
-    const scrimX = align === 'left' ? safe.x - pad : align === 'right' ? safe.x + safe.width - ruleWidth - pad : safe.x + (safe.width - ruleWidth) / 2 - pad;
-    const scrimW = Math.min(size.width - Math.max(0, scrimX) - pad, ruleWidth + pad * 2);
-    ctx.globalAlpha = 0.72;
-    drawRoundedShadow(
-      ctx,
-      {
-        x: Math.max(pad * 0.4, scrimX),
-        y: blockTop - pad + titleFloat,
-        width: Math.max(1, scrimW),
-        height: blockHeight + pad * 2 - footHeight * 0.6,
-      },
-      18 * scale,
-      { spread: 16 * scale, offsetY: 10 * scale, alpha: 0.3, layers: 2 },
-    );
-    ctx.fillStyle = 'rgba(8,7,6,0.62)';
-    roundRectPath(
-      ctx,
-      {
-        x: Math.max(pad * 0.4, scrimX),
-        y: blockTop - pad + titleFloat,
-        width: Math.max(1, scrimW),
-        height: blockHeight + pad * 2 - footHeight * 0.6,
-      },
-      18 * scale,
-    );
-    ctx.fill();
+    const measureHeight = blockHeight - footHeight;
+    const centreX = ruleX + ruleWidth / 2;
+    const centreY = blockTop + titleFloat + measureHeight / 2;
+    // The scrim has to hold up under the *subtext*, which runs the full
+    // measure to the right of the headline's first line. At 0.62 x ruleWidth
+    // the falloff reached zero before the end of that line, so the support
+    // copy landed on bare saturated footage and grey-on-yellow disappeared.
+    // Stretching the ellipse and holding 0.5 out to three quarters keeps the
+    // headline's core dark while giving the last word of the subtext a floor.
+    const radiusX = Math.max(1, ruleWidth * 0.82 + types.small * 1.6);
+    const radiusY = Math.max(1, measureHeight * 0.72 + types.small);
+    ctx.translate(centreX, centreY);
+    ctx.scale(1, radiusY / radiusX);
+    const scrim = ctx.createRadialGradient(0, 0, 0, 0, 0, radiusX);
+    scrim.addColorStop(0, 'rgba(8,7,6,0.8)');
+    scrim.addColorStop(0.6, 'rgba(8,7,6,0.66)');
+    scrim.addColorStop(0.86, 'rgba(8,7,6,0.34)');
+    scrim.addColorStop(1, 'rgba(8,7,6,0)');
+    ctx.fillStyle = scrim;
+    const overW = size.width * 1.6;
+    const overH = size.height * 1.6;
+    ctx.fillRect(-overW / 2, -overH / 2, overW, overH);
   } finally {
     ctx.restore();
   }
@@ -373,14 +361,20 @@ function draw(
       childEnter(localTime, 4, children, { stepMs: step, duration: MOTION.micro.duration }),
     );
 
-    // vertical folio on portrait frames only — the margins are too tight on 16:9
-    if (isPortrait(size)) {
-      drawVerticalText(ctx, 'MITTI MOTION / TITLES', safe.x + safe.width - types.micro * 0.9, safe.y + safe.height, {
-        size: types.micro * 0.86,
+    // Vertical folio, portrait only, and only when the type sits on the depth
+    // backdrop. The portrait card is 0.88 wide — flush with the safe area — so
+    // it covers every pixel the rotated folio used to occupy; the mark then
+    // rendered as 0.26-alpha glyphs smeared across the footage's lower-right
+    // corner, which reads as a rendering fault, not as a logo. Without footage
+    // it stays: it is a watermark on the backdrop, where it belongs.
+    if (isPortrait(size) && !media) {
+      const folioY = safe.y + safe.height - types.micro * 2.6;
+      drawVerticalText(ctx, 'TITLES / MITTI MOTION', safe.x + safe.width - types.micro * 0.9, folioY, {
+        size: types.micro * 0.8,
         weight: 500,
         family: FONT_MONO,
         color: style.color,
-        alpha: 0.34 * eyebrowEase,
+        alpha: 0.26 * eyebrowEase,
         tracking: types.micro * 0.14,
         uppercase: true,
       });
@@ -398,7 +392,10 @@ function draw(
       );
       const ruleStart =
         align === 'left' ? x + eyebrowWidth + types.small * 0.8 : align === 'right' ? x - eyebrowWidth - types.small * 0.8 : x + eyebrowWidth / 2 + types.small * 0.8;
-      const ruleEnd = align === 'right' ? safe.x : safe.x + safe.width;
+      // The eyebrow rule measures the *type block*, not the safe area: running
+      // it to the frame edge leaves a stray hairline floating past the copy.
+      const ruleEnd =
+        align === 'left' ? ruleX + ruleWidth : align === 'right' ? ruleX : ruleX + ruleWidth;
       if (align !== 'center' && Math.abs(ruleEnd - ruleStart) > 1) {
         drawRuleReveal(
           ctx,
@@ -433,25 +430,17 @@ function draw(
           const rise = entranceOffset(lineRaw, lineProgress, lineHeight * 0.32);
           const drawY = y + rise;
           clipRect(ctx, { ...lineRect, width: Math.max(1, lineRect.width * clamp01(lineProgress * 1.35)) }, () => {
-            if (index % 2 === 1) {
-              drawOutlinedText(ctx, line, x, drawY, {
-                size: headline.size,
-                weight: 520,
-                color: style.color,
-                align,
-                lineWidth: Math.max(1, types.hairline * 1.5),
-                alpha: 0.94,
-              });
-            } else {
-              drawText(ctx, line, x, drawY, {
-                size: headline.size,
-                weight: 520,
-                color: style.color,
-                align,
-                baseline: 'top',
-                alpha: 0.98,
-              });
-            }
+            // One weight for every line. Alternating outline/solid only reads
+            // as intent when the split is authored; on an auto-wrapped headline
+            // it just looks like the second line lost its fill.
+            drawText(ctx, line, x, drawY, {
+              size: headline.size,
+              weight: 520,
+              color: style.color,
+              align,
+              baseline: 'top',
+              alpha: 0.98,
+            });
           });
         }
         y += lineHeight;
@@ -467,17 +456,36 @@ function draw(
       from: align === 'right' ? 'right' : align === 'left' ? 'left' : 'center',
     });
     if (subtext) {
-      drawMetaCopy(ctx, subtext, x, ruleY + types.body * 0.92 + (1 - subProgress) * types.small * 0.6, frame, {
-        size: types.small,
-        align,
-        alpha: 0.78 * subProgress,
-      });
+      // Support copy sits on top of whatever the footage happens to be doing,
+      // so it needs its own separation: a short soft shadow underneath and a
+      // half-weight step up from 450 to 520. On a yellow bar the old 450 at
+      // 0.78 vanished no matter how the scrim was tuned.
+      ctx.save();
+      try {
+        ctx.shadowColor = 'rgba(8,7,6,0.62)';
+        ctx.shadowBlur = 14 * scale;
+        ctx.shadowOffsetY = 1 * scale;
+        drawMetaCopy(ctx, subtext, x, subBaselineY + (1 - subProgress) * types.small * 0.6, frame, {
+          size: types.small,
+          weight: 520,
+          align,
+          alpha: 0.9 * subProgress,
+        });
+      } finally {
+        ctx.restore();
+      }
     }
     if (footProgress > 0) {
-      const footY = safe.y + safe.height - types.micro * 0.4;
+      // The tick row and the folio sit on one baseline block, and the tick
+      // row is the only rule down here. The old code also stroked a separate
+      // full-width hairline on the safe-area bottom, which put two hairlines
+      // a few pixels apart at different widths — the classic "why does this
+      // look slightly wrong" pair. One line, one weight.
+      const footY = safe.y + safe.height;
+      const tickBaseline = footY - types.micro * 0.1;
       const footRect = {
         x: align === 'right' ? safe.x + safe.width * 0.35 : safe.x,
-        y: footY - types.micro,
+        y: tickBaseline - types.micro,
         width: safe.width * 0.65,
         height: types.micro,
       };
@@ -492,13 +500,17 @@ function draw(
           seed: 3,
         });
       });
+      // Folio sits above the tick row so the ticks stay the lowest mark.
+      // The figure is the line count, not the word count: "01 / 01" on a
+      // one-line title says nothing and "01 / 02" for a four-word title is
+      // invented metadata. One line reads "01", two lines "02" — a folio that
+      // is always true and always legible.
+      const folio = String(Math.max(1, lineCount)).padStart(2, '0');
       drawText(
         ctx,
-        `${String(Math.max(1, lineCount)).padStart(2, '0')} / ${String(
-          Math.max(1, Math.ceil(text.split(/\s+/).filter(Boolean).length / 3)),
-        ).padStart(2, '0')}`,
+        folio,
         align === 'right' ? safe.x : safe.x + safe.width,
-        footY - types.micro * 1.95,
+        footY - types.micro * 2.1,
         {
           size: types.micro * 0.85,
           weight: 500,
@@ -509,19 +521,11 @@ function draw(
         },
       );
     }
-    drawRule(ctx, safe.x, safe.y + safe.height, safe.x + safe.width * footProgress, safe.y + safe.height, {
-      color: style.color,
-      width: Math.max(1, types.hairline * 0.8),
-      alpha: 0.3,
-    });
   } finally {
     ctx.restore();
   }
 
   endFrame(ctx);
-  // keep `headlineHeight` and `subHeight` part of the layout contract
-  void headlineHeight;
-  void subHeight;
 }
 
 export const kineticTitle: MotionTemplate = {

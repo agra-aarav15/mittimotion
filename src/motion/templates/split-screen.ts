@@ -20,13 +20,15 @@ import type { MotionInstance } from '../../core/types';
 import type { EaseName } from '../types';
 import type { MotionParam, MotionSize, MotionTemplate } from '../types';
 import type { Rect } from '../anim';
-import { clamp, clamp01 } from '../anim';
+import { clamp, clamp01, smoothstep } from '../anim';
 import {
   drawPlate,
   drawText,
   fitText,
   measureText,
+  truncateText,
   FONT_MONO,
+  FONT_UI,
 } from '../draw';
 import {
   accentParam,
@@ -167,6 +169,15 @@ export function splitScreenPresetFor(size: MotionSize): SplitScreenPresetId {
 
 /** One warning per missing size, so a 60 fps preview does not flood the log. */
 const warnedSizes = new Set<string>();
+
+/**
+ * The brand warm accent, at full strength.
+ *
+ * `style.accent` defaults to `DEFAULT_ACCENT` (#1a1715) for every template, so
+ * anywhere this template wants *the* accent it has to name it rather than
+ * inherit it. Shared with the seam caption bar.
+ */
+const WARM = '#ff6a1a';
 
 /** Sizes already reported as lacking a preset (exposed for tests). */
 export function splitScreenWarnedSizes(): string[] {
@@ -783,11 +794,14 @@ function drawCaption(
   const pillDy = (1 - clamp01(enter)) * pillHeight * 0.55 + exit * pillHeight * 0.35;
   if (Math.abs(pillDy) > 0.01) ctx.translate(0, pillDy);
 
-  fillRounded(ctx, pill, pillHeight / 2, style.accent, 0.96);
+  // The seam caption is the one place the warm accent is allowed to be a
+  // surface rather than a hairline. A charcoal slab here reads as a UI toast;
+  // the accent bar reads as branded broadcast furniture. Ink text on it, not
+  // ivory: ivory on #ff6a1a is ~2.5:1 and smears at export compression.
+  fillRounded(ctx, pill, pillHeight / 2, WARM, 0.97);
 
-  // live dot, then the words: current word pops, spoken/upcoming words dim
-  const dotR = Math.max(1.5, 2.4 * layout.scale);
-  drawDot(ctx, pill.x + padX * 0.72, pill.y + pillHeight / 2, dotR, style.color, 0.85);
+  // No bullet. The marker sat at padX * 0.72 while the run started at padX,
+  // so it collided with the first glyph and pushed the optical centre left.
 
   const elapsed = time - cue;
   let activeIndex = -1;
@@ -808,7 +822,7 @@ function drawCaption(
     const alpha = active ? 1 : revealed ? 0.66 : 0.34;
     drawText(ctx, text, cursor, baselineY, {
       ...font,
-      color: style.color,
+      color: '#1a1715',
       baseline: 'middle',
       alpha,
       maxWidth: maxTextWidth,
@@ -998,7 +1012,22 @@ function draw(
       frame.style.accent,
       0.12,
     );
-    drawPlate(ctx, { x: 0, y: layout.seamY, width: layout.width, height: Math.max(1, scale) }, frame.style.color, 0.22);
+    // The seam rule lives inside the card's measure, not across the whole
+    // frame. Run edge to edge over the footage it stops being a seam and
+    // becomes a stray bright hairline on top of the picture; stopping it at
+    // the card edges also lets the accent caption bar sit *on* the rule
+    // instead of being crossed by it.
+    drawPlate(
+      ctx,
+      {
+        x: layout.card.x,
+        y: layout.seamY,
+        width: Math.max(1, layout.card.width),
+        height: Math.max(1, scale),
+      },
+      WARM,
+      0.34,
+    );
   }
 
   if (guide) {
@@ -1023,8 +1052,11 @@ function draw(
     const cardCx = card.x + card.width / 2;
     const cardCy = card.y + card.height / 2;
     const seconds = Math.max(0, localTime);
-    const breathe = 1 + 0.006 * Math.sin(seconds * 1.65);
-    const floatY = Math.sin(seconds * 1.25 + 0.5) * card.height * 0.006;
+    // Drift settles instead of running forever: a card that never stops
+    // breathing reads as a loop artefact rather than a designed hold.
+    const settle = 1 - smoothstep(clamp01((seconds - 0.5) / 1.8));
+    const breathe = 1 + 0.006 * Math.sin(seconds * 1.65) * settle;
+    const floatY = Math.sin(seconds * 1.25 + 0.5) * card.height * 0.006 * settle;
     ctx.save();
     const cardAlpha = startsOnFrame ? 1 : clamp01(cardEnter * 1.3);
     ctx.globalAlpha = clamp01((ctx.globalAlpha ?? 1) * cardAlpha * (1 - cardExit));
@@ -1040,17 +1072,59 @@ function draw(
     const radius = 18 * scale;
     const ink = cardStyle.ink;
     const paper = cardStyle.paper;
-    const warm = '#ff6a1a';
+    const warm = WARM;
 
     // stage plate: dark rounded card that holds both text and panels
-    fillRounded(ctx, card, radius, ink, 1);
+    ctx.save();
+    try {
+      ctx.shadowColor = 'rgba(0,0,0,0.55)';
+      ctx.shadowBlur = 46 * scale;
+      ctx.shadowOffsetY = 18 * scale;
+      fillRounded(ctx, card, radius, ink, 1);
+    } finally {
+      ctx.restore();
+    }
     ctx.save();
     try {
       roundedPath(ctx, card, radius);
       ctx.clip();
 
-      // headline negative space: top band with a slow warm sheen
+      // Lift the slab off the stage. `ink` is #1a1715 and the stage is
+      // #0c0b0a — a ~3% luminance step, so the card had no edge and the
+      // composition read as one dark field with a dead band in it. A low
+      // white wash plus two stacked shadows (contact + ambient) gives the
+      // card a real surface without turning it into a light box.
+      const lift = ctx.createLinearGradient(0, card.y, 0, card.y + card.height);
+      lift.addColorStop(0, 'rgba(255,255,255,0.055)');
+      lift.addColorStop(0.45, 'rgba(255,255,255,0.02)');
+      lift.addColorStop(1, 'rgba(0,0,0,0.16)');
+      ctx.fillStyle = lift;
+      ctx.fillRect(card.x, card.y, card.width, card.height);
+
+      // Headline band, sized from the card. The type is then fitted to the space
+      // that is actually left: the old code set the headline at h2 *inside* a
+      // fixed 22% band, so on a short card the headline's descenders ran under
+      // the top edge of the panels and got sliced off. Fitting to the band
+      // keeps the composition and guarantees the type clears the panels.
       const bandH = card.height * 0.22;
+      const bandPadX = card.width * 0.045;
+      const bandLeft = card.x + bandPadX;
+      const bandMaxW = card.width - bandPadX * 2;
+      const labelSize = frame.types.micro;
+      const bandLead = bandH * 0.13;
+      const labelTop = card.y + bandLead;
+      const headTop = labelTop + labelSize * 1.7;
+      const headRoom = Math.max(labelSize, card.y + bandH - headTop - bandH * 0.1);
+      const head = fitText(ctx, cardStyle.headline, {
+        maxWidth: bandMaxW * 0.78,
+        maxLines: 1,
+        startSize: Math.min(frame.types.h2, headRoom / 1.26),
+        minSize: Math.min(frame.types.micro, headRoom / 1.26),
+        weight: 620,
+        lineHeight: 1.26,
+      });
+
+      // slow warm sheen across the band
       const sheenX = card.x - card.width * 0.3 + ((seconds * 0.22) % 1.6) * card.width;
       const sheen = ctx.createLinearGradient(sheenX, 0, sheenX + card.width * 0.35, 0);
       sheen.addColorStop(0, 'rgba(255,106,26,0)');
@@ -1070,24 +1144,14 @@ function draw(
         0.14,
       );
 
-      const bandPadX = card.width * 0.045;
-      const bandLeft = card.x + bandPadX;
-      const bandMaxW = card.width - bandPadX * 2;
-      drawText(ctx, 'SPLIT VIEW / 01', bandLeft, card.y + bandH * 0.2, {
-        size: frame.types.micro,
+      drawText(ctx, 'SPLIT VIEW / 01', bandLeft, labelTop, {
+        size: labelSize,
         weight: 600,
         family: FONT_MONO,
         color: warm,
         alpha: 0.92,
       });
-      const head = fitText(ctx, cardStyle.headline, {
-        maxWidth: bandMaxW * 0.78,
-        maxLines: 1,
-        startSize: frame.types.h2,
-        minSize: frame.types.micro,
-        weight: 620,
-      });
-      drawText(ctx, head.lines[0] ?? cardStyle.headline, bandLeft, card.y + bandH * 0.42, {
+      drawText(ctx, head.lines[0] ?? cardStyle.headline, bandLeft, headTop, {
         size: head.size,
         weight: 620,
         color: paper,
@@ -1095,22 +1159,34 @@ function draw(
         alpha: 0.98,
         maxWidth: bandMaxW,
       });
+      // The supporting line lives here and only here. It used to be painted a
+      // second time inside the left panel, which read as a duplication bug.
+      //
+      // One line, honestly truncated. `fitText` was asked for a single line but
+      // could not shrink past 85% of the label size, so it returned two and
+      // this code painted `lines[0]` — then `drawText`'s maxWidth squeezed the
+      // surviving word flat against the right edge. A measured ellipsis is
+      // what the frame actually needs: same size, same weight, real ending.
       if (card.width > 380 * scale) {
-        const bodyFit = fitText(ctx, cardStyle.body, {
-          maxWidth: bandMaxW * 0.3,
-          maxLines: 1,
-          startSize: frame.types.micro,
-          minSize: frame.types.micro * 0.85,
-          weight: 500,
+        const metaSize = labelSize;
+        const metaFont = { size: metaSize, weight: 500, family: FONT_UI };
+        // Reserve the eyebrow's own measure, not a fixed fraction: the label
+        // and the meta share one baseline row, so the split is what is left
+        // after the label, never a guess that can starve the meta.
+        const labelWidth = measureText(ctx, 'SPLIT VIEW / 01', {
+          size: metaSize,
+          weight: 600,
+          family: FONT_MONO,
         });
-        drawText(ctx, bodyFit.lines[0] ?? cardStyle.body, card.x + card.width - bandPadX, card.y + bandH * 0.36, {
-          size: bodyFit.size,
+        const metaMaxW = Math.max(1, bandMaxW - labelWidth - labelSize * 2.2);
+        const meta = truncateText(ctx, cardStyle.body, metaMaxW, metaFont);
+        drawText(ctx, meta, card.x + card.width - bandPadX, labelTop, {
+          size: metaSize,
           weight: 500,
           color: paper,
           align: 'right',
           baseline: 'top',
           alpha: 0.62,
-          maxWidth: bandMaxW * 0.3,
         });
       }
 
@@ -1154,15 +1230,19 @@ function draw(
               zoom: 1.06 + 0.02 * Math.sin(seconds * 1.3),
               offsetX: Math.sin(seconds * 0.7) * 10 * scale,
             });
-            ctx.fillStyle = 'rgba(8,7,6,0.55)';
-            ctx.fillRect(leftPanel.x, leftPanel.y + leftPanel.height * 0.74, leftPanel.width, leftPanel.height * 0.26);
-            drawText(ctx, cardStyle.body, leftPanel.x + 16 * scale, leftPanel.y + leftPanel.height * 0.82, {
-              size: Math.max(frame.types.micro, frame.types.small),
-              weight: 500,
-              color: paper,
-              alpha: 0.86,
-              maxWidth: leftPanel.width - 32 * scale,
-            });
+            // Panel 1 carries the crop alone: the band already states the body copy,
+            // and repeating it here reads as a rendering fault. Only a soft base
+            // gradient remains to settle the panel onto the card.
+            const baseFade = ctx.createLinearGradient(
+              0,
+              leftPanel.y + leftPanel.height * 0.62,
+              0,
+              leftPanel.y + leftPanel.height,
+            );
+            baseFade.addColorStop(0, 'rgba(8,7,6,0)');
+            baseFade.addColorStop(1, 'rgba(8,7,6,0.42)');
+            ctx.fillStyle = baseFade;
+            ctx.fillRect(leftPanel.x, leftPanel.y + leftPanel.height * 0.62, leftPanel.width, leftPanel.height * 0.38);
           } else {
             fillRounded(ctx, leftPanel, panelRadius, paper, 1);
             for (let row = 0; row < 5; row += 1) {
@@ -1204,16 +1284,27 @@ function draw(
               zoom: 1.7 + 0.03 * Math.sin(seconds * 1.7 + 1),
               offsetX: Math.sin(seconds * 0.8) * 10 * scale,
             });
-            ctx.fillStyle = 'rgba(255,106,26,0.2)';
+            // A 20% full-panel tint flattens the crop to orange. Keep the accent as
+            // an edge-of-frame lift so the crop reads as footage, not as a swatch.
+            const panelTint = ctx.createLinearGradient(
+              rightPanel.x,
+              rightPanel.y,
+              rightPanel.x + rightPanel.width,
+              rightPanel.y + rightPanel.height,
+            );
+            panelTint.addColorStop(0, 'rgba(255,106,26,0.26)');
+            panelTint.addColorStop(0.55, 'rgba(255,106,26,0.08)');
+            panelTint.addColorStop(1, 'rgba(8,7,6,0.28)');
+            ctx.fillStyle = panelTint;
             ctx.fillRect(rightPanel.x, rightPanel.y, rightPanel.width, rightPanel.height);
-            ctx.fillStyle = 'rgba(8,7,6,0.5)';
-            ctx.fillRect(rightPanel.x, rightPanel.y + rightPanel.height * 0.82, rightPanel.width, rightPanel.height * 0.18);
-            drawText(ctx, '02', rightPanel.x + rightPanel.width / 2, rightPanel.y + rightPanel.height * 0.88, {
+            ctx.fillStyle = 'rgba(8,7,6,0.44)';
+            ctx.fillRect(rightPanel.x, rightPanel.y + rightPanel.height * 0.85, rightPanel.width, rightPanel.height * 0.15);
+            drawText(ctx, '02', rightPanel.x + rightPanel.width - 14 * scale, rightPanel.y + rightPanel.height - 20 * scale, {
               size: frame.types.micro,
               weight: 600,
               family: FONT_MONO,
               color: paper,
-              align: 'center',
+              align: 'right',
               alpha: 0.9,
             });
           } else {

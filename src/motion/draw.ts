@@ -416,19 +416,53 @@ export function fitText(
 ): TextLayout {
   const maxLines = Math.max(1, options.maxLines ?? 3);
   const minSize = options.minSize ?? 14;
+  const lineHeight = options.lineHeight ?? 1.08;
+  const font = (size: number): FontSpec => ({
+    size,
+    weight: options.weight,
+    family: options.family,
+  });
   let size = options.startSize;
   let layout = wrapText(ctx, text, {
     maxWidth: options.maxWidth,
-    font: { size, weight: options.weight, family: options.family },
-    lineHeight: (options.lineHeight ?? 1.08) * size,
+    font: font(size),
+    lineHeight: lineHeight * size,
   });
   while (size > minSize && (layout.lines.length > maxLines || layout.width > options.maxWidth + 0.5)) {
     size = Math.max(minSize, size * 0.94);
     layout = wrapText(ctx, text, {
       maxWidth: options.maxWidth,
-      font: { size, weight: options.weight, family: options.family },
-      lineHeight: (options.lineHeight ?? 1.08) * size,
+      font: font(size),
+      lineHeight: lineHeight * size,
     });
+  }
+  // A greedy wrap balances badly on short display copy: "CUT ON THE BEAT"
+  // fills line one and strands "BEAT" on line two, which reads as a typo, not
+  // a composition. When the last line is a runt (a single word under 40% of
+  // the widest line), tighten the measure so the words redistribute across
+  // the lines that already exist. Shrinking the type would only make the same
+  // runt smaller, so the size stays put.
+  if (layout.lines.length > 1) {
+    const widest = layout.width;
+    const runt = (candidate: TextLayout): boolean => {
+      const last = (candidate.lines[candidate.lines.length - 1] ?? '').trim();
+      if (!last || last.split(/\s+/).length !== 1) return false;
+      setFont(ctx, font(size));
+      return ctx.measureText(last).width < widest * 0.4;
+    };
+    if (runt(layout)) {
+      for (let attempt = 1; attempt <= 6; attempt += 1) {
+        const next = wrapText(ctx, text, {
+          maxWidth: options.maxWidth * (1 - 0.05 * attempt),
+          font: font(size),
+          lineHeight: lineHeight * size,
+        });
+        if (next.lines.length === layout.lines.length && !runt(next)) {
+          layout = next;
+          break;
+        }
+      }
+    }
   }
   return layout;
 }

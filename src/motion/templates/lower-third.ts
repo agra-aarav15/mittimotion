@@ -160,8 +160,11 @@ function draw(
       }
     }
 
+    // A near-opaque accent slab competes with the speaker it sits over. The
+    // plate keeps its accent identity but is scrim-weighted, so the footage
+    // still reads through and the name carries the contrast.
     if (usePlate) {
-      drawPlateWipe(ctx, plateRect, style.accent, plateProgress, 'left', 0.94);
+      drawPlateWipe(ctx, plateRect, style.accent, plateProgress, 'left', 0.82);
     } else {
       // No plate: keep an editorial hairline so the type still has a ground.
       drawRule(ctx, plateX, plateY, plateX + plateWidth * plateProgress, plateY, {
@@ -233,7 +236,9 @@ function draw(
       drawIndexMark(
         ctx,
         plateX + plateWidth - pad * 0.62,
-        plateY + (plateHeight - indexSize) / 2,
+        // The index sits on the eyebrow line, not the vertical centre: centred
+        // it lands beside the name and both look mis-registered.
+        plateY + padTop * 0.82,
         '01',
         {
           size: indexSize,

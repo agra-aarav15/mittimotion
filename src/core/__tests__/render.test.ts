@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { blendCompositeOperation, CanvasFrameRenderer, renderFrame } from '../render/compositor';
+import { blendCompositeOperation, CanvasFrameRenderer, panBlurAmount, renderFrame } from '../render/compositor';
 import { createClip, createProject } from '../project';
 import { DEFAULT_TRACKS } from '../types';
 import type { Clip, Project } from '../types';
 import type { FrameSize, FrameSource } from '../renderer';
 import { DEFAULT_CAPTION_STYLE, DEFAULT_TEXT_STYLE } from '../project';
+import { IDENTITY_EFFECT, type TransitionEffect } from '../transitions';
 import {
   DEFAULT_FRAME,
   FakeCanvasContext,
@@ -615,6 +616,31 @@ describe('per-clip pipeline (pixels)', () => {
     } finally {
       teardown();
     }
+  });
+});
+
+describe('whip-pan pan blur', () => {
+  const effect: TransitionEffect = { ...IDENTITY_EFFECT, panBlur: 20 };
+
+  it('gives overlay type 40% of the footage smear so the headline survives the pass', () => {
+    const footage = videoClip();
+    expect(panBlurAmount(footage, effect)).toBe(20);
+    for (const kind of ['motion', 'text', 'caption'] as const) {
+      const overlay = createClip({
+        id: `clip-${kind}`,
+        trackId: kind === 'caption' ? TRACK_IDS.caption : TRACK_IDS.overlay,
+        kind,
+        start: 0,
+        duration: 2,
+        ...(kind === 'text' ? { text: { text: 'HELLO', fontSize: 40 } } : {}),
+      });
+      expect(panBlurAmount(overlay, effect), kind).toBeCloseTo(8, 5);
+    }
+  });
+
+  it('leaves an untransitioned clip unblurred', () => {
+    expect(panBlurAmount(videoClip(), { ...effect, panBlur: 0 })).toBe(0);
+    expect(panBlurAmount(videoClip(), { ...effect, panBlur: undefined })).toBe(0);
   });
 });
 
