@@ -76,9 +76,18 @@ describe('caption rects stay inside platform chrome', () => {
     // The band sits above the bottom chrome; the pre-safe-zone layout put this
     // block at y 1454, which is under the bottom UI.
     expect(rect.y).toBeLessThan(1454);
-    expectClose(rect.x, 258.8);
+    // Centre on the frame, not on the asymmetric safe rect: the right action
+    // rail makes the safe rect's centre ~70 px left of the canvas centre.
+    expectClose(rect.x, VERTICAL_9_16.width / 2 - 422.4 / 2);
+    expectClose(rect.x + rect.width / 2, VERTICAL_9_16.width / 2);
     expectClose(rect.width, 422.4);
     expectClose(rect.y, 1092.08);
+  });
+
+  it('keeps a 4:5 caption on the frame centre too', () => {
+    const project = projectFor(PORTRAIT_4_5.width, PORTRAIT_4_5.height);
+    const { rect } = draw(project, PORTRAIT_4_5, captionClip());
+    expectClose(rect.x + rect.width / 2, PORTRAIT_4_5.width / 2);
   });
 
   it('keeps a 4:5 caption inside the Reels safe area', () => {
@@ -102,8 +111,13 @@ describe('caption rects stay inside platform chrome', () => {
 
     expect(rect.width).toBeLessThanOrEqual(safe.width - CAPTION_SIDE_PADDING_PX * 2);
     expect(rect.x + rect.width).toBeLessThanOrEqual(safe.x + safe.width);
-    // The block is centred in the safe area, not on the raw canvas.
-    expectClose(rect.x, safe.x + (safe.width - rect.width) / 2);
+    // A block this wide cannot sit on the frame centre without crossing the
+    // right action rail, so it is frame-centred and then clamped to the safe
+    // rect. Legibility wins over alignment in exactly this one case.
+    const frameCentredLeft = VERTICAL_9_16.width / 2 - rect.width / 2;
+    const clampedLeft = Math.min(frameCentredLeft, safe.x + safe.width - rect.width);
+    expectClose(rect.x, clampedLeft);
+    expect(rect.x).toBeLessThanOrEqual(frameCentredLeft);
   });
 
   it('keeps a top-positioned 9:16 caption below the top chrome', () => {

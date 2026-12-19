@@ -348,13 +348,26 @@ export function drawCaptionClip(
   const platform = captionSafePlatformForFrame(size);
   const zone = platform ? captionSafeArea(size, platform) : null;
   const blockWidthCap = zone ? Math.max(1, zone.width - CAPTION_SIDE_PADDING_PX * 2) : undefined;
-  const blockCenterX = zone ? zone.x + zone.width / 2 : size.width / 2;
   // Stack cues upward when several overlap (rare, but deterministic).
   let stackOffset = 0;
 
   for (const cue of live) {
     const layout = layoutCaptionCue(ctx, cue, style, size, time, scale, blockWidthCap);
-    const left = blockCenterX - layout.blockWidth / 2;
+    // Centre on the *frame*, not on the safe rect. The safe rect is asymmetric
+    // (the right action rail is wider than the left margin), so centring in it
+    // shifted every portrait caption ~70 px left of the frame and out of line
+    // with frame-centred titles, cards and lower thirds. Frame centring is the
+    // studio look; the clamp only engages for a block wide enough to reach the
+    // rail, which is the one case where alignment must yield to legibility.
+    let left: number;
+    if (zone) {
+      const minLeft = zone.x;
+      const maxLeft = Math.max(minLeft, zone.x + zone.width - layout.blockWidth);
+      left = Math.min(Math.max(size.width / 2 - layout.blockWidth / 2, minLeft), maxLeft);
+    } else {
+      left = size.width / 2 - layout.blockWidth / 2;
+    }
+    const blockCenterX = left + layout.blockWidth / 2;
     let top: number;
     if (zone && platform) {
       // No subject detection yet, so the ladder falls back to its bottom safe
