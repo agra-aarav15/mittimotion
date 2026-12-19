@@ -49,9 +49,13 @@ const wordmark = `<svg xmlns="http://www.w3.org/2000/svg" color="#111111" viewBo
 </svg>
 `;
 
-const MARK = 'M10 6 L43 32 L10 58 Z M34 6 L56 6 L56 58 L34 58 L49 32 Z';
-const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="MittiMotion">
-  <path fill="#FF6A1A" fill-rule="evenodd" d="${MARK}"/>
+// M monogram + one orange chip. Matches src/ui/brand/BrandMark.tsx and the
+// raster pipeline in scripts/generate-icons.mjs.
+const MARK = 'M10 54 V10 H21 L32 26 L43 10 H54 V54 H44 V32 L32 46 L20 32 V54 Z';
+const CHIP = '<rect fill="#FF6A1A" x="23" y="33" width="18" height="18"/>';
+const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" color="#0B0A09" role="img" aria-label="MittiMotion">
+  <path fill="currentColor" d="${MARK}"/>
+  ${CHIP}
 </svg>
 `;
 
@@ -59,8 +63,9 @@ const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width=
 // in the 64-cell: translate(64+72, (64 - 112*0.5)/2)  scale(0.5).
 const GAP_L = 72;
 const LK_W = 64 + GAP_L + wm.width * 0.5;
-const lockup = `<svg xmlns="http://www.w3.org/2000/svg" color="#111111" viewBox="0 0 ${LK_W} 64" width="${LK_W}" height="64" role="img" aria-label="MittiMotion">
-  <path fill="#FF6A1A" fill-rule="evenodd" d="${MARK}"/>
+const lockup = `<svg xmlns="http://www.w3.org/2000/svg" color="#0B0A09" viewBox="0 0 ${LK_W} 64" width="${LK_W}" height="64" role="img" aria-label="MittiMotion">
+  <path fill="currentColor" d="${MARK}"/>
+  ${CHIP}
   <g transform="translate(${64 + GAP_L} 4) scale(0.5)" >
     <g fill="none" stroke="currentColor" stroke-width="${S}">${wm.body}</g>
   </g>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MittiMotion — mark concepts</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: #0B0A09; font: 13px/1.4 system-ui, -apple-system, sans-serif; }
+  .row { display: grid; grid-template-columns: 220px 1fr; gap: 28px; padding: 26px 40px; border-bottom: 1px solid #eee; align-items: center; }
+  .row:last-child { border-bottom: 0; }
+  .name { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+  .desc { color: #666; font-size: 12px; margin-top: 3px; }
+  .cells { display: flex; align-items: center; gap: 40px; flex-wrap: wrap; }
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .cap { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: #999; }
+  .big { width: 96px; height: 96px; }
+  .m64 { width: 64px; height: 64px; }
+  .m32 { width: 32px; height: 32px; }
+  .m16 { width: 16px; height: 16px; }
+  .dark { background: #0B0A09; padding: 10px; border-radius: 8px; }
+  img { display: block; }
+</style>
+</head>
+<body>
+  <div class="row">
+    <div><div class="name">A — Play disc</div><div class="desc">Black disc, white play, one orange arc at lower right.</div></div>
+    <div class="cells">
+      <div class="cell"><img class="big" src="mitti-mark-a.svg"><span class="cap">96</span></div>
+      <div class="cell"><img class="m64" src="mitti-mark-a.svg"><span class="cap">64</span></div>
+      <div class="cell"><img class="m32" src="mitti-mark-a.svg"><span class="cap">32</span></div>
+      <div class="cell"><img class="m16" src="mitti-mark-a.svg"><span class="cap">16</span></div>
+      <div class="cell dark"><img class="m64" src="mitti-mark-a.svg"><span class="cap" style="color:#888">on dark</span></div>
+    </div>
+  </div>
+  <div class="row">
+    <div><div class="name">B — M monogram</div><div class="desc">12-unit M, orange square sitting in the counter.</div></div>
+    <div class="cells">
+      <div class="cell"><img class="big" src="mitti-mark-b.svg"><span class="cap">96</span></div>
+      <div class="cell"><img class="m64" src="mitti-mark-b.svg"><span class="cap">64</span></div>
+      <div class="cell"><img class="m32" src="mitti-mark-b.svg"><span class="cap">32</span></div>
+      <div class="cell"><img class="m16" src="mitti-mark-b.svg"><span class="cap">16</span></div>
+      <div class="cell dark"><img class="m64" src="mitti-mark-b.svg"><span class="cap" style="color:#888">on dark</span></div>
+    </div>
+  </div>
+  <div class="row">
+    <div><div class="name">C — Corner fold</div><div class="desc">Black slab with the top-right corner folded into an orange notch.</div></div>
+    <div class="cells">
+      <div class="cell"><img class="big" src="mitti-mark-c.svg"><span class="cap">96</span></div>
+      <div class="cell"><img class="m64" src="mitti-mark-c.svg"><span class="cap">64</span></div>
+      <div class="cell"><img class="m32" src="mitti-mark-c.svg"><span class="cap">32</span></div>
+      <div class="cell"><img class="m16" src="mitti-mark-c.svg"><span class="cap">16</span></div>
+      <div class="cell dark"><img class="m64" src="mitti-mark-c.svg"><span class="cap" style="color:#888">on dark</span></div>
+    </div>
+  </div>
+</body>
+</html>

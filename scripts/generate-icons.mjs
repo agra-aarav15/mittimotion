@@ -242,18 +242,12 @@ function sampleGradient(stops, t) {
 
 const BADGE_RADIUS = 0.22;
 const RIM_HALF = 0.011;
-const SLOT = { x: 0.51, width: 0.034, y: 0.18, height: 0.64, radius: 0.017 };
-const PLAY_POINTS = [
-  [0.435, 0.265],
-  [0.435, 0.735],
-  [0.82, 0.5],
-];
+
 /**
- * True ink bounds of trails + glyph + sparkle, used to fit the adaptive-icon
- * foreground inside the 66dp safe zone. The widest ink is the middle trail on the
- * left and the sparkle tip on the right; the tallest is the sparkle.
+ * True ink bounds of the M monogram, used to fit the adaptive-icon foreground
+ * inside the 66dp safe zone. The 64-cell mark spans x 10..54, y 10..54.
  */
-const GLYPH_BBOX = { x0: 10 / 64, x1: 56 / 64, y0: 6 / 64, y1: 58 / 64 };
+const GLYPH_BBOX = { x0: 10 / 64, x1: 54 / 64, y0: 10 / 64, y1: 54 / 64 };
 
 /** Where the emblem sits inside an adaptive-icon (108dp) layer. */
 function glyphTransform() {
@@ -269,28 +263,38 @@ function glyphTransform() {
 /**
  * Shade one point of the emblem.
  *
- * Detail ladder (mirrored by BrandMark.tsx so the SVG and the rasters match):
- *   full    (>= 26px) trails + twin bars + slotted play apex + sparkle
- *   compact (<  26px) trails + solid play apex: the slot is sub-pixel, and the
- *                     bars unioned with the triangle at that size read as a slab
+ * The mark is two shapes and two colours: a solid M monogram in the ink colour
+ * and one orange chip stamped into its lower counter. No gradient, no stroke.
+ * Mirrored exactly by `src/ui/brand/BrandMark.tsx` and `brand/mark.svg`.
  */
-const MARK_TRI = [
-  [10 / 64, 6 / 64],
-  [43 / 64, 32 / 64],
-  [10 / 64, 58 / 64],
-];
-const MARK_BLOCK = [
-  [34 / 64, 6 / 64],
-  [56 / 64, 6 / 64],
-  [56 / 64, 58 / 64],
-  [34 / 64, 58 / 64],
-  [49 / 64, 32 / 64],
-];
-const MARK_CX = 33 / 64;
+const MARK_M = [
+  [10, 54],
+  [10, 10],
+  [21, 10],
+  [32, 26],
+  [43, 10],
+  [54, 10],
+  [54, 54],
+  [44, 54],
+  [44, 32],
+  [32, 46],
+  [20, 32],
+  [20, 54],
+].map(([x, y]) => [x / 64, y / 64]);
+const CHIP = { x: 23 / 64, y: 33 / 64, size: 18 / 64 };
+const MARK_CX = 0.5;
 const MARK_CY = 0.5;
-const MARK_EXTENT = Math.max(46 / 64, 52 / 64);
+const MARK_EXTENT = Math.max(GLYPH_BBOX.x1 - GLYPH_BBOX.x0, GLYPH_BBOX.y1 - GLYPH_BBOX.y0);
 const MARK_SCALE_BADGE = 0.68 / MARK_EXTENT;
 const MARK_ORANGE = [0xff, 0x6a, 0x1a];
+/** The same monogram as an SVG path string in the 64-cell space. */
+const MARK_M_PATH = 'M10 54 V10 H21 L32 26 L43 10 H54 V54 H44 V32 L32 46 L20 32 V54 Z';
+/**
+ * Ink colour of the M. Every raster sits on the obsidian badge or the obsidian
+ * Android background layer, so the monogram is white and the chip is the only
+ * colour — the same black-on-white inversion Vercel's mark uses.
+ */
+const MARK_INK = [0xff, 0xff, 0xff];
 
 function inPolygon(x, y, polygon) {
   let inside = false;
@@ -302,7 +306,7 @@ function inPolygon(x, y, polygon) {
   return inside;
 }
 
-/** Flat split-play mark: orange play triangle + notched pause/play block. */
+/** Flat M monogram: white M on the obsidian badge, one orange chip in the counter. */
 function shadeEmblem(ex, ey, opts) {
   const { badge, round } = opts;
   let r = 0;
@@ -333,111 +337,25 @@ function shadeEmblem(ex, ey, opts) {
     }
   }
 
+  // Map into the 64-cell mark space once; the badge scales it into its inner box.
   const mx = badge ? (ex - 0.5) / MARK_SCALE_BADGE + MARK_CX : ex;
   const my = badge ? (ey - 0.5) / MARK_SCALE_BADGE + MARK_CY : ey;
-  if (inPolygon(mx, my, MARK_TRI) || inPolygon(mx, my, MARK_BLOCK)) {
+
+  if (inPolygon(mx, my, MARK_M)) {
+    over(MARK_INK[0], MARK_INK[1], MARK_INK[2], 1);
+  }
+  if (
+    mx >= CHIP.x &&
+    mx <= CHIP.x + CHIP.size &&
+    my >= CHIP.y &&
+    my <= CHIP.y + CHIP.size
+  ) {
     over(MARK_ORANGE[0], MARK_ORANGE[1], MARK_ORANGE[2], 1);
   }
   return [r, g, b, a];
 }
 
 /** @deprecated old glossy emblem shade kept only as a reference for tooling. */
-function shadeEmblemLegacy(ex, ey, opts) {
-  const { badge, round, tier } = opts;
-  const full = tier === 'full';
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  let a = 0;
-
-  const over = (cr, cg, cb, ca) => {
-    if (ca <= 0) return;
-    const outA = ca + a * (1 - ca);
-    if (outA <= 0) return;
-    r = (cr * ca + r * a * (1 - ca)) / outA;
-    g = (cg * ca + g * a * (1 - ca)) / outA;
-    b = (cb * ca + b * a * (1 - ca)) / outA;
-    a = outA;
-  };
-
-  if (badge) {
-    const badgeSd = round
-      ? sdCircle(ex, ey, 0.5, 0.5, 0.5)
-      : sdRoundRect(ex, ey, 0.5, 0.5, 0.5, 0.5, BADGE_RADIUS);
-    if (badgeSd <= 0) {
-      const bevel = sampleGradient(
-        BEVEL.map((rgb, index) => ({ at: index / (BEVEL.length - 1), rgb, alpha: 1 })),
-        ey,
-      );
-      over(bevel[0], bevel[1], bevel[2], 1);
-      // Glass gloss, top-left biased.
-      const glossDistance = Math.hypot(ex - 0.32, ey - 0.2) / 0.66;
-      const gloss =
-        glossDistance >= 1
-          ? 0
-          : glossDistance <= 0.6
-            ? mix(0.16, 0.035, glossDistance / 0.6)
-            : mix(0.035, 0, (glossDistance - 0.6) / 0.4);
-      over(0xff, 0xf6, 0xed, gloss);
-      // Inner specular rim along the edge only.
-      if (Math.abs(badgeSd) <= RIM_HALF) {
-        const rim = sampleGradient(RIM_GRADIENT, (ex + ey) / 2);
-        over(rim[0], rim[1], rim[2], rim[3]);
-      }
-    }
-  }
-
-  // Trails: thick at the motion origin, tapering toward the glyph, staggered.
-  const trailStart = 0.11;
-  const trailSpan = 0.265;
-  const trailColor = sampleGradient(TRAIL_GRADIENT, (ex - trailStart) / trailSpan);
-  const trailGrow = full ? 0 : 0.008;
-  const trails = [
-    [0.13, 0.31, 0.335, 0.31, 0.052 + trailGrow, 0.023 + trailGrow],
-    [0.11, 0.5, 0.375, 0.5, 0.06 + trailGrow, 0.027 + trailGrow],
-    [0.13, 0.69, 0.335, 0.69, 0.052 + trailGrow, 0.023 + trailGrow],
-  ];
-  for (const [ax, ay, bx, by, ra, rb] of trails) {
-    if (sdTaperedBar(ex, ey, ax, ay, bx, by, ra, rb) <= 0) {
-      over(trailColor[0], trailColor[1], trailColor[2], 1);
-      break;
-    }
-  }
-
-  // Glyph: play apex minus the negative-space slot, unioned with twin pause bars.
-  const glyphT = (ex * 0.4 + ey * 0.6 - 0.26) / 0.48;
-  const glyph = sampleGradient(GLYPH_GRADIENT, glyphT);
-  const barOne = sdRoundRect(ex, ey, 0.473, 0.5, 0.038, 0.24, 0.026);
-  const barTwo = sdRoundRect(ex, ey, 0.582, 0.5, 0.038, 0.24, 0.026);
-  const triangle = sdConvexPoly(ex, ey, PLAY_POINTS);
-  let glyphSd = full ? Math.min(barOne, barTwo, triangle) : triangle;
-  if (full) {
-    const slotSd = sdRoundRect(
-      ex,
-      ey,
-      SLOT.x + SLOT.width / 2,
-      SLOT.y + SLOT.height / 2,
-      SLOT.width / 2,
-      SLOT.height / 2,
-      SLOT.radius,
-    );
-    glyphSd = Math.max(glyphSd, -slotSd);
-  }
-  if (glyphSd <= 0) over(glyph[0], glyph[1], glyph[2], glyph[3]);
-
-  if (full) {
-    // Kinetic sparkle: a four-point star above the apex.
-    for (const [bx, by] of SPARK_TIPS) {
-      if (sdTaperedBar(ex, ey, SPARK_CENTER[0], SPARK_CENTER[1], bx, by, 0.013, 0.0025) <= 0) {
-        over(SPARK[0], SPARK[1], SPARK[2], 0.95);
-        break;
-      }
-    }
-  }
-
-  return [r, g, b, a];
-}
-
 // ---------------------------------------------------------------------------
 // Rasteriser
 // ---------------------------------------------------------------------------
@@ -563,54 +481,14 @@ function taperedBarPath(ax, ay, bx, by, ra, rb) {
 }
 
 function emblemSvg() {
-  const rx = (22 / 100) * 64;
-  const s = (0.68 * 64) / 52;
+  const s = (0.68 * 64) / 44;
+  const tf = `translate(32 32) scale(${s.toFixed(4)}) translate(-32 -32)`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="MittiMotion">
-  <rect width="64" height="64" rx="${rx.toFixed(2)}" fill="#0B0A09"/>
-  <path fill="#FF6A1A" fill-rule="evenodd" transform="translate(32 32) scale(${s.toFixed(4)}) translate(-33 -32)" d="M10 6 L43 32 L10 58 Z M34 6 L56 6 L56 58 L34 58 L49 32 Z"/>
-</svg>
-`;
-}
-
-function emblemSvgLegacy() {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="MittiMotion">
-  <defs>
-    <linearGradient id="bevel" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0b0a09"/><stop offset="0.58" stop-color="#100e0c"/><stop offset="1" stop-color="#171412"/>
-    </linearGradient>
-    <linearGradient id="trail" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#ff6a1a"/><stop offset="0.55" stop-color="#e07a4f"/><stop offset="1" stop-color="#f3a26d"/>
-    </linearGradient>
-    <linearGradient id="glyph" x1="0.1" y1="0" x2="0.5" y2="1">
-      <stop offset="0" stop-color="#fffdf9"/><stop offset="0.62" stop-color="#fff6ed"/><stop offset="1" stop-color="#efe4d6"/>
-    </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ff8a4c" stop-opacity="0.28"/><stop offset="0.52" stop-color="#ff8a4c" stop-opacity="0.06"/><stop offset="1" stop-color="#26211d"/>
-    </linearGradient>
-    <radialGradient id="gloss" cx="0.32" cy="0.2" r="0.66">
-      <stop offset="0" stop-color="#fff6ed" stop-opacity="0.16"/><stop offset="0.6" stop-color="#fff6ed" stop-opacity="0.035"/><stop offset="1" stop-color="#fff6ed" stop-opacity="0"/>
-    </radialGradient>
-    <clipPath id="badge"><rect x="0" y="0" width="100" height="100" rx="22"/></clipPath>
-    <mask id="cut"><rect x="0" y="0" width="100" height="100" fill="#fff"/><rect x="51" y="18" width="3.4" height="64" rx="1.7" fill="#000"/></mask>
-  </defs>
-  <rect x="0" y="0" width="100" height="100" rx="22" fill="url(#bevel)"/>
-  <g clip-path="url(#badge)"><ellipse cx="30" cy="17" rx="48" ry="34" fill="url(#gloss)"/></g>
-  <rect x="1.1" y="1.1" width="97.8" height="97.8" rx="21" fill="none" stroke="url(#rim)" stroke-width="2.2"/>
-  <path d="${taperedBarPath(13, 31, 33.5, 31, 5.2, 2.3)}" fill="url(#trail)"/>
-  <path d="${taperedBarPath(11, 50, 37.5, 50, 6, 2.7)}" fill="url(#trail)"/>
-  <path d="${taperedBarPath(13, 69, 33.5, 69, 5.2, 2.3)}" fill="url(#trail)"/>
-  <g mask="url(#cut)"><polygon points="43.5,26.5 43.5,73.5 82,50" fill="url(#glyph)"/></g>
-  <g fill="url(#glyph)"><rect x="43.5" y="26" width="7.6" height="48" rx="2.6"/><rect x="54.4" y="26" width="7.6" height="48" rx="2.6"/></g>
-  <g fill="#fffdf9" opacity="0.95">${SPARK_TIPS.map(([bx, by]) =>
-    `<path d="${taperedBarPath(
-      SPARK_CENTER[0] * 100,
-      SPARK_CENTER[1] * 100,
-      bx * 100,
-      by * 100,
-      1.3,
-      0.26,
-    )}"/>`,
-  ).join('')}</g>
+  <rect width="64" height="64" rx="${((22 / 100) * 64).toFixed(2)}" fill="#0B0A09"/>
+  <g transform="${tf}">
+    <path fill="#FFFFFF" d="${MARK_M_PATH}"/>
+    <rect fill="#FF6A1A" x="23" y="33" width="18" height="18"/>
+  </g>
 </svg>
 `;
 }
@@ -628,92 +506,22 @@ function emblemSvgLegacy() {
  * @param {'monochrome'|'brand'} mode
  */
 function adaptiveVectorXml(mode) {
-  const target = 0.611 * 108;
-  const s = target / 52;
-  const X = (x) => +(((x - 33) * s) + 54).toFixed(2);
+  const s = (0.611 * 108) / 44;
+  const X = (x) => +(((x - 32) * s) + 54).toFixed(2);
   const Y = (y) => +(((y - 32) * s) + 54).toFixed(2);
-  const color = mode === 'monochrome' ? '#FFFFFFFF' : '#FFFF6A1A';
-  const data = [
-    `M${X(10)},${Y(6)} L${X(43)},${Y(32)} L${X(10)},${Y(58)} Z`,
-    `M${X(34)},${Y(6)} L${X(56)},${Y(6)} L${X(56)},${Y(58)} L${X(34)},${Y(58)} L${X(49)},${Y(32)} Z`,
-  ].join(' ');
+  const R = (span) => +(span * s).toFixed(2);
+  const inkColor = '#FFFFFFFF';
+  const chipColor = mode === 'monochrome' ? '#FFFFFFFF' : '#FFFF6A1A';
+  const mPath = MARK_M.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${X(x * 64)},${Y(y * 64)}`).join(' ') + ' Z';
+  const chipPath =
+    `M${X(23)},${Y(33)} h${R(18)} v${R(18)} h-${R(18)} Z`;
   const note =
     mode === 'monochrome'
       ? 'Monochrome layer for themed launcher icons: one alpha silhouette, tinted by Android.'
-      : 'Brand-colour foreground vector (same geometry as the raster mipmaps).';
-  return `<?xml version="1.0" encoding="utf-8"?>\n<!-- ${note} Generated by scripts/generate-icons.mjs: do not edit by hand. -->\n<vector xmlns:android="http://schemas.android.com/apk/res/android"\n    android:width="108dp"\n    android:height="108dp"\n    android:viewportWidth="108"\n    android:viewportHeight="108">\n    <path android:fillColor="${color}" android:fillType="evenOdd" android:pathData="${data}"/>\n</vector>\n`;
+      : 'Two-colour foreground vector (same geometry as the raster mipmaps).';
+  return `<?xml version="1.0" encoding="utf-8"?>\n<!-- ${note} Generated by scripts/generate-icons.mjs: do not edit by hand. -->\n<vector xmlns:android="http://schemas.android.com/apk/res/android"\n    android:width="108dp"\n    android:height="108dp"\n    android:viewportWidth="108"\n    android:viewportHeight="108">\n    <path android:fillColor="${inkColor}" android:pathData="${mPath}"/>\n    <path android:fillColor="${chipColor}" android:pathData="${chipPath}"/>\n</vector>\n`;
 }
 
-function adaptiveVectorXmlLegacy(mode) {
-  const { scale, centerX, centerY } = glyphTransform();
-  /** emblem 100-unit space -> dp on the 108dp layer */
-  const X = (x) => +(((x / 100 - centerX) * scale + 0.5) * 108).toFixed(2);
-  const Y = (y) => +(((y / 100 - centerY) * scale + 0.5) * 108).toFixed(2);
-  const R = (r) => +(r * scale * 1.08).toFixed(2);
-
-  const tapered = (ax, ay, bx, by, ra, rb) =>
-    [
-      `M${X(ax)},${Y(ay - ra)}`,
-      `L${X(bx)},${Y(by - rb)}`,
-      `A${R(rb)},${R(rb)} 0 0 1 ${X(bx)},${Y(by + rb)}`,
-      `L${X(ax)},${Y(ay + ra)}`,
-      `A${R(ra)},${R(ra)} 0 0 1 ${X(ax)},${Y(ay - ra)}`,
-      'Z',
-    ].join('');
-
-  const trailColor = mode === 'monochrome' ? '#FFFFFFFF' : '#FFFF6A1A';
-  const glyphColor = mode === 'monochrome' ? '#FFFFFFFF' : '#FFFFF6ED';
-  const sparkColor = mode === 'monochrome' ? '#FFFFFFFF' : '#FFFFFDF9';
-
-  const paths = [];
-  const path = (fill, data, extra = '') =>
-    paths.push(`    <path android:fillColor="${fill}"${extra} android:pathData="${data}"/>`);
-
-  for (const trail of [
-    [13, 31, 33.5, 31, 5.2, 2.3],
-    [11, 50, 37.5, 50, 6, 2.7],
-    [13, 69, 33.5, 69, 5.2, 2.3],
-  ]) {
-    path(trailColor, tapered(...trail));
-  }
-
-  // Play apex with the negative-space slot punched out, then the twin pause bars.
-  path(
-    glyphColor,
-    [
-      `M${X(43.5)},${Y(26.5)}`,
-      `L${X(43.5)},${Y(73.5)}`,
-      `L${X(82)},${Y(50)}`,
-      'Z',
-      `M${X(51)},${Y(18)}h${R(3.4)}v${R(64)}h-${R(3.4)}Z`,
-    ].join(''),
-    ' android:fillType="evenOdd"',
-  );
-  path(glyphColor, `M${X(43.5)},${Y(26)}h${R(7.6)}v${R(48)}h-${R(7.6)}Z`);
-  path(glyphColor, `M${X(54.4)},${Y(26)}h${R(7.6)}v${R(48)}h-${R(7.6)}Z`);
-
-  for (const [bx, by] of SPARK_TIPS) {
-    path(
-      sparkColor,
-      tapered(SPARK_CENTER[0] * 100, SPARK_CENTER[1] * 100, bx * 100, by * 100, 1.3, 0.26),
-    );
-  }
-
-  const note =
-    mode === 'monochrome'
-      ? 'Monochrome layer for themed launcher icons: one alpha silhouette, tinted by Android.'
-      : 'Brand-colour foreground vector (same geometry as the raster mipmaps).';
-  return `<?xml version="1.0" encoding="utf-8"?>
-<!-- ${note} Generated by scripts/generate-icons.mjs: do not edit by hand. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-${paths.join('\n')}
-</vector>
-`;
-}
 
 /**
  * Flat obsidian backdrop for the adaptive-icon background layer (the launcher
