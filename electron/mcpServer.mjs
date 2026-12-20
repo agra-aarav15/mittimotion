@@ -404,6 +404,20 @@ export async function startMcpServer(options = {}) {
       res.end(JSON.stringify({ ok: false, error: 'Method not allowed.' }));
       return;
     }
+    // Browsers always send Origin on a cross-site request, so rejecting it blocks
+    // drive-by pages from mutating the open project; real MCP clients send none.
+    if (req.headers.origin) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Browser origins are not accepted.' }));
+      return;
+    }
+    // Requiring application/json forces a CORS preflight that a form/text POST
+    // cannot satisfy, closing the "simple request" bypass.
+    if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+      res.writeHead(415, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Content-Type must be application/json.' }));
+      return;
+    }
     if (!authorised(req.headers.authorization, token)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Missing or invalid bearer token.' }));
