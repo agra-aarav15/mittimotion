@@ -116,6 +116,77 @@ function collectVisualSources(project: Project, options: MasterEditOptions): Vis
   );
 }
 
+/**
+ * Headline caption lines per style. Used only when no speech transcript is
+ * available (offline assembly): the caption track still gets real, editable
+ * cues instead of staying empty.
+ */
+const HEADLINE_SCRIPTS: Record<MasterEditStyleId, string[]> = {
+  'hype-trailer': ['THIS IS IT', 'WATCH CLOSELY', 'HERE WE GO', 'NO LIMITS', 'ONE MORE TIME', "LET'S GO"],
+  'viral-beat-sync': ['WATCH THIS', 'HERE WE GO', 'WAIT FOR IT', 'SO GOOD', 'ONE MORE TIME'],
+  'cinematic-documentary': ['EVERY STORY STARTS SOMEWHERE', 'LOOK CLOSER', 'STAY A WHILE'],
+  'talking-head-jump': ['THE MAIN POINT', 'IN SHORT', 'REMEMBER THIS', 'ONE MORE THING'],
+};
+
+/** Split one line into chunks of at most `maxWords` words. */
+function chunkHeadline(line: string, maxWords: number): string[] {
+  const words = line.trim().split(/\s+/).filter(Boolean);
+  const chunks: string[] = [];
+  for (let i = 0; i < words.length; i += maxWords) {
+    chunks.push(words.slice(i, i + maxWords).join(' '));
+  }
+  return chunks;
+}
+
+/**
+ * Build timed karaoke cues from a headline script (or the style defaults)
+ * across `total` seconds. Every cue carries per-word timings for the highlight.
+ */
+function buildHeadlineCues(
+  script: string | undefined,
+  styleId: MasterEditStyleId,
+  total: number,
+  hook: string | undefined,
+): { start: number; end: number; text: string; words: { text: string; start: number; end: number }[] }[] {
+  const raw = (script ?? '').trim() ? (script as string) : '';
+  const lines = raw
+    .split(/\n|[.!?]+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .flatMap((line) => chunkHeadline(line, 4));
+
+  const defaults = HEADLINE_SCRIPTS[styleId] ?? HEADLINE_SCRIPTS['viral-beat-sync'];
+  const hookLine = hook ? chunkHeadline(hook, 4) : [];
+  const pool: string[] = [];
+  for (const line of [...lines, ...hookLine, ...defaults]) {
+    const key = line.toUpperCase();
+    if (!pool.some((existing) => existing.toUpperCase() === key)) pool.push(line);
+  }
+
+  const windowStart = 0.35;
+  const windowEnd = Math.max(windowStart + 1, total - 0.25);
+  const want = Math.max(1, Math.min(pool.length, Math.round((windowEnd - windowStart) / 1.6)));
+  const picked = pool.slice(0, want);
+  const slot = (windowEnd - windowStart) / picked.length;
+
+  return picked.map((text, index) => {
+    const start = round2(windowStart + index * slot + 0.05);
+    const end = round2(Math.max(start + 0.4, windowStart + (index + 1) * slot - 0.08));
+    const parts = text.split(/\s+/).filter(Boolean);
+    const wordDur = (end - start) / Math.max(1, parts.length);
+    return {
+      start,
+      end,
+      text,
+      words: parts.map((word, wi) => ({
+        text: word,
+        start: round2(start + wi * wordDur),
+        end: round2(start + (wi + 1) * wordDur),
+      })),
+    };
+  });
+}
+
 export function buildMasterFilmGrammarPlan(
   project: Project,
   options: MasterEditOptions,
@@ -648,6 +719,35 @@ export function buildMasterFilmGrammarPlan(
     }
   }
 
+  // Offline captions: with no speech transcript the caption track still gets a
+  // real, editable headline track laid across the cut (transcript cues above win).
+  let headlineCaptions = false;
+  if (options.enableCaptions !== false && captionOps.length === 0 && currentTimelineTime >= 1.5) {
+    const cues = buildHeadlineCues(
+      options.captionScript,
+      styleId,
+      currentTimelineTime,
+      options.hookText || options.topicText,
+    );
+    if (cues.length > 0) {
+      captionOps.push({
+        op: 'add_captions',
+        cues,
+        style: {
+          preset: 'karaoke',
+          fontSize: 68,
+          color: '#ffffff',
+          highlightColor: '#f5a524',
+          positionY: 0.82,
+          uppercase: true,
+          background: 'rgba(0,0,0,0.55)',
+        },
+      });
+      headlineCaptions = true;
+      techniques.push('Headline caption track across the cut');
+    }
+  }
+
   // Append motion and caption ops
   ops.push(...motionOps);
   ops.push(...captionOps);
@@ -655,7 +755,14 @@ export function buildMasterFilmGrammarPlan(
   const plan: EditPlan = {
     planVersion: 1,
     summary: `Master Cut: ${descriptor.name} (${cutIndex} cuts, ${round2(currentTimelineTime)}s duration).`,
-    warnings: [`Engine: Local Master Film Grammar. Techniques: ${techniques.join('; ')}.`],
+    warnings: [
+      `Engine: Local Master Film Grammar. Techniques: ${techniques.join('; ')}.`,
+      ...(headlineCaptions
+        ? [
+            'Captions: headline cues on the caption track — no speech transcript was available, so spoken words were not transcribed.',
+          ]
+        : []),
+    ],
     ops,
   };
 

@@ -49,7 +49,7 @@ import { MASTER_STYLES, runMasterAutoEdit, type MasterEditStyleId } from '@/ai/m
 import { loadAiReadiness, usePlanRunner, type AiReadiness } from '@/ai/react';
 import { createTranscriber } from '@/ai/analysis/transcript';
 import { readSourceBytes, sourceForAsset } from '@/media/source';
-import { DEFAULT_CAPTION_STYLE, type CaptionCue, type EditPlan } from '@/core/types';
+import { DEFAULT_CAPTION_STYLE, type CaptionCue, type EditOp, type EditPlan } from '@/core/types';
 import { OFFLINE_DIRECTOR_NOTE, planOfflineDirector } from './aiDirectorOffline';
 import { AgentChatPanel } from './AgentChatPanel';
 import { runMotionCompiler } from '@/ai/motionCompiler';
@@ -151,8 +151,8 @@ interface AppliedSummary {
 }
 
 const MODE_TABS: TabItem[] = [
+  { id: 'direct', label: 'AI Edit' },
   { id: 'chat', label: 'Chat' },
-  { id: 'direct', label: 'Direct' },
   { id: 'clips', label: 'Viral Clips' },
   { id: 'styles', label: 'Styles & Vibes' },
 ];
@@ -303,9 +303,9 @@ export function AiDirectorPanel({
   const canUndo = useEditorStore((s) => s.history.index >= 0);
   const runner = usePlanRunner();
 
-  // Chat is the default: describing an edit is the fastest path on every
-  // provider, and the deterministic tool planner covers the offline case.
-  const [tab, setTab] = useState<ModeTab>('chat');
+  // One AI box is the default: type a sentence, review the plan, apply it.
+  // Chat stays one click away as the conversational alternative.
+  const [tab, setTab] = useState<ModeTab>('direct');
   const [prompt, setPrompt] = useState('');
   const [readiness, setReadiness] = useState<AiReadiness | null>(null);
   const [preview, setPreview] = useState<PlanPreview | null>(null);
@@ -356,16 +356,30 @@ export function AiDirectorPanel({
 
   /* ---- plan building --------------------------------------------------- */
 
+  /**
+   * A fresh AI cut replaces the old timeline in one undo step: remove every
+   * existing clip first, then add the assembled clips, so the new cut lands at
+   * 0s instead of being pushed after the old edit.
+   */
+  const asFreshTimeline = (plan: EditPlan): EditPlan => {
+    if (project.clips.length === 0) return plan;
+    const clears: EditOp[] = project.clips.map((clip) => ({ op: 'remove_clip', clipId: clip.id }));
+    return { ...plan, ops: [...clears, ...plan.ops] };
+  };
+
   const showOfflinePlan = async (text: string) => {
     // Any earlier planner failure must not linger as a red alert next to the
     // local plan we are about to show.
     runner.reset();
     const offline = await planOfflineDirector(project, text, { analyze: false });
     setPreview({
-      plan: offline.plan,
+      plan: asFreshTimeline(offline.plan),
       title: offline.summary,
       origin: 'offline',
-      notes: offline.notes,
+      notes: [
+        ...(project.clips.length > 0 ? ['Replaces the current timeline with a fresh cut — review before applying.'] : []),
+        ...offline.notes,
+      ],
     });
     if (offline.beats.length > 0) onBeats?.(offline.beats);
   };
@@ -572,7 +586,7 @@ export function AiDirectorPanel({
       return;
     }
     setPreview({
-      plan,
+      plan: asFreshTimeline(plan),
       title: label,
       origin: 'assembly',
       notes: [

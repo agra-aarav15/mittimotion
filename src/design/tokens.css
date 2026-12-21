@@ -1,15 +1,15 @@
 /*
  * MittiMotion design tokens.
  *
- * Direction: "Mitti" - a warm, tactile dark cinema studio. Basalt-stone
- * surfaces, warm stone hairlines, crisp ivory type and one sunlit terracotta
- * accent, like clay under a darkroom lamp. Typography is Bricolage Grotesque +
- * JetBrains Mono.
+ * Direction: dark studio, Vercel-clean. Neutral graphite surfaces
+ * (#0a0a0b -> #1e1e22), hairline borders, warm paper-white type and one studio
+ * amber accent (#f5a524) for the active thing only. Typography is Bricolage
+ * Grotesque + JetBrains Mono.
  *
  * COLOUR POLICY (hard rule):
- *   - the surfaces are a WARM basalt ramp (never pure flat black) and stay
+ *   - the surfaces are a NEUTRAL graphite ramp (never pure flat black) and stay
  *     low-chroma. No colour washes behind content.
- *   - there is exactly ONE accent: --accent (sunlit terracotta). It marks
+ *   - there is exactly ONE accent: --accent (studio amber). It marks
  *     selection, the active tool, progress, the live figure and the focus
  *     ring, and it is used rarely. --accent-hover is its lift state.
  *   - primary actions are not coloured. They are --frost, a warm ivory from
@@ -28,38 +28,38 @@
 :root {
   color-scheme: dark;
 
-  /* ---------- warm dark cinema surfaces (4-step elevation hierarchy) ---------- */
-  --surface-0: #0f0e0d; /* deepest well */
-  --surface-1: #141210; /* app background */
-  --surface-2: #1b1816; /* cards, panels */
-  --surface-3: #24201d; /* raised controls, inputs */
-  --surface-4: #2e2925; /* hover / active / pressed */
+  /* ---------- studio graphite surfaces (Vercel-clean dark ramp) ---------- */
+  --surface-0: #0a0a0b; /* deepest well */
+  --surface-1: #0e0e10; /* app background */
+  --surface-2: #131315; /* cards, panels */
+  --surface-3: #18181b; /* raised controls, inputs */
+  --surface-4: #1e1e22; /* hover / active / pressed */
 
   /* Named elevation ladder: bg < elev < raised < float. */
-  --bg: #12100e;
-  --bg-elev: #181614;
-  --bg-raised: #201d1a;
-  --bg-float: #292521;
-  --bg-hover: rgba(245, 236, 224, 0.055);
-  --bg-active: rgba(245, 236, 224, 0.095);
+  --bg: #0a0a0b;
+  --bg-elev: #0e0e10;
+  --bg-raised: #18181b;
+  --bg-float: #1e1e22;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.095);
 
-  /* Legacy aliases - kept so existing rules keep working, now part of the warm
-     basalt ladder instead of the old cold monochrome. */
-  --ink: #0f0e0d;
-  --ink-2: #181614;
-  --ink-3: #0f0e0d;
-  --panel: #1b1816;
-  --panel-2: #24201d;
-  --panel-3: #2e2925;
-  --raised: #24201d;
-  --raised-2: #2e2925;
-  --hover: rgba(245, 236, 224, 0.055);
-  --active: rgba(245, 236, 224, 0.095);
-  --paper: #f3ede4;
-  --paper-bright: #fdfaf4;
-  --paper-2: #e6ded2;
-  --paper-3: #d4c9ba;
-  --scrim: rgba(10, 9, 8, 0.72);
+  /* Legacy aliases - kept so existing rules keep working, now part of the
+     neutral graphite ladder. */
+  --ink: #0a0a0b;
+  --ink-2: #131315;
+  --ink-3: #0a0a0b;
+  --panel: #131315;
+  --panel-2: #18181b;
+  --panel-3: #1e1e22;
+  --raised: #18181b;
+  --raised-2: #1e1e22;
+  --hover: rgba(255, 255, 255, 0.055);
+  --active: rgba(255, 255, 255, 0.095);
+  --paper: #f3f1ec;
+  --paper-bright: #fbfaf7;
+  --paper-2: #dcdad5;
+  --paper-3: #c4c1bb;
+  --scrim: rgba(5, 5, 6, 0.74);
 
   /* ---------- elevation: three real levels ---------- */
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -70,48 +70,48 @@
   --edge: inset 0 1px 0 rgba(255, 255, 255, 0.055);
   --edge-strong: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 
-  /* ---------- the one accent: radiant orange (obsidian default) ---------- */
-  --accent: #ff6a1a;
-  --accent-hover: #ff823d;
-  --accent-bright: #ffa16e;
-  --accent-dim: #a8420b;
-  --accent-soft: rgba(255, 106, 26, 0.14);
-  --accent-faint: rgba(255, 106, 26, 0.07);
-  --accent-line: rgba(255, 106, 26, 0.38);
-  --accent-ink: #170a04; /* text on an accent fill */
+  /* ---------- the one accent: studio amber (obsidian default) ---------- */
+  --accent: #f5a524;
+  --accent-hover: #ffb84a;
+  --accent-bright: #ffc76b;
+  --accent-dim: #a56a0c;
+  --accent-soft: rgba(245, 165, 36, 0.12);
+  --accent-faint: rgba(245, 165, 36, 0.06);
+  --accent-line: rgba(245, 165, 36, 0.45);
+  --accent-ink: #1b1305; /* text on an accent fill */
 
-  /* ---------- primary actions: warm ivory from the paper ramp ----------
-     The same ivory as --fg, so text, playhead, trim handles and the primary
-     button are one material. Dark ink goes on top. */
-  --frost: #f3ede4;
-  --frost-bright: #fdfaf4;
-  --frost-dim: #d4c9ba;
-  --frost-ink: #0f0e0d;
+  /* ---------- primary actions: warm paper white ----------
+     The same white as --fg, so text, playhead, trim handles and the primary
+     button are one material. Near-black ink goes on top. */
+  --frost: #f3f1ec;
+  --frost-bright: #fbfaf7;
+  --frost-dim: #c4c1bb;
+  --frost-ink: #0a0a0b;
 
-  --ring: rgba(255, 106, 26, 0.55);
+  --ring: rgba(245, 165, 36, 0.65);
 
-  /* ---------- text: crisp warm ivory ---------- */
-  --fg: #f3ede4;
-  --fg-2: #dcd3c6;
-  --fg-dim: #b6ada1;
-  --fg-muted: #a89f94;
-  --fg-subtle: #736a60;
-  --fg-faint: #736a60;
-  --fg-disabled: #4d463f;
-  --fg-inverse: #170c06;
+  /* ---------- text: warm paper white on graphite ---------- */
+  --fg: #f3f1ec;
+  --fg-2: #d6d3cd;
+  --fg-dim: #a3a09a;
+  --fg-muted: #a3a09a;
+  --fg-subtle: #6e6c68;
+  --fg-faint: #6e6c68;
+  --fg-disabled: #4a4946;
+  --fg-inverse: #1b1305;
 
-  /* ---------- warm stone hairlines ---------- */
-  --line: rgba(245, 236, 224, 0.08);
-  --line-strong: rgba(245, 236, 224, 0.16);
-  --line-bright: rgba(245, 236, 224, 0.3);
-  --line-faint: rgba(245, 236, 224, 0.045);
-  --line-dashed: rgba(245, 236, 224, 0.18);
-  --line-focus: rgba(255, 106, 26, 0.65);
+  /* ---------- neutral hairlines ---------- */
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.12);
+  --line-bright: rgba(255, 255, 255, 0.2);
+  --line-faint: rgba(255, 255, 255, 0.045);
+  --line-dashed: rgba(255, 255, 255, 0.16);
+  --line-focus: rgba(245, 165, 36, 0.65);
 
   /* ---------- semantic only - never decorative ---------- */
-  --danger: #df655b;
-  --danger-soft: rgba(223, 101, 91, 0.14);
-  --danger-line: rgba(223, 101, 91, 0.34);
+  --danger: #e5675a;
+  --danger-soft: rgba(229, 103, 90, 0.12);
+  --danger-line: rgba(229, 103, 90, 0.36);
   --success: #5fb384;
   --success-soft: rgba(95, 179, 132, 0.14);
   --success-line: rgba(95, 179, 132, 0.32);
@@ -246,39 +246,39 @@
 
 /* ---------------------------------------------------------------------------
  * Selectable Studio Themes (`data-theme` on <html>)
- *   1. obsidian      (default): Warm Obsidian #0f0e0d + Radiant Orange #ff6a1a
+ *   1. obsidian      (default): Graphite Studio #0a0a0b + Studio Amber #f5a524
  *   2. davinci-slate          : Calibrated Charcoal #141417 + Warm Amber #f59e0b
  *   3. warm-ink               : Deep Espresso Paper #131110 + Terracotta #e07a4f
  * ------------------------------------------------------------------------- */
 
 :root[data-theme='obsidian'] {
-  --surface-0: #0f0e0d;
-  --surface-1: #141210;
-  --surface-2: #1b1816;
-  --surface-3: #24201d;
-  --surface-4: #2e2925;
-  --bg: #12100e;
-  --bg-elev: #181614;
-  --bg-raised: #201d1a;
-  --bg-float: #292521;
-  --ink: #0f0e0d;
-  --ink-2: #181614;
-  --ink-3: #0f0e0d;
-  --panel: #1b1816;
-  --panel-2: #24201d;
-  --panel-3: #2e2925;
-  --raised: #24201d;
-  --raised-2: #2e2925;
-  --accent: #ff6a1a;
-  --accent-hover: #ff823d;
-  --accent-bright: #ffa16e;
-  --accent-dim: #a8420b;
-  --accent-soft: rgba(255, 106, 26, 0.14);
-  --accent-faint: rgba(255, 106, 26, 0.07);
-  --accent-line: rgba(255, 106, 26, 0.38);
-  --accent-ink: #170a04;
-  --ring: rgba(255, 106, 26, 0.55);
-  --line-focus: rgba(255, 106, 26, 0.65);
+  --surface-0: #0a0a0b;
+  --surface-1: #0e0e10;
+  --surface-2: #131315;
+  --surface-3: #18181b;
+  --surface-4: #1e1e22;
+  --bg: #0a0a0b;
+  --bg-elev: #0e0e10;
+  --bg-raised: #18181b;
+  --bg-float: #1e1e22;
+  --ink: #0a0a0b;
+  --ink-2: #131315;
+  --ink-3: #0a0a0b;
+  --panel: #131315;
+  --panel-2: #18181b;
+  --panel-3: #1e1e22;
+  --raised: #18181b;
+  --raised-2: #1e1e22;
+  --accent: #f5a524;
+  --accent-hover: #ffb84a;
+  --accent-bright: #ffc76b;
+  --accent-dim: #a56a0c;
+  --accent-soft: rgba(245, 165, 36, 0.12);
+  --accent-faint: rgba(245, 165, 36, 0.06);
+  --accent-line: rgba(245, 165, 36, 0.45);
+  --accent-ink: #1b1305;
+  --ring: rgba(245, 165, 36, 0.65);
+  --line-focus: rgba(245, 165, 36, 0.65);
 }
 
 :root[data-theme='davinci-slate'] {

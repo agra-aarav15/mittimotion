@@ -3,7 +3,7 @@
  *
  * Three calibrated darkroom themes persisted in localStorage (`mittimotion.theme`)
  * and applied via `data-theme` on `<html>` (`document.documentElement`):
- *   - obsidian      : Warm Obsidian (#0f0e0d) + Radiant Orange (#ff6a1a)
+ *   - obsidian      : Graphite Studio (#0a0a0b) + Studio Amber (#f5a524)
  *   - davinci-slate : Neutral Calibrated Charcoal (#141417) + Warm Amber (#f59e0b)
  *   - warm-ink      : Deep Espresso Paper (#131110) + Terracotta (#e07a4f)
  */
@@ -26,11 +26,11 @@ export interface StudioThemeDef {
 export const STUDIO_THEMES: readonly StudioThemeDef[] = [
   {
     id: 'obsidian',
-    name: 'Warm Obsidian',
-    subtitle: 'Obsidian well with radiant orange accent',
-    bgHex: '#0f0e0d',
-    surfaceHex: '#1b1816',
-    accentHex: '#ff6a1a',
+    name: 'Graphite Studio',
+    subtitle: 'Neutral graphite dark with studio amber accent',
+    bgHex: '#0a0a0b',
+    surfaceHex: '#131315',
+    accentHex: '#f5a524',
   },
   {
     id: 'davinci-slate',

@@ -48,6 +48,8 @@ function emptyPlan(summary: string, note?: string): EditPlan {
  * "dreamy travel film" still lands somewhere sensible.
  */
 function chooseStyle(text: string, matched: VibeMatch | null): MasterEditStyleId {
+  // "hype cut" / "trailer" is the hype montage, not the beat-sync reel.
+  if (/\bhype\b|\btrailer\b/.test(text.toLowerCase())) return 'hype-trailer';
   const style = parseStyle(text);
   if (style === 'talking-head') return 'talking-head-jump';
   if (style === 'documentary') return 'cinematic-documentary';
@@ -90,14 +92,23 @@ export async function planOfflineDirector(
     const matched = matchVibe(text);
     const styleId = chooseStyle(text, matched);
     const targetDurationSec = parseDuration(text);
+    // A quoted title in the prompt (make a 20s hype cut titled "Summer Drop")
+    // becomes the caption headline script. Without one, the style's headline
+    // lines carry the caption track so the assembly always ships captions.
+    const quoted = /["“']([^"”']{2,80})["”']/.exec(text)?.[1]?.trim();
+    // Captions are on by default; only an explicit "no captions" turns them off.
+    const captionsOff = /\b(no|without|skip|remove)\b[^.]{0,24}\b(captions?|subtitles?|subs)\b/.test(
+      text.toLowerCase(),
+    );
 
     const result = await runMasterAutoEdit(
       project,
       {
         styleId,
         engineMode: 'local-grammar-only',
+        enableCaptions: !captionsOff,
         ...(targetDurationSec !== undefined ? { targetDurationSec } : {}),
-        ...(matched ? { hookText: matched.vibe.name } : {}),
+        ...(quoted ? { hookText: quoted, captionScript: quoted } : matched ? { hookText: matched.vibe.name } : {}),
       },
       { analyze },
     );

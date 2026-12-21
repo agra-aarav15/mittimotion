@@ -95,6 +95,11 @@ export interface MasterEditOptions {
   enableMusicDucking?: boolean;
   enableCaptions?: boolean;
   enableMotionGraphics?: boolean;
+  /**
+   * Optional headline script for captions when no speech transcript exists
+   * (offline assembly). Lines are split into short cues laid across the cut.
+   */
+  captionScript?: string;
   hookText?: string;
   topicText?: string;
   authorName?: string;
