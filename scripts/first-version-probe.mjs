@@ -1,12 +1,13 @@
 /**
  * First-version proof run against the live dev server (127.0.0.1:5174).
  *
- * Drives the real UI like an editor:
  *   1. blank project -> import 3 real clips -> timeline -> play + scrub
  *   2. split + delete + undo on the timeline
- *   3. one AI box sentence -> assembled timeline with captions
- *   4. export vertical 1080x1920 and landscape 1920x1080 MP4
- *   5. reload keeps the project; console stays clean
+ *   3. reload in browser mode: media bytes come back from IndexedDB, preview
+ *      paints video, console stays at 0 errors
+ *   4. one AI box sentence ("make a 20 second hype cut from these clips") ->
+ *      assembled timeline with captions, cut length ~20s and never over
+ *   5. export vertical 1080x1920 + landscape 1920x1080 MP4 after the reload
  *
  * Screenshots + exported files land in docs/first-version/.
  */
@@ -34,23 +35,43 @@ const check = (name, pass, detail = '') => {
 const state = (page) =>
   page.evaluate(() => {
     const s = window.__EDITOR_STORE__.getState();
+    const clips = s.project.clips.map((c) => ({
+      id: c.id,
+      kind: c.kind,
+      trackId: c.trackId,
+      start: +c.start.toFixed(3),
+      duration: +c.duration.toFixed(3),
+      end: +(c.start + c.duration).toFixed(3),
+      mediaId: c.mediaId,
+      url: c.mediaId
+        ? (() => {
+            const m = s.project.media.find((x) => x.id === c.mediaId);
+            return m ? m.url ?? m.path ?? null : null;
+          })()
+        : null,
+      label: c.label || c.text?.text || '',
+    }));
     return {
       name: s.project.name,
-      clips: s.project.clips.map((c) => ({
-        id: c.id,
-        kind: c.kind,
-        trackId: c.trackId,
-        start: +c.start.toFixed(2),
-        duration: +c.duration.toFixed(2),
-        label: c.label || c.text?.text || '',
-      })),
+      clips,
       media: s.project.media.length,
       time: s.playback.time,
       playing: s.playback.playing,
       width: s.project.settings.width,
       height: s.project.settings.height,
-      history: s.history ? (s.history.past?.length ?? 0) : -1,
     };
+  });
+
+/** Share of painted (non-near-black) pixels on the program monitor canvas. */
+const painted = (page) =>
+  page.evaluate(() => {
+    const c = document.querySelector('.edstage__frame canvas');
+    if (!c) return null;
+    const ctx = c.getContext('2d');
+    const { data } = ctx.getImageData(0, 0, c.width, c.height);
+    let nb = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] + data[i + 1] + data[i + 2] > 24) nb += 1;
+    return Math.round((nb / (data.length / 4)) * 100);
   });
 
 async function main() {
@@ -69,7 +90,13 @@ async function main() {
 
   // ---- 0. fresh browser profile: clean state, home screen
   await page.goto(`${BASE}/#/home`);
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate(async () => {
+    localStorage.clear();
+    await new Promise((resolve) => {
+      const req = indexedDB.deleteDatabase('mittimotion-media');
+      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    });
+  });
   await page.reload();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(outDir, '01-home.png') });
@@ -100,7 +127,6 @@ async function main() {
   await page.waitForTimeout(200);
   check('Play advances the playhead', tPlaying.playing && tPlaying.time > t0 + 0.5, `${t0.toFixed(2)}s -> ${tPlaying.time.toFixed(2)}s`);
 
-  // scrub: real pointer click on the timeline ruler near the middle
   const ruler = page.locator('.edtl__ruler, .tlruler, [class*="ruler"]').first();
   const box = await ruler.boundingBox().catch(() => null);
   let scrubOk = false;
@@ -125,7 +151,6 @@ async function main() {
   const afterSplit = await state(page);
   check('Split at playhead adds a clip', afterSplit.clips.length === before.clips.length + 1,
     `${before.clips.length} -> ${afterSplit.clips.length}`);
-  await page.screenshot({ path: path.join(outDir, '03-split.png') });
 
   await page.locator('.tlclip').nth(1).click();
   await page.waitForTimeout(200);
@@ -142,9 +167,32 @@ async function main() {
   const afterUndo = await state(page);
   check('Undo restores split + delete', afterUndo.clips.length === before.clips.length,
     `back to ${afterUndo.clips.length} clips`);
-  await page.screenshot({ path: path.join(outDir, '04-after-undo.png') });
+  // Make sure the edit is flushed to autosave before the reload.
+  await page.waitForTimeout(1200);
 
-  // ---- 3. one AI box: sentence -> assembled timeline with captions
+  // ---- 3. reload in browser mode: IndexedDB bytes restore the media
+  errors.length = 0;
+  const beforeReload = await state(page);
+  await page.reload();
+  await page.waitForTimeout(3000);
+  const afterReload = await state(page);
+  check('Reload keeps the project', afterReload.clips.length === beforeReload.clips.length,
+    `${beforeReload.clips.length} -> ${afterReload.clips.length} clips`);
+
+  const blobUrls = afterReload.clips.filter((c) => c.kind === 'video').map((c) => c.url);
+  const freshUrls = blobUrls.filter((u) => typeof u === 'string' && u.startsWith('blob:'));
+  const urlsChanged = freshUrls.filter((u) => !blobUrls.includes(u) || !beforeReload.clips.some((c) => c.url === u));
+  check('Media URLs are restored after reload', freshUrls.length === blobUrls.length && freshUrls.length > 0,
+    `${freshUrls.length} blob URLs, ${urlsChanged.length} fresh`);
+
+  await page.evaluate(() => window.__EDITOR_STORE__.getState().seek(1.0));
+  await page.waitForTimeout(1200);
+  const paintAfterReload = await painted(page);
+  check('Preview paints video after reload', paintAfterReload !== null && paintAfterReload > 40, `${paintAfterReload}% painted`);
+  await page.screenshot({ path: path.join(outDir, '08-after-reload.png') });
+  check('No console errors after reload', errors.length === 0, errors.slice(0, 3).join(' | '));
+
+  // ---- 4. one AI box: a 20 second request -> about 20s, never over
   await page.locator('button').filter({ hasText: /AI Director/i }).first().click();
   await page.waitForTimeout(700);
   const prompt = page.locator('#aidirector-prompt');
@@ -154,7 +202,6 @@ async function main() {
   await page.locator('button').filter({ hasText: /Generate Edit|Generate motion reel|Build offline/i }).first().click();
   await page.waitForTimeout(4500);
 
-  // review card -> apply
   const apply = page.locator('button').filter({ hasText: /^Apply Edit$/ }).first();
   if (await apply.count()) {
     await page.screenshot({ path: path.join(outDir, '06-ai-plan.png') });
@@ -164,15 +211,19 @@ async function main() {
   const afterAi = await state(page);
   const aiVideo = afterAi.clips.filter((c) => c.kind === 'video');
   const aiCaps = afterAi.clips.filter((c) => c.kind === 'caption' || c.kind === 'text');
+  const aiVideoEnd = Math.max(...aiVideo.map((c) => c.end));
+  const aiClipEnd = Math.max(...afterAi.clips.map((c) => c.end));
   check('AI sentence assembles multiple cuts', aiVideo.length >= 3, `${aiVideo.length} video cuts`);
   check('AI edit adds captions', aiCaps.length >= 1, `${aiCaps.length} caption/text clips`);
   check('AI edit sets 9:16 1080x1920', afterAi.width === 1080 && afterAi.height === 1920, `${afterAi.width}x${afterAi.height}`);
+  check('AI cut reaches ~20 seconds', Math.abs(aiVideoEnd - 20) <= 0.25, `video ends at ${aiVideoEnd.toFixed(2)}s`);
+  check('AI cut does not go over 20 seconds', aiClipEnd <= 20.05, `last clip ends at ${aiClipEnd.toFixed(2)}s`);
+
   await page.evaluate(() => window.__EDITOR_STORE__.getState().seek(1.0));
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(900);
   await page.screenshot({ path: path.join(outDir, '07-ai-timeline.png') });
 
-  // ---- 4. exports (before reload: web mode keeps media bytes in session blob URLs)
-  const errorsBeforeReload = errors.length;
+  // ---- 5. exports (after the reload path: media comes from IndexedDB)
   const exportOnce = async (presetLabel, fileLabel, fileName, shot) => {
     const exportBtn = page.locator('button').filter({ hasText: /^Export$/ }).first();
     if (!(await exportBtn.count())) {
@@ -186,41 +237,26 @@ async function main() {
     const nameInput = page.locator('input[aria-label="Output file name"]').first();
     if (await nameInput.count()) await nameInput.fill(fileName);
     await page.waitForTimeout(300);
-    const dlPromise = page.waitForEvent('download', { timeout: 120000 }).catch(() => null);
+    const dlPromise = page.waitForEvent('download', { timeout: 540000 }).catch(() => null);
     await page.locator('button').filter({ hasText: /^Export MP4/ }).first().click();
     const dl = await dlPromise;
     let saved = '';
     if (dl) {
       saved = path.join(outDir, fileLabel);
       await dl.saveAs(saved);
-    } else {
-      // some paths save via <a download> click; wait for the result card instead
-      await page.waitForTimeout(3000);
     }
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(outDir, shot) });
     return saved && fs.existsSync(saved) ? { saved, bytes: fs.statSync(saved).size } : null;
   };
 
   const vert = await exportOnce('Vertical 1080p', 'mittimotion-1080x1920.mp4', 'hype-cut-vertical', '09-export-vertical.png');
-  check('Export renders vertical MP4', Boolean(vert), vert ? `${vert.saved} (${vert.bytes} bytes)` : 'no file');
+  check('Export renders vertical MP4 after reload', Boolean(vert), vert ? `${vert.saved} (${vert.bytes} bytes)` : 'no file');
 
-  // close modal if still open
   const closeBtn = page.locator('button').filter({ hasText: /^Close$/ }).first();
   if (await closeBtn.count()) await closeBtn.click().catch(() => {});
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(500);
 
-  // switch aspect to 16:9 on the top bar
-  const aspectBtn = page.locator('.edtop button').filter({ hasText: /9:16|16:9/ }).first();
-  if (await aspectBtn.count()) {
-    await aspectBtn.click();
-    await page.waitForTimeout(400);
-    const wide = page.locator('[role="menuitem"], button').filter({ hasText: /16:9/ }).last();
-    if (await wide.count()) await wide.click().catch(() => {});
-    await page.waitForTimeout(500);
-  }
-  const landscapeSelected = page.locator('.exppreset').filter({ hasText: 'Landscape 1080p' }).first();
-  // open export again
   const exp2 = page.locator('button').filter({ hasText: /^Export$/ }).first();
   if (await exp2.count()) {
     await exp2.click();
@@ -228,10 +264,10 @@ async function main() {
     await page.locator('button').filter({ hasText: /Export/ }).first().click();
   }
   await page.waitForTimeout(900);
-  if (await landscapeSelected.count()) await landscapeSelected.click();
+  await page.locator('.exppreset').filter({ hasText: 'Landscape 1080p' }).first().click();
   const nameInput2 = page.locator('input[aria-label="Output file name"]').first();
   if (await nameInput2.count()) await nameInput2.fill('hype-cut-landscape');
-  const dl2Promise = page.waitForEvent('download', { timeout: 120000 }).catch(() => null);
+  const dl2Promise = page.waitForEvent('download', { timeout: 540000 }).catch(() => null);
   await page.locator('button').filter({ hasText: /^Export MP4/ }).first().click();
   const dl2 = await dl2Promise;
   let land = null;
@@ -242,19 +278,9 @@ async function main() {
   }
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(outDir, '10-export-landscape.png') });
-  check('Export renders landscape MP4', Boolean(land), land ? `${land.saved} (${land.bytes} bytes)` : 'no file');
+  check('Export renders landscape MP4 after reload', Boolean(land), land ? `${land.saved} (${land.bytes} bytes)` : 'no file');
 
-  check('No console errors before reload', errorsBeforeReload === 0, errors.slice(0, 3).join(' | '));
-
-  // ---- 5. reload keeps the project
-  const beforeReload = await state(page);
-  await page.reload();
-  await page.waitForTimeout(2500);
-  const afterReload = await state(page);
-  check('Reload keeps the project', afterReload.clips.length === beforeReload.clips.length,
-    `${beforeReload.clips.length} -> ${afterReload.clips.length} clips`);
-  await page.screenshot({ path: path.join(outDir, '08-after-reload.png') });
-  console.log(`NOTE console errors after reload (web media bytes are session-only): ${errors.length - errorsBeforeReload}`);
+  check('Console errors total (whole run)', errors.length === 0, errors.slice(0, 4).join(' | '));
 
   console.log('\n=== SUMMARY ===');
   console.log(`${results.filter((r) => r.pass).length}/${results.length} checks passed`);

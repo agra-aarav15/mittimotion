@@ -23,12 +23,12 @@
     {
       "name": "Play advances the playhead",
       "pass": true,
-      "detail": "0.00s -> 2.38s"
+      "detail": "0.00s -> 2.44s"
     },
     {
       "name": "Scrub seeks the playhead",
       "pass": true,
-      "detail": "clicked ruler -> 5.92s"
+      "detail": "clicked ruler -> 5.25s"
     },
     {
       "name": "Split at playhead adds a clip",
@@ -46,9 +46,29 @@
       "detail": "back to 3 clips"
     },
     {
+      "name": "Reload keeps the project",
+      "pass": true,
+      "detail": "3 -> 3 clips"
+    },
+    {
+      "name": "Media URLs are restored after reload",
+      "pass": true,
+      "detail": "3 blob URLs, 3 fresh"
+    },
+    {
+      "name": "Preview paints video after reload",
+      "pass": true,
+      "detail": "100% painted"
+    },
+    {
+      "name": "No console errors after reload",
+      "pass": true,
+      "detail": ""
+    },
+    {
       "name": "AI sentence assembles multiple cuts",
       "pass": true,
-      "detail": "10 video cuts"
+      "detail": "17 video cuts"
     },
     {
       "name": "AI edit adds captions",
@@ -61,47 +81,30 @@
       "detail": "1080x1920"
     },
     {
-      "name": "Export renders vertical MP4",
+      "name": "AI cut reaches ~20 seconds",
       "pass": true,
-      "detail": "F:\\Projects\\mittimotion\\docs\\first-version\\mittimotion-1080x1920.mp4 (10722628 bytes)"
+      "detail": "video ends at 20.00s"
     },
     {
-      "name": "Export renders landscape MP4",
+      "name": "AI cut does not go over 20 seconds",
       "pass": true,
-      "detail": "F:\\Projects\\mittimotion\\docs\\first-version\\mittimotion-1920x1080.mp4 (14063967 bytes)"
+      "detail": "last clip ends at 20.00s"
     },
     {
-      "name": "No console errors before reload",
+      "name": "Export renders vertical MP4 after reload",
+      "pass": true,
+      "detail": "F:\\Projects\\mittimotion\\docs\\first-version\\mittimotion-1080x1920.mp4 (16312004 bytes)"
+    },
+    {
+      "name": "Export renders landscape MP4 after reload",
+      "pass": true,
+      "detail": "F:\\Projects\\mittimotion\\docs\\first-version\\mittimotion-1920x1080.mp4 (20580028 bytes)"
+    },
+    {
+      "name": "Console errors total (whole run)",
       "pass": true,
       "detail": ""
-    },
-    {
-      "name": "Reload keeps the project",
-      "pass": true,
-      "detail": "12 -> 12 clips"
     }
   ],
-  "errors": [
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/deps/chu",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/deps/chu",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/deps/chu",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at async _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/de",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at async _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/de",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at async _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/de",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at async _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/de",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at async _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/de",
-    "CONSOLE Failed to load resource: net::ERR_FILE_NOT_FOUND",
-    "CONSOLE Retrying failed fetch. Error: TypeError: Failed to fetch\n    at retriedFetch (http://127.0.0.1:5174/node_modules/.vite/deps/chunk-R5DJTA27.js?v=b4cc7d74:645:20)\n    at async _UrlSource._runWorker (http://127.0.0.1:5174/node_modules/.vite/de"
-  ]
+  "errors": []
 }

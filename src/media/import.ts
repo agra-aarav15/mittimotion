@@ -9,6 +9,7 @@ import { CanvasSink } from 'mediabunny';
 import type { MediaAsset, MediaKind } from '../core/types';
 import type { ImportedFile, MediaImporter } from './types';
 import { inputForSource, sourceForImportedFile, type MediaSourceInput } from './source';
+import { saveMediaBlob } from './blobStore';
 import { probeSource } from './probe';
 import { computeWaveform } from './audio/waveform';
 
@@ -62,6 +63,22 @@ function thumbnailTimeFor(duration: number, requested?: number): number {
   if (requested !== undefined) return Math.max(0, Math.min(requested, Math.max(0, duration - 0.05)));
   if (!(duration > 0)) return 0;
   return Math.min(1, duration / 2);
+}
+
+/**
+ * Browser mode: keep the imported bytes in IndexedDB under the asset id so a
+ * page reload can mint a fresh object URL. Only session blob handles are saved;
+ * desktop paths and Android app keys are already durable. Best-effort.
+ */
+async function persistSessionBytes(asset: MediaAsset, source: MediaSourceInput): Promise<void> {
+  const handle = asset.url ?? asset.path;
+  if (typeof handle !== 'string' || !handle.startsWith('blob:')) return;
+  try {
+    const blob = 'file' in source ? source.file : await fetch(source.url).then((response) => response.blob());
+    if (blob.size > 0) await saveMediaBlob(asset.id, blob);
+  } catch {
+    // Persistence is optional: the session blob URL still works until reload.
+  }
 }
 
 function canvasToDataUrl(canvas: HTMLCanvasElement): string | undefined {
@@ -157,6 +174,7 @@ export async function importOneFile(file: ImportedFile, options: ImportOptions =
     asset.height = details.height;
     asset.thumbnailDataUrl = details.thumbnail;
     asset.hasAudio = false;
+    await persistSessionBytes(asset, source);
     return asset;
   }
 
@@ -195,6 +213,7 @@ export async function importOneFile(file: ImportedFile, options: ImportOptions =
     }
   }
 
+  await persistSessionBytes(asset, source);
   return asset;
 }
 

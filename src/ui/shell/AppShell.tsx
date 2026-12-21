@@ -13,6 +13,7 @@ import {
   saveProjectToLibrary,
 } from '@/core/library';
 import { currentShell, platform } from '@/platform';
+import { hydrateProjectMedia } from '@/media/blobStore';
 import './shell.css';
 
 /**
@@ -159,7 +160,12 @@ function ShellRoutes({ initialScreen }: { initialScreen?: AppScreen }) {
     const state = useEditorStore.getState();
     if (state.project.clips.length > 0 || state.project.media.length > 0) return;
     const saved = loadAutosave();
-    if (saved) state.loadProject(saved);
+    if (!saved) return;
+    // Browser mode: re-attach imported bytes stored in IndexedDB before the
+    // project lands in the store, so preview and export work after a reload.
+    void hydrateProjectMedia(saved).then((hydrated) => {
+      useEditorStore.getState().loadProject(hydrated);
+    });
   }, []);
 
   const handleSave = useCallback(async () => {
@@ -178,12 +184,14 @@ function ShellRoutes({ initialScreen }: { initialScreen?: AppScreen }) {
         toast({ message: 'That project is no longer in the library.', tone: 'danger' });
         return;
       }
-      const loaded = useEditorStore.getState().loadProject(saved);
-      if (!loaded.ok) {
-        toast({ message: loaded.issues.join('; '), tone: 'danger' });
-        return;
-      }
-      navigate('editor');
+      void hydrateProjectMedia(saved).then((hydrated) => {
+        const loaded = useEditorStore.getState().loadProject(hydrated);
+        if (!loaded.ok) {
+          toast({ message: loaded.issues.join('; '), tone: 'danger' });
+          return;
+        }
+        navigate('editor');
+      });
     },
     [navigate, toast],
   );
@@ -228,7 +236,8 @@ function ShellRoutes({ initialScreen }: { initialScreen?: AppScreen }) {
       }
       return;
     }
-    const loaded = useEditorStore.getState().loadProject(result.project);
+    const hydrated = await hydrateProjectMedia(result.project);
+    const loaded = useEditorStore.getState().loadProject(hydrated);
     if (!loaded.ok) {
       toast({ message: loaded.issues.join('; '), tone: 'danger' });
       return;

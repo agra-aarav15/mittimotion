@@ -257,12 +257,17 @@ export function buildMasterFilmGrammarPlan(
   const silence = analysis?.audio?.silence ?? [];
   const shots = analysis?.shots?.shots ?? [];
 
-  // Determine total desired edit duration
+  // Determine total desired edit duration. An explicit request ("make a 20
+  // second hype cut") wins even when the raw footage is shorter: the cut loops
+  // its sources to reach the asked length and never runs past it.
   const totalRawDuration = sources.reduce((acc, source) => acc + source.duration, 0);
-  const targetDuration = Math.min(
-    options.targetDurationSec ?? (styleId === 'viral-beat-sync' ? 30 : styleId === 'hype-trailer' ? 22 : totalRawDuration),
-    Math.max(12, totalRawDuration),
-  );
+  const styleDefault =
+    styleId === 'viral-beat-sync' ? 30 : styleId === 'hype-trailer' ? 22 : totalRawDuration;
+  const requestedTarget = options.targetDurationSec;
+  const targetDuration =
+    requestedTarget !== undefined && Number.isFinite(requestedTarget) && requestedTarget > 0
+      ? Math.max(3, requestedTarget)
+      : Math.min(styleDefault, Math.max(12, totalRawDuration));
 
   let currentTimelineTime = 0;
   let cutIndex = 0;
@@ -700,14 +705,15 @@ export function buildMasterFilmGrammarPlan(
       cutIndex += 1;
     }
 
-    // Phase 4: Freeze-zoom climax punchline
+    // Phase 4: Freeze-zoom climax punchline (never runs past the target end)
     if (options.enableMotionGraphics !== false) {
+      const outroDuration = Math.min(2.8, Math.max(0.6, targetDuration));
       motionOps.push({
         op: 'add_motion',
         trackId: overlayTrackId,
         templateId: 'freeze-zoom-callout',
-        start: round3(Math.max(0, currentTimelineTime - 0.2)),
-        duration: 2.8,
+        start: round3(Math.max(0, Math.min(currentTimelineTime - 0.2, targetDuration - outroDuration))),
+        duration: outroDuration,
         params: {
           title: (options.hookText || 'COMING SOON').toUpperCase(),
           stat: 'PREMIERE',
@@ -717,6 +723,61 @@ export function buildMasterFilmGrammarPlan(
       });
       techniques.push('Climax freeze-zoom outro title card');
     }
+  }
+
+  // Reach the requested length. When the style's cut lands short of the target
+  // (short source clips with a long request), keep cutting with the same
+  // sources — looping them — and stop exactly at the target, never past it.
+  let fillRemainder = round3(targetDuration - currentTimelineTime);
+  if (fillRemainder > 0.05) {
+    let guard = 0;
+    while (fillRemainder > 0.02 && guard < 400) {
+      guard += 1;
+      const source = sources[videoAssetIndex % sources.length];
+      const maxTake = Math.max(0.2, source.duration);
+      const want = fillRemainder <= 1.6 ? fillRemainder : 0.8 + ((guard * 0.37) % 0.7);
+      const dur = round3(Math.min(want, maxTake, fillRemainder));
+      if (dur < 0.05) break;
+      const span = Math.max(0.1, source.duration - dur);
+      const inPoint = source.kind === 'image' ? 0 : round3((cutIndex * 1.7) % span);
+      ops.push({
+        op: 'add_clip',
+        id: `fill_${cutIndex}`,
+        trackId: videoTrackId,
+        kind: source.kind,
+        mediaId: source.asset.id,
+        start: round3(currentTimelineTime),
+        duration: dur,
+        in: inPoint,
+        speed: 1.0,
+        transitionIn: { type: guard % 2 === 0 ? 'zoom-in' : 'slide-up', duration: 0.16 },
+        label: `Montage Beat ${cutIndex + 1}`,
+      });
+      // Talking-head fillers keep the style's anti-pop edge fades.
+      if (styleId === 'talking-head-jump') {
+        ops.push({
+          op: 'update_clip',
+          clipId: `fill_${cutIndex}`,
+          props: { fadeIn: 0.04, fadeOut: 0.04 },
+        });
+      }
+      currentTimelineTime = round3(currentTimelineTime + dur);
+      fillRemainder = round3(targetDuration - currentTimelineTime);
+      videoAssetIndex += 1;
+      cutIndex += 1;
+    }
+    if (guard > 0) techniques.push('Looped montage cuts fill the requested length');
+  }
+
+  // Overlays must never run past the requested end either.
+  for (let i = motionOps.length - 1; i >= 0; i -= 1) {
+    const overlay = motionOps[i];
+    if (overlay.start >= targetDuration - 0.2) {
+      motionOps.splice(i, 1);
+      continue;
+    }
+    const maxDur = targetDuration - overlay.start;
+    if (overlay.duration > maxDur) overlay.duration = round3(Math.max(0.2, maxDur));
   }
 
   // Offline captions: with no speech transcript the caption track still gets a
