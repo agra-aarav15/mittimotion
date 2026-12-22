@@ -48,6 +48,14 @@ tests/fixtures/*.mp4
 tests/fixtures/*.webm
 tests/fixtures/*.wav
 tests/fixtures/*.png
+fixtures/*.mp4
+fixtures/*.webm
+fixtures/*.wav
+fixtures/*.png
+
+# proof media: large local files stay out of git
+docs/first-version/*.mp4
+docs/first-version/*.log
 
 # local export test output
 tmp-export/

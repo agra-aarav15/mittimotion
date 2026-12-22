@@ -1,0 +1,40 @@
+project: 19 clips, 3 assets, 20.00s, 1080x1920
+vertical 1080x1920: wall 28.5s, 16365516 bytes | audio 482ms decode 13863ms render 3431ms encode 10148ms mux 143ms
+{
+  "tag": "final",
+  "when": "2026-12-22T00:48:53.249Z",
+  "prompt": "make a 20 second hype cut from these clips",
+  "fixtures": [
+    "test-10s.mp4",
+    "test-scenes.mp4",
+    "test-vertical.mp4"
+  ],
+  "project": {
+    "clips": 19,
+    "media": 3,
+    "duration": 20,
+    "width": 1080,
+    "height": 1920
+  },
+  "runs": [
+    {
+      "preset": "vertical",
+      "size": "1080x1920",
+      "wallMs": 28460,
+      "file": "F:\\Projects\\mittimotion\\docs\\first-version\\bench-final-1080x1920.mp4",
+      "bytes": 16365516,
+      "profile": {
+        "frames": 600,
+        "audioMs": 481.7000000178814,
+        "decodeMs": 13862.699999958277,
+        "renderMs": 3431.1999999284744,
+        "encodeMs": 10148.400000274181,
+        "muxMs": 142.90000000596046,
+        "totalMs": 28325.80000001192
+      }
+    }
+  ],
+  "readerStats": [],
+  "consoleErrors": []
+}
+BENCH_EXIT=0

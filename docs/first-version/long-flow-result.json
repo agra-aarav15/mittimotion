@@ -1,0 +1,204 @@
+{
+  "when": "2026-12-22T00:59:47.877Z",
+  "prompt": "make a 25 second hype cut from these clips",
+  "fixtures": [
+    {
+      "name": "fairway-long-a.mp4",
+      "bytes": 8148366
+    },
+    {
+      "name": "fairway-long-b.mp4",
+      "bytes": 7434349
+    },
+    {
+      "name": "fairway-long-c.mp4",
+      "bytes": 12094559
+    }
+  ],
+  "timeline": {
+    "clips": 23,
+    "videoCuts": 21,
+    "captions": 1,
+    "videoEnd": 25,
+    "clipEnd": 25,
+    "width": 1080,
+    "height": 1920
+  },
+  "exports": [
+    {
+      "duration": 25.002667,
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "videoCodec": "h264",
+      "audioCodec": "aac",
+      "bytes": 32554435,
+      "wallMs": 35134,
+      "profile": {
+        "frames": 750,
+        "audioMs": 1525.9000000059605,
+        "decodeMs": 17292.700000226498,
+        "renderMs": 4088.5999999046326,
+        "encodeMs": 11666.300000071526,
+        "muxMs": 170.60000002384186,
+        "totalMs": 34939.80000001192
+      },
+      "extracted": [
+        {
+          "at": 1,
+          "file": "F:\\Projects\\mittimotion\\docs\\first-version\\long-frame-vertical-1s.jpg",
+          "ok": true
+        },
+        {
+          "at": 14,
+          "file": "F:\\Projects\\mittimotion\\docs\\first-version\\long-frame-vertical-14s.jpg",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "duration": 25.002667,
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "videoCodec": "h264",
+      "audioCodec": "aac",
+      "bytes": 42991361,
+      "wallMs": 37062,
+      "profile": {
+        "frames": 750,
+        "audioMs": 1370,
+        "decodeMs": 16518.599999576807,
+        "renderMs": 3990.500000357628,
+        "encodeMs": 14550.500000149012,
+        "muxMs": 249.7999999821186,
+        "totalMs": 36907.79999998212
+      },
+      "extracted": [
+        {
+          "at": 1,
+          "file": "F:\\Projects\\mittimotion\\docs\\first-version\\long-frame-landscape-1s.jpg",
+          "ok": true
+        },
+        {
+          "at": 14,
+          "file": "F:\\Projects\\mittimotion\\docs\\first-version\\long-frame-landscape-14s.jpg",
+          "ok": true
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "Long set imports 3 media assets",
+      "pass": true,
+      "detail": "3 assets"
+    },
+    {
+      "name": "Long set places clips on the timeline",
+      "pass": true,
+      "detail": "3 video clips"
+    },
+    {
+      "name": "Reload keeps the long project",
+      "pass": true,
+      "detail": "3 -> 3 clips"
+    },
+    {
+      "name": "Media URLs are restored after reload (long set)",
+      "pass": true,
+      "detail": "3/3 blob URLs"
+    },
+    {
+      "name": "Preview paints video after reload (long set)",
+      "pass": true,
+      "detail": "100% painted"
+    },
+    {
+      "name": "No console errors after reload (long set)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "AI sentence assembles multiple cuts (long set)",
+      "pass": true,
+      "detail": "21 video cuts"
+    },
+    {
+      "name": "AI edit adds captions (long set)",
+      "pass": true,
+      "detail": "1 caption/text clips"
+    },
+    {
+      "name": "AI edit sets 9:16 1080x1920 (long set)",
+      "pass": true,
+      "detail": "1080x1920"
+    },
+    {
+      "name": "AI cut reaches ~25 seconds (long set)",
+      "pass": true,
+      "detail": "video ends at 25.00s"
+    },
+    {
+      "name": "AI cut does not go over 25 seconds (long set)",
+      "pass": true,
+      "detail": "last clip ends at 25.00s"
+    },
+    {
+      "name": "Export renders vertical MP4 (long set)",
+      "pass": true,
+      "detail": "long-1080x1920.mp4 (32554435 bytes) in 35.1s"
+    },
+    {
+      "name": "vertical file decodes with no errors (long set)",
+      "pass": true,
+      "detail": "ffmpeg decode clean"
+    },
+    {
+      "name": "vertical dimensions 1080x1920 (long set)",
+      "pass": true,
+      "detail": "1080x1920 h264/aac 30.00 fps"
+    },
+    {
+      "name": "vertical duration is 25.00s (long set)",
+      "pass": true,
+      "detail": "25.003s"
+    },
+    {
+      "name": "vertical frames extracted from the MP4 (long set)",
+      "pass": true,
+      "detail": "1s, 14s"
+    },
+    {
+      "name": "Export renders landscape MP4 (long set)",
+      "pass": true,
+      "detail": "long-1920x1080.mp4 (42991361 bytes) in 37.1s"
+    },
+    {
+      "name": "landscape file decodes with no errors (long set)",
+      "pass": true,
+      "detail": "ffmpeg decode clean"
+    },
+    {
+      "name": "landscape dimensions 1920x1080 (long set)",
+      "pass": true,
+      "detail": "1920x1080 h264/aac 30.00 fps"
+    },
+    {
+      "name": "landscape duration is 25.00s (long set)",
+      "pass": true,
+      "detail": "25.003s"
+    },
+    {
+      "name": "landscape frames extracted from the MP4 (long set)",
+      "pass": true,
+      "detail": "1s, 14s"
+    },
+    {
+      "name": "Console errors total (long set)",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "consoleErrors": []
+}

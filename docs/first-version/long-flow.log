@@ -1,0 +1,26 @@
+PASS  Long set imports 3 media assets  — 3 assets
+PASS  Long set places clips on the timeline  — 3 video clips
+PASS  Reload keeps the long project  — 3 -> 3 clips
+PASS  Media URLs are restored after reload (long set)  — 3/3 blob URLs
+PASS  Preview paints video after reload (long set)  — 100% painted
+PASS  No console errors after reload (long set)
+PASS  AI sentence assembles multiple cuts (long set)  — 21 video cuts
+PASS  AI edit adds captions (long set)  — 1 caption/text clips
+PASS  AI edit sets 9:16 1080x1920 (long set)  — 1080x1920
+PASS  AI cut reaches ~25 seconds (long set)  — video ends at 25.00s
+PASS  AI cut does not go over 25 seconds (long set)  — last clip ends at 25.00s
+PASS  Export renders vertical MP4 (long set)  — long-1080x1920.mp4 (32554435 bytes) in 35.1s
+PASS  vertical file decodes with no errors (long set)  — ffmpeg decode clean
+PASS  vertical dimensions 1080x1920 (long set)  — 1080x1920 h264/aac 30.00 fps
+PASS  vertical duration is 25.00s (long set)  — 25.003s
+PASS  vertical frames extracted from the MP4 (long set)  — 1s, 14s
+PASS  Export renders landscape MP4 (long set)  — long-1920x1080.mp4 (42991361 bytes) in 37.1s
+PASS  landscape file decodes with no errors (long set)  — ffmpeg decode clean
+PASS  landscape dimensions 1920x1080 (long set)  — 1920x1080 h264/aac 30.00 fps
+PASS  landscape duration is 25.00s (long set)  — 25.003s
+PASS  landscape frames extracted from the MP4 (long set)  — 1s, 14s
+PASS  Console errors total (long set)
+
+=== SUMMARY (long set) ===
+22/22 checks passed
+LONG_EXIT=0

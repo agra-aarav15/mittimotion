@@ -26,7 +26,11 @@ const fixtures = ['test-10s.mp4', 'test-scenes.mp4', 'test-vertical.mp4'].map((f
   path.join(repo, 'tests', 'fixtures', f),
 );
 
+/** A 20 s browser export must finish under this wall-clock target (ms). */
+const EXPORT_TARGET_MS = 60_000;
 const results = [];
+const profiles = [];
+const exportRuns = [];
 const check = (name, pass, detail = '') => {
   results.push({ name, pass, detail });
   console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
@@ -82,6 +86,13 @@ async function main() {
   page.on('pageerror', (e) => errors.push('PAGEERROR ' + String(e).slice(0, 240)));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push('CONSOLE ' + m.text().slice(0, 240));
+    if (m.text().startsWith('[export-profile] ')) {
+      try {
+        profiles.push(JSON.parse(m.text().slice('[export-profile] '.length)));
+      } catch {
+        // ignore malformed profile lines
+      }
+    }
   });
   await page.addInitScript(() => {
     if (window.showOpenFilePicker) window.showOpenFilePicker = undefined;
@@ -237,9 +248,12 @@ async function main() {
     const nameInput = page.locator('input[aria-label="Output file name"]').first();
     if (await nameInput.count()) await nameInput.fill(fileName);
     await page.waitForTimeout(300);
+    const beforeProfile = profiles.length;
+    const t0 = Date.now();
     const dlPromise = page.waitForEvent('download', { timeout: 540000 }).catch(() => null);
     await page.locator('button').filter({ hasText: /^Export MP4/ }).first().click();
     const dl = await dlPromise;
+    const wallMs = Date.now() - t0;
     let saved = '';
     if (dl) {
       saved = path.join(outDir, fileLabel);
@@ -247,11 +261,22 @@ async function main() {
     }
     await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(outDir, shot) });
-    return saved && fs.existsSync(saved) ? { saved, bytes: fs.statSync(saved).size } : null;
+    const profile = profiles.length > beforeProfile ? profiles[profiles.length - 1] : null;
+    if (!saved || !fs.existsSync(saved)) return null;
+    const run = { fileLabel, bytes: fs.statSync(saved).size, wallMs, profile };
+    exportRuns.push(run);
+    console.log(`      export timing: ${(wallMs / 1000).toFixed(1)}s wall` +
+      (profile
+        ? ` | audio ${Math.round(profile.audioMs)}ms decode ${Math.round(profile.decodeMs)}ms render ${Math.round(profile.renderMs)}ms encode ${Math.round(profile.encodeMs)}ms mux ${Math.round(profile.muxMs)}ms`
+        : ''));
+    return { saved, ...run };
   };
 
   const vert = await exportOnce('Vertical 1080p', 'mittimotion-1080x1920.mp4', 'hype-cut-vertical', '09-export-vertical.png');
   check('Export renders vertical MP4 after reload', Boolean(vert), vert ? `${vert.saved} (${vert.bytes} bytes)` : 'no file');
+  check(`20s browser export is under ${EXPORT_TARGET_MS / 1000}s`,
+    Boolean(vert) && vert.wallMs < EXPORT_TARGET_MS,
+    vert ? `${(vert.wallMs / 1000).toFixed(1)}s wall (target < ${EXPORT_TARGET_MS / 1000}s)` : 'no export');
 
   const closeBtn = page.locator('button').filter({ hasText: /^Close$/ }).first();
   if (await closeBtn.count()) await closeBtn.click().catch(() => {});
@@ -285,6 +310,10 @@ async function main() {
   console.log('\n=== SUMMARY ===');
   console.log(`${results.filter((r) => r.pass).length}/${results.length} checks passed`);
   fs.writeFileSync(path.join(outDir, 'probe-result.json'), JSON.stringify({ results, errors }, null, 2));
+  fs.writeFileSync(
+    path.join(outDir, 'timing-probe.json'),
+    JSON.stringify({ when: new Date().toISOString(), targetMs: EXPORT_TARGET_MS, runs: exportRuns }, null, 2),
+  );
   await browser.close();
   process.exit(results.every((r) => r.pass) ? 0 : 1);
 }

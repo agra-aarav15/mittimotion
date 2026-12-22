@@ -1,0 +1,27 @@
+PASS  Home screen renders
+PASS  Blank project opens the editor
+PASS  Import adds 3 media assets  — 3 assets
+PASS  Import places clips on the timeline  — 3 video clips
+PASS  Play advances the playhead  — 0.00s -> 2.46s
+PASS  Scrub seeks the playhead  — clicked ruler -> 4.37s
+PASS  Split at playhead adds a clip  — 3 -> 4
+PASS  Delete removes the selected clip  — 4 -> 3
+PASS  Undo restores split + delete  — back to 3 clips
+PASS  Reload keeps the project  — 3 -> 3 clips
+PASS  Media URLs are restored after reload  — 3 blob URLs, 3 fresh
+PASS  Preview paints video after reload  — 100% painted
+PASS  No console errors after reload
+PASS  AI sentence assembles multiple cuts  — 17 video cuts
+PASS  AI edit adds captions  — 1 caption/text clips
+PASS  AI edit sets 9:16 1080x1920  — 1080x1920
+PASS  AI cut reaches ~20 seconds  — video ends at 20.00s
+PASS  AI cut does not go over 20 seconds  — last clip ends at 20.00s
+      export timing: 26.4s wall | audio 547ms decode 12285ms render 3311ms encode 9716ms mux 126ms
+PASS  Export renders vertical MP4 after reload  — F:\Projects\mittimotion\docs\first-version\mittimotion-1080x1920.mp4 (16365516 bytes)
+PASS  20s browser export is under 60s  — 26.4s wall (target < 60s)
+PASS  Export renders landscape MP4 after reload  — F:\Projects\mittimotion\docs\first-version\mittimotion-1920x1080.mp4 (20659183 bytes)
+PASS  Console errors total (whole run)
+
+=== SUMMARY ===
+22/22 checks passed
+PROBE_EXIT=0

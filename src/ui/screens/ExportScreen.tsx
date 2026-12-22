@@ -199,7 +199,11 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
   const runBuiltIn = useCallback(async () => {
     const controller = new AbortController();
     abortRef.current = controller;
-    const exporter = createExporter({ motion: motionDrawer, bridge: platform });
+    const exporter = createExporter({
+      motion: motionDrawer,
+      bridge: platform,
+      onProfile: (summary) => console.info('[export-profile] ' + JSON.stringify(summary)),
+    });
     const res = await exporter.exportProject({
       project,
       preset,

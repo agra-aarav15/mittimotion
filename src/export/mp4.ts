@@ -78,9 +78,27 @@ export interface ExportSaveBridge {
   saveExport(defaultName: string, blob: Blob): Promise<string | null>;
 }
 
+/** Where the export wall time went, in milliseconds (sums of awaited work). */
+export interface ExportProfile {
+  frames: number;
+  /** audio mix + codec choice */
+  audioMs: number;
+  /** waiting for source frames (WebCodecs decode + image resolve) */
+  decodeMs: number;
+  /** synchronous compositor render into the export canvas */
+  renderMs: number;
+  /** canvas capture + H.264/VP9/AV1 encode backpressure (`videoSource.add`) */
+  encodeMs: number;
+  /** container finalise, verification probe and save sink */
+  muxMs: number;
+  totalMs: number;
+}
+
 export interface ExporterOptions {
   /** Compositor: defaults to the core renderer (same pixels as preview). */
   renderer?: FrameRenderer;
+  /** Optional timing summary (benchmarks / diagnostics); called once per export. */
+  onProfile?: (profile: ExportProfile) => void;
   /** Motion drawer; pass `@/motion`'s drawer once wired. Missing motion clips are skipped. */
   motion?: MotionDrawer;
   /** Frame source override (tests/harness); defaults to the export-mode mediabunny source. */
@@ -112,6 +130,16 @@ export class MediabunnyExporter implements Exporter {
 
   async exportProject(request: ExportRequest): Promise<ExportResult> {
     const { project, preset, outputName, onProgress, signal } = request;
+    const profileStart = performance.now();
+    const profile: ExportProfile = {
+      frames: 0,
+      audioMs: 0,
+      decodeMs: 0,
+      renderMs: 0,
+      encodeMs: 0,
+      muxMs: 0,
+      totalMs: 0,
+    };
     const emit = (progress: ExportProgress): void => {
       try {
         onProgress?.(progress);
@@ -193,6 +221,7 @@ export class MediabunnyExporter implements Exporter {
 
     try {
       if (frameSource) await frameSource.prepare(project);
+      const audioStart = performance.now();
 
       // --- audio: mix first so the export fails fast if audio is impossible ---
       let pcm: Float32Array[] = [];
@@ -272,6 +301,8 @@ export class MediabunnyExporter implements Exporter {
         }
       }
 
+      profile.audioMs = performance.now() - audioStart;
+
       // --- set up muxer + encoders ---
       const target = new BufferTarget();
       const format =
@@ -340,6 +371,7 @@ export class MediabunnyExporter implements Exporter {
         for (let frame = 0; frame < framesTotal; frame += 1) {
           if (signal?.aborted) throw new ExportCancelledError();
           const time = timeForFrame(frame, fps);
+          const decodeStart = performance.now();
 
           // Pre-decode every visible media clip so the sync compositor draws real frames.
           const active = renderer.activeClips(project, time);
@@ -358,7 +390,9 @@ export class MediabunnyExporter implements Exporter {
           // Decode registered its work with the gate above; nothing pending
           // means this is already resolved and the loop is unchanged.
           await readiness.whenReady();
+          profile.decodeMs += performance.now() - decodeStart;
 
+          const renderStart = performance.now();
           renderer.render(ctx, {
             project,
             time,
@@ -366,7 +400,11 @@ export class MediabunnyExporter implements Exporter {
             source,
             motion,
           });
+          profile.renderMs += performance.now() - renderStart;
+
+          const encodeStart = performance.now();
           await videoTrack.add(time, frameDuration);
+          profile.encodeMs += performance.now() - encodeStart;
           framesDone += 1;
 
           if (frame % 5 === 0 || frame === framesTotal - 1) {
@@ -388,6 +426,7 @@ export class MediabunnyExporter implements Exporter {
       throwIfAborted();
 
       emit({ stage: 'mux', progress: 0.91, framesDone, framesTotal, message: 'Finalising container' });
+      const muxStart = performance.now();
       await output.finalize();
       const mime = await output.getMimeType();
       const buffer = target.buffer;
@@ -424,6 +463,14 @@ export class MediabunnyExporter implements Exporter {
         framesTotal,
         message: verification ? 'Export complete' : 'Export complete (not verified)',
       });
+      profile.frames = framesDone;
+      profile.muxMs = performance.now() - muxStart;
+      profile.totalMs = performance.now() - profileStart;
+      try {
+        this.options.onProfile?.(profile);
+      } catch {
+        // Profiling must never break a finished export.
+      }
       return filePath ? { ...preliminary, filePath } : preliminary;
     } catch (error) {
       cancelled = signal?.aborted === true || error instanceof ExportCancelledError;

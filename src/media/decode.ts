@@ -45,10 +45,147 @@ const MICRO = 1_000_000;
 interface ExportVideoState {
   kind: 'video';
   input: Input;
-  sink: CanvasSink;
-  cache: Map<number, ImageBitmap>;
-  order: number[];
-  pending: Map<number, Promise<ImageBitmap | null>>;
+  reader: ExportFrameReader;
+  /** in-flight requests keyed by requested source time (µs) so repeats share one read */
+  pending: Map<number, Promise<CanvasImageSource | null>>;
+}
+
+/** Frames kept decoded behind the cursor (covers repeats and short holds). */
+const FRAME_BUFFER = 6;
+/** Forward jump bigger than this restarts the decoder at the new spot instead of decoding through. */
+const RESTART_SKIP_SECONDS = 1.0;
+const FRAME_EPSILON = 1e-4;
+
+/** One decoded export frame plus the hook that frees it (VideoSample close). */
+interface DecodedFrame {
+  /** presentation time of the frame in source seconds */
+  time: number;
+  /** drawable handed to the compositor */
+  canvas: CanvasImageSource;
+  release: () => void;
+}
+
+type FrameStream = (startTimestamp: number) => AsyncGenerator<DecodedFrame, void, unknown>;
+
+/**
+ * One long-lived decode cursor for one export video asset.
+ *
+ * `CanvasSink.getCanvas(t)` builds a fresh decoder for every call and decodes from the
+ * previous key frame, so asking for 600 frames one at a time decodes the same packets
+ * hundreds of times (a 20 s export spent 138 s there). This cursor instead holds one
+ * decode stream open, walks it forward one frame per request (the stream pre-decodes
+ * ahead), keeps the last few decoded frames for repeats and restarts the stream only
+ * when the timeline jumps away. On plain tracks the stream hands out the decoded
+ * VideoFrame itself, so nothing is copied into an intermediate canvas or ImageBitmap
+ * before the compositor draws it.
+ */
+class ExportFrameReader {
+  private gen: AsyncGenerator<DecodedFrame, void, unknown> | null = null;
+  private frames: DecodedFrame[] = [];
+  private done = false;
+  private closed = false;
+  /** Serialises reads: the stream can only be pulled by one caller at a time. */
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly open: FrameStream) {}
+
+  /** Async: decoded frame whose presentation time is the last at or before `timestamp`. */
+  frameAt(timestamp: number): Promise<CanvasImageSource | null> {
+    const run = (): Promise<CanvasImageSource | null> =>
+      this.readNow(timestamp).catch(() => null);
+    const job = this.chain.then(run, run);
+    this.chain = job.catch(() => undefined);
+    return job;
+  }
+
+  /** Sync lookup for the compositor: a frame already decoded for this source time. */
+  peek(timestamp: number): CanvasImageSource | null {
+    const index = this.answerIndex(timestamp);
+    return index >= 0 ? this.frames[index]!.canvas : null;
+  }
+
+  dispose(): void {
+    this.closed = true;
+    this.closeStream();
+    this.releaseFrames(0);
+  }
+
+  private async readNow(timestamp: number): Promise<CanvasImageSource | null> {
+    if (this.closed) return null;
+    const target = Math.max(0, timestamp);
+
+    const hit = this.answerIndex(target);
+    if (hit >= 0) return this.frames[hit]!.canvas;
+
+    const firstTime = this.frames.length > 0 ? this.frames[0]!.time : null;
+    const lastTime = this.frames.length > 0 ? this.frames[this.frames.length - 1]!.time : null;
+    if (
+      !this.gen ||
+      (firstTime !== null && lastTime !== null &&
+        (target < firstTime - FRAME_EPSILON || target > lastTime + RESTART_SKIP_SECONDS))
+    ) {
+      this.restart(target);
+    }
+
+    const gen = this.gen;
+    if (!gen) return null;
+    while (!this.done) {
+      let next: IteratorResult<DecodedFrame, void>;
+      try {
+        next = await gen.next();
+      } catch {
+        this.done = true;
+        break;
+      }
+      if (next.done) {
+        this.done = true;
+        break;
+      }
+      const frame = next.value;
+      this.frames.push(frame);
+      while (this.frames.length > FRAME_BUFFER) {
+        this.frames.shift()?.release();
+      }
+      // Once a frame starts after the target, the previous one is the answer.
+      if (frame.time > target + FRAME_EPSILON) break;
+    }
+
+    const index = this.answerIndex(target);
+    return index >= 0 ? this.frames[index]!.canvas : null;
+  }
+
+  /** Index of the buffered frame that answers `timestamp`, or -1 if not settled yet. */
+  private answerIndex(timestamp: number): number {
+    for (let i = this.frames.length - 1; i >= 0; i -= 1) {
+      if (this.frames[i]!.time <= timestamp + FRAME_EPSILON) {
+        // Only final when the following frame (or the end of the stream) is known.
+        return i < this.frames.length - 1 || this.done ? i : -1;
+      }
+    }
+    return -1;
+  }
+
+  private restart(timestamp: number): void {
+    this.closeStream();
+    this.done = false;
+    this.releaseFrames(0);
+    try {
+      this.gen = this.open(timestamp);
+    } catch {
+      this.gen = null;
+    }
+  }
+
+  private closeStream(): void {
+    const gen = this.gen;
+    this.gen = null;
+    if (gen) void gen.return(undefined as never).catch(() => undefined);
+  }
+
+  /** Close buffered frames from the front, keeping the last `keep` entries. */
+  private releaseFrames(keep: number): void {
+    while (this.frames.length > keep) this.frames.shift()?.release();
+  }
 }
 
 interface ExportImageState {
@@ -155,8 +292,7 @@ export class MediabunnyFrameSource implements ExportFrameSource {
       const state = this.exportStates.get(asset.id);
       if (!state) return null;
       if (state.kind === 'image') return state.resolved;
-      const frame = state.cache.get(this.frameKey(sourceTime));
-      return frame ?? null;
+      return state.reader.peek(sourceTime);
     }
     return this.previewFrame(asset, sourceTime);
   }
@@ -176,25 +312,14 @@ export class MediabunnyFrameSource implements ExportFrameSource {
 
     const state = await this.exportVideoState(asset);
     if (!state) return null;
-    const key = this.frameKey(sourceTime);
-    const cached = state.cache.get(key);
-    if (cached) return cached;
+    const key = this.requestKey(sourceTime);
     const inFlight = state.pending.get(key);
     if (inFlight) return inFlight;
 
-    const promise = (async (): Promise<ImageBitmap | null> => {
-      try {
-        const wrapped = await state.sink.getCanvas(clamp(sourceTime, 0, Math.max(0, (await this.assetDuration(asset)) - 1e-4)));
-        if (!wrapped) return null;
-        const bitmap = await createImageBitmap(wrapped.canvas);
-        this.putFrame(state, key, bitmap);
-        return bitmap;
-      } catch {
-        return null;
-      } finally {
-        state.pending.delete(key);
-      }
-    })();
+    const timestamp = clamp(sourceTime, 0, Math.max(0, (await this.assetDuration(asset)) - 1e-4));
+    const promise = state.reader.frameAt(timestamp).finally(() => {
+      state.pending.delete(key);
+    });
     state.pending.set(key, promise);
     // Register the decode at its source: the exporter awaits the gate before it
     // captures, so a frame can never be read while this decode is in flight.
@@ -255,9 +380,7 @@ export class MediabunnyFrameSource implements ExportFrameSource {
     if (this.barrier) this.barrier.removeEventListener(SEEK_EVENT, this.handleSeek);
     for (const state of this.exportStates.values()) {
       if (state.kind === 'video') {
-        for (const bitmap of state.cache.values()) bitmap.close();
-        state.cache.clear();
-        state.order = [];
+        state.reader.dispose();
         state.input.dispose();
       } else {
         void state.bitmap.then((bitmap) => bitmap?.close()).catch(() => undefined);
@@ -381,7 +504,7 @@ export class MediabunnyFrameSource implements ExportFrameSource {
     return this.readiness ? this.readiness.track(kind, id, work) : work;
   }
 
-  private frameKey(sourceTime: number): number {
+  private requestKey(sourceTime: number): number {
     return Math.round(clamp(Number.isFinite(sourceTime) ? sourceTime : 0, 0, 86_400) * MICRO);
   }
 
@@ -394,24 +517,6 @@ export class MediabunnyFrameSource implements ExportFrameSource {
     return Number.isFinite(asset.duration) && asset.duration > 0 ? asset.duration : 3600;
   }
 
-  private putFrame(state: ExportVideoState, key: number, bitmap: ImageBitmap): void {
-    if (state.cache.has(key)) {
-      bitmap.close();
-      return;
-    }
-    state.cache.set(key, bitmap);
-    state.order.push(key);
-    while (state.order.length > this.cacheSize) {
-      const evicted = state.order.shift();
-      if (evicted === undefined) break;
-      const stale = state.cache.get(evicted);
-      if (stale) {
-        state.cache.delete(evicted);
-        stale.close();
-      }
-    }
-  }
-
   private async exportVideoState(asset: MediaAsset): Promise<ExportVideoState | null> {
     const existing = this.exportStates.get(asset.id);
     if (existing) return existing.kind === 'video' ? existing : null;
@@ -422,17 +527,22 @@ export class MediabunnyFrameSource implements ExportFrameSource {
         input.dispose();
         return null;
       }
+      // Pool larger than the reader's buffer: a handed-out frame is never overwritten
+      // by the pulls that follow it. The sink applies rotation/flip metadata too.
       const sink = new CanvasSink(track, {
-        poolSize: 2,
+        poolSize: FRAME_BUFFER + 2,
         decoderOptions: { hardwareAcceleration: 'no-preference' },
       });
+      const open: FrameStream = async function* (start) {
+        for await (const wrapped of sink.canvases(start)) {
+          yield { time: wrapped.timestamp, canvas: wrapped.canvas, release: () => undefined };
+        }
+      };
       const state: ExportVideoState = {
         kind: 'video',
         input,
-        sink,
-        cache: new Map(),
-        order: [],
         pending: new Map(),
+        reader: new ExportFrameReader(open),
       };
       this.exportStates.set(asset.id, state);
       return state;

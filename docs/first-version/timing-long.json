@@ -1,0 +1,32 @@
+{
+  "when": "2026-12-22T00:59:47.877Z",
+  "prompt": "make a 25 second hype cut from these clips",
+  "runs": [
+    {
+      "preset": "vertical-1080",
+      "wallMs": 35134,
+      "profile": {
+        "frames": 750,
+        "audioMs": 1525.9000000059605,
+        "decodeMs": 17292.700000226498,
+        "renderMs": 4088.5999999046326,
+        "encodeMs": 11666.300000071526,
+        "muxMs": 170.60000002384186,
+        "totalMs": 34939.80000001192
+      }
+    },
+    {
+      "preset": "landscape-1080",
+      "wallMs": 37062,
+      "profile": {
+        "frames": 750,
+        "audioMs": 1370,
+        "decodeMs": 16518.599999576807,
+        "renderMs": 3990.500000357628,
+        "encodeMs": 14550.500000149012,
+        "muxMs": 249.7999999821186,
+        "totalMs": 36907.79999998212
+      }
+    }
+  ]
+}
