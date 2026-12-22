@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '@/ui/primitives';
 import { shortcutHint } from '@/ui/shell/ScreenChrome';
 import { IconFilm, IconImport, IconKey, IconPlus, IconWand } from '@/ui/icons';
+import { BrandMark } from '@/ui/brand/BrandMark';
 import { importRawFiles, pickAndImportMedia, type PickImportResult } from '@/ui/media/pickAndImport';
 import { useEditorStore } from '@/core/store';
 import { deleteProjectFromLibrary, LIBRARY_UPDATED_EVENT, listProjects } from '@/core/library';
@@ -210,7 +211,8 @@ export default function HomeScreen({
     <div className="launch" ref={launchRef} tabIndex={-1}>
       <header className="bayhead">
         <a className="bayhead__brand" href="#/home">
-          MittiMotion
+          <BrandMark size={28} />
+          <span>MittiMotion</span>
         </a>
         <BayNav current="home" />
         <div className="bayhead__right">

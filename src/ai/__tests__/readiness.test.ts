@@ -11,12 +11,12 @@
  * `AiProviderStore` — no network, no singleton state.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadAiReadiness } from '../react';
+import { loadAiReadiness, resetLocalProbeCache } from '../react';
 import { AiProviderStore, createMemoryProviderStorage } from '../store';
 import { createDefaultProviderConfigs, providerNeedsKey } from '../catalog';
 import { resetAiPlatformForTests, setAiPlatform } from '../platform';
 import { setProviderKey } from '../keys';
-import { createFakePlatform, makeModel, makeProvider } from './testUtils';
+import { createFakePlatform, jsonResponse, makeModel, makeProvider } from './testUtils';
 import type { ProviderConfig } from '../types';
 
 /** Fresh isolated store over in-memory persistence. */
@@ -57,36 +57,61 @@ function cliProvider(): ProviderConfig {
 
 afterEach(() => {
   resetAiPlatformForTests();
+  resetLocalProbeCache();
 });
 
+/** Serve a live /models answer for every loopback probe (the pool is running). */
+const poolUp = () => jsonResponse({ object: 'list', data: [] });
+/** Refuse every loopback probe (the pool is stopped). */
+const poolDown = () => jsonResponse({ error: { message: 'connection refused' } }, 503);
+
 describe('loadAiReadiness with zero keys', () => {
-  it('does not claim it can plan with the default gemini + openrouter and no stored key', async () => {
-    const fake = createFakePlatform();
+  it('defaults to free pool + gemini + openrouter, and the running pool can plan', async () => {
+    const fake = createFakePlatform({ http: async () => poolUp() });
     setAiPlatform(fake.platform);
     const store = newStore();
 
-    expect(store.list().map((provider) => provider.id)).toEqual(['gemini', 'openrouter']);
+    expect(store.list().map((provider) => provider.id)).toEqual(['local-free-pool', 'gemini', 'openrouter']);
     expect(store.list().every((provider) => provider.enabled)).toBe(true);
 
     const readiness = await loadAiReadiness(store);
 
-    expect(readiness.hasAnyKey).toBe(false);
-    expect(readiness.canPlan).toBe(false);
-    expect(readiness.canSeeFrames).toBe(false);
-    expect(readiness.canTranscribe).toBe(false);
-    expect(readiness.plannerCandidates).toHaveLength(0);
-    expect(readiness.transcriptionCandidates).toHaveLength(0);
     expect(fake.secrets.size).toBe(0);
+    // No stored key anywhere: only the keyless loopback pool is usable.
+    expect(readiness.canPlan).toBe(true);
+    expect([...new Set(readiness.plannerCandidates.map((candidate) => candidate.provider.id))]).toEqual(['local-free-pool']);
+    expect(readiness.plannerCandidates.map((candidate) => candidate.model.id)).toEqual([
+      'openrouter/openai/gpt-6.3-astra',
+      'openrouter/openai/gpt-6.2-sol',
+      'oc/deepseek-v4.1-flash-free',
+      'cx/gpt-6-luna',
+    ]);
+    // The pool's vision route exists, so frames are honestly available.
+    expect(readiness.canSeeFrames).toBe(true);
+    // No speech-to-text model is routed in the pool.
+    expect(readiness.canTranscribe).toBe(false);
   });
 
-  it('still counts the configured/enabled providers and reports key storage honestly', async () => {
-    const fake = createFakePlatform();
+  it('stays honest when the local pool is off: no plan without a live provider', async () => {
+    const fake = createFakePlatform({ http: async () => poolDown() });
     setAiPlatform(fake.platform);
 
     const readiness = await loadAiReadiness(newStore());
 
-    expect(readiness.configuredProviders).toBe(2);
-    expect(readiness.enabledProviders).toBe(2);
+    expect(readiness.canPlan).toBe(false);
+    expect(readiness.plannerCandidates).toHaveLength(0);
+    // The two cloud rows are enabled but unkeyed, so they never mask the outage.
+    expect(readiness.enabledProviders).toBe(3);
+  });
+
+  it('still counts the configured/enabled providers and reports key storage honestly', async () => {
+    const fake = createFakePlatform({ http: async () => poolUp() });
+    setAiPlatform(fake.platform);
+
+    const readiness = await loadAiReadiness(newStore());
+
+    expect(readiness.configuredProviders).toBe(3);
+    expect(readiness.enabledProviders).toBe(3);
     // A bridge is injected, so keys live in the OS secret store label.
     expect(readiness.keyStorage.source).toBe('bridge');
     expect(readiness.keyStorage.secure).toBe(true);
@@ -95,7 +120,7 @@ describe('loadAiReadiness with zero keys', () => {
 
 describe('loadAiReadiness once a provider is usable', () => {
   it('can plan + see frames after storing a key for an enabled remote provider', async () => {
-    const fake = createFakePlatform();
+    const fake = createFakePlatform({ http: async () => poolDown() });
     setAiPlatform(fake.platform);
     const store = newStore();
     const gemini = store.get('gemini');
@@ -115,7 +140,7 @@ describe('loadAiReadiness once a provider is usable', () => {
   });
 
   it('can plan with a keyless local HTTP provider and no key at all', async () => {
-    const fake = createFakePlatform();
+    const fake = createFakePlatform({ http: async () => poolUp() });
     setAiPlatform(fake.platform);
 
     const readiness = await loadAiReadiness(newStore([localHttpProvider()]));

@@ -492,6 +492,7 @@ export function Timeline({
   // Measured scroll viewport: the ruler and lanes always span it, and auto-fit
   // settles the whole edit inside it (Fit uses viewport-80 over the duration).
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rulerScrollRef = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   /** Cursor-anchored zoom: the time under the pointer to restore after re-zoom. */
   const zoomAnchorRef = useRef<{ time: number; offsetX: number } | null>(null);
@@ -861,7 +862,7 @@ export function Timeline({
   }
 
   // Track cumulative top offset so transition popovers position cleanly inside .edtl__content
-  let runningTrackTop = 26;
+  let runningTrackTop = 0;
 
   return (
     <section className="edtl" aria-label="Timeline">
@@ -1010,12 +1011,33 @@ export function Timeline({
         </div>
       </div>
 
+      <div className="edtl__ruler-row">
+        <div className="edtl__headpad">
+          <span className="t-eyebrow">Tracks</span>
+          <span className="t-meta">{tracks.length}</span>
+        </div>
+        <div className="edtl__ruler-scroll" ref={rulerScrollRef}>
+          <div
+            className="edtl__ruler-inner"
+            style={{ width: laneWidthPx }}
+            onPointerDown={seekFromEvent}
+          >
+            <Ruler
+              widthPx={laneWidthPx}
+              zoom={zoom}
+              minorInterval={minorInterval}
+              precise={preciseLabels}
+              beatMarkers={beatMarkers}
+            />
+            <div className="tlplayhead tlplayhead--ruler" style={{ left: playhead * zoom }} aria-hidden="true">
+              <span className="tlplayhead__cap" />
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="edtl__main">
         <div className="edtl__heads">
-          <div className="edtl__headpad">
-            <span className="t-eyebrow">Tracks</span>
-            <span className="t-meta">{tracks.length}</span>
-          </div>
           {tracks.map((track) => {
             const trackFlags: TrackFlags = {
               muted: Boolean(track.muted),
@@ -1053,19 +1075,20 @@ export function Timeline({
           })}
         </div>
 
-        <div className="edtl__scroll" ref={scrollRef}>
+        <div
+          className="edtl__scroll"
+          ref={scrollRef}
+          onScroll={(e) => {
+            if (rulerScrollRef.current) {
+              rulerScrollRef.current.scrollLeft = e.currentTarget.scrollLeft;
+            }
+          }}
+        >
           <div
             className="edtl__content"
-            style={{ width: laneWidthPx, minHeight: totalHeight + 26 }}
+            style={{ width: laneWidthPx, minHeight: totalHeight }}
             onPointerDown={seekFromEvent}
           >
-            <Ruler
-              widthPx={laneWidthPx}
-              zoom={zoom}
-              minorInterval={minorInterval}
-              precise={preciseLabels}
-              beatMarkers={beatMarkers}
-            />
             <div className="edtl__lanes">
               {tracks.map((track) => {
                 const locked = Boolean(track.locked);

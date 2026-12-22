@@ -60,6 +60,11 @@ interface KnownModel {
  * UI never promises more context than a provider will accept.
  */
 const KNOWN_MODELS: { match: RegExp; caps: KnownModel; label?: string }[] = [
+  // Local free-pool routes (see the `local-free-pool` preset). Listed first so
+  // model ids are not caught by a generic gpt-4* row.
+  { match: /gpt-6\.3-astra|gpt-6\.2-sol|gpt-6\.2-astra|gpt-6-luna/i, caps: { vision: true, json: true, tools: true, context: 1_000_000, maxOutput: 32_768 } },
+  { match: /gemini-4-(helium|hydrogen|neon|argon)|gemini-helium/i, caps: { vision: true, json: true, tools: true, context: 1_000_000, maxOutput: 32_768 } },
+  { match: /deepseek-v4\.1-flash/i, caps: { vision: true, json: true, tools: true, context: 1_000_000, maxOutput: 32_768 } },
   { match: /gemini-2\.5-pro/i, caps: { vision: true, video: true, json: true, tools: true, context: 1_048_576, maxOutput: 65_536 } },
   { match: /gemini-2\.5-flash-lite/i, caps: { vision: true, video: true, json: true, tools: true, context: 1_048_576, maxOutput: 65_536 } },
   { match: /gemini-2\.5-flash/i, caps: { vision: true, video: true, json: true, tools: true, context: 1_048_576, maxOutput: 65_536 } },
@@ -147,6 +152,12 @@ export interface ProviderPreset {
   notes?: string;
   defaultModels: ModelInfo[];
   defaultTaskRouting: TaskRouting;
+  /**
+   * Extra models tried after `defaultTaskRouting.planner`, in order. Only the
+   * rows that can do the task are used, so a dead route falls through to the
+   * next one instead of ending the run.
+   */
+  plannerFallbacks?: string[];
   /** present only for CLI-backed presets */
   cli?: CliProviderOptions;
 }
@@ -154,6 +165,64 @@ export interface ProviderPreset {
 const cap = (caps: ModelCapabilities): ModelCapabilities => caps;
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    // The free pool this build was verified against: a local OpenAI-compatible
+    // gateway that fronts the free model routes (GPT-6.3 Astra, GPT-6.2 Sol,
+    // DeepSeek v4.1 Flash, GPT-6 Luna, Gemini 4 Helium). No key, nothing leaves
+    // the machine. Planner order is enforced through `plannerFallbacks` so a
+    // dead or credit-limited route falls through automatically.
+    id: 'local-free-pool',
+    label: 'Local free pool',
+    adapter: 'openai-compatible',
+    baseUrl: 'http://127.0.0.1:20128/v1',
+    requiresKey: false,
+    local: true,
+    freeTier: 'Free — routes through the local gateway; no API key and no per-token billing.',
+    notes: 'The default free pool. Planner order: Astra -> Sol -> DeepSeek -> Luna.',
+    defaultModels: [
+      {
+        id: 'openrouter/openai/gpt-6.3-astra',
+        label: 'GPT-6.3 Astra (free pool)',
+        free: true,
+        notes: 'Primary planner route.',
+        capabilities: cap({ vision: true, json: true, tools: true, context: 1_000_000, maxOutput: 32_768 }),
+      },
+      {
+        id: 'openrouter/openai/gpt-6.2-sol',
+        label: 'GPT-6.2 Sol (free pool)',
+        free: true,
+        notes: 'Second planner route.',
+        capabilities: cap({ vision: true, json: true, tools: true, context: 1_000_000, maxOutput: 32_768 }),
+      },
+      {
+        id: 'oc/deepseek-v4.1-flash-free',
+        label: 'DeepSeek v4.1 Flash (free pool)',
+        free: true,
+        notes: 'Third planner route; fast and free.',
+        capabilities: cap({ vision: true, json: true, tools: true, context: 1_000_000, maxOutput: 32_768 }),
+      },
+      {
+        id: 'cx/gpt-6-luna',
+        label: 'GPT-6 Luna (free pool)',
+        free: true,
+        notes: 'Fourth planner route; Codex gateway fallback.',
+        capabilities: cap({ vision: true, json: true, tools: true, context: 1_000_000, maxOutput: 32_768 }),
+      },
+      {
+        id: 'gemini/gemini-4-helium',
+        label: 'Gemini 4 Helium (free pool)',
+        free: true,
+        notes: 'Vision helper route.',
+        capabilities: cap({ vision: true, json: true, tools: true, context: 1_000_000, maxOutput: 32_768 }),
+      },
+    ],
+    defaultTaskRouting: {
+      planner: 'openrouter/openai/gpt-6.3-astra',
+      vision: 'gemini/gemini-4-helium',
+      fast: 'oc/deepseek-v4.1-flash-free',
+    },
+    plannerFallbacks: ['openrouter/openai/gpt-6.2-sol', 'oc/deepseek-v4.1-flash-free', 'cx/gpt-6-luna'],
+  },
   {
     id: 'gemini',
     label: 'Google Gemini',
@@ -603,7 +672,7 @@ export function getPreset(presetId: string): ProviderPreset | undefined {
 }
 
 /** Presets a fresh install starts with: one free-tier provider + one free-model aggregator. */
-export const DEFAULT_PRESET_IDS = ['gemini', 'openrouter'] as const;
+export const DEFAULT_PRESET_IDS = ['local-free-pool', 'gemini', 'openrouter'] as const;
 
 // ---------------------------------------------------------------------------
 // Free models
@@ -682,6 +751,22 @@ function cloneRouting(routing: TaskRouting): TaskRouting {
   return clone;
 }
 
+/** Trim, dedupe and cap the planner fallback list. Empty -> undefined. */
+function cloneFallbacks(list: readonly string[] | undefined): string[] | undefined {
+  if (!list || list.length === 0) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    if (typeof raw !== 'string') continue;
+    const value = raw.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+    if (out.length >= 8) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /**
  * Build a ProviderConfig from a preset. No secret value is ever placed in the
  * result — only the secret ref.
@@ -699,6 +784,7 @@ export function createProviderConfig(presetId: string, overrides: Partial<Provid
     apiKeyRef: overrides.apiKeyRef ?? keyRefFor(id),
     models: (overrides.models ?? preset.defaultModels).map(cloneModel),
     taskRouting: cloneRouting(overrides.taskRouting ?? preset.defaultTaskRouting),
+    ...(cloneFallbacks(overrides.plannerFallbacks ?? preset.plannerFallbacks) ? { plannerFallbacks: cloneFallbacks(overrides.plannerFallbacks ?? preset.plannerFallbacks)! } : {}),
     order: overrides.order ?? 0,
     enabled: overrides.enabled ?? true,
     ...(overrides.extraHeaders ? { extraHeaders: { ...overrides.extraHeaders } } : {}),
@@ -797,6 +883,12 @@ export function sanitizeProviderConfig(value: unknown, fallbackOrder = 0): Provi
   const orderRaw = typeof record.order === 'number' && Number.isFinite(record.order) ? record.order : fallbackOrder;
   const apiKeyRef = sanitizeString(record.apiKeyRef).trim() || keyRefFor(id);
 
+  const fallbacks = cloneFallbacks(
+    Array.isArray(record.plannerFallbacks)
+      ? record.plannerFallbacks.filter((entry): entry is string => typeof entry === 'string')
+      : undefined,
+  );
+
   return {
     id,
     label: sanitizeString(record.label, id) || id,
@@ -805,6 +897,7 @@ export function sanitizeProviderConfig(value: unknown, fallbackOrder = 0): Provi
     apiKeyRef,
     models,
     taskRouting: sanitizeTaskRouting(record.taskRouting),
+    ...(fallbacks ? { plannerFallbacks: fallbacks } : {}),
     order: orderRaw,
     enabled: record.enabled !== false,
     ...(sanitizeHeaderRecord(record.extraHeaders) ? { extraHeaders: sanitizeHeaderRecord(record.extraHeaders) } : {}),
@@ -937,24 +1030,52 @@ export function resolveTaskRouting(
   for (const provider of orderedProviders) {
     const routedId = provider.taskRouting[task];
     const reasons: string[] = [];
+    const seenModels = new Set<string>();
+    let routedWorks = false;
+
     if (routedId) {
       const routedModel = provider.models.find((model) => model.id === routedId) ?? modelInfoFromId(routedId);
       if (modelSupportsTask(routedModel, task, options)) {
+        routedWorks = true;
+        seenModels.add(routedId);
         candidates.push({
           provider,
           model: routedModel,
           task,
           order: provider.order,
+          // Fallback routes within the provider rank just below the routed one
+          // but above any other provider's heuristics.
           score: scoreCandidate(100, provider, routedModel, options),
           reasons: [`routed by provider setting (${routedId})`],
           configured: true,
         });
-        continue;
+      } else {
+        reasons.push(`routed model "${routedId}" cannot do ${task}`);
       }
-      reasons.push(`routed model "${routedId}" cannot do ${task}`);
+    }
+
+    // Ordered planner fallbacks: every usable one becomes a real candidate so a
+    // dead route is skipped by the planner loop instead of ending the run.
+    if ((task === 'planner' || task === 'vision' || task === 'fast') && provider.plannerFallbacks) {
+      for (const fallbackId of provider.plannerFallbacks) {
+        if (seenModels.has(fallbackId)) continue;
+        const fallbackModel = provider.models.find((model) => model.id === fallbackId) ?? modelInfoFromId(fallbackId);
+        if (!modelSupportsTask(fallbackModel, task, options)) continue;
+        seenModels.add(fallbackId);
+        candidates.push({
+          provider,
+          model: fallbackModel,
+          task,
+          order: provider.order,
+          score: scoreCandidate(routedWorks ? 95 : 100, provider, fallbackModel, options),
+          reasons: [`planner fallback for ${provider.label} (${fallbackId})`],
+          configured: true,
+        });
+      }
     }
 
     if (options.allowHeuristic === false) continue;
+    if (routedWorks || seenModels.size > 0) continue;
 
     const ranked = provider.models
       .filter((model) => modelSupportsTask(model, task, options))

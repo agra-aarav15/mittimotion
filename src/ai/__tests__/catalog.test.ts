@@ -39,17 +39,49 @@ describe('provider presets', () => {
     expect(ids.size).toBe(PROVIDER_PRESETS.length);
   });
 
-  it('ships Gemini + OpenRouter by default with no keys', () => {
+  it('ships the local free pool + Gemini + OpenRouter by default', () => {
     const providers = createDefaultProviderConfigs();
-    expect(providers).toHaveLength(2);
+    expect(providers).toHaveLength(DEFAULT_PRESET_IDS.length);
     expect(providers.map((provider) => provider.id)).toEqual([...DEFAULT_PRESET_IDS]);
     for (const provider of providers) {
       expect(isKeyRef(provider.apiKeyRef)).toBe(true);
       expect(JSON.stringify(provider)).not.toMatch(/sk-|AIza/i);
       expect(provider.enabled).toBe(true);
     }
-    expect(providers[0].adapter).toBe('gemini');
-    expect(providers[1].adapter).toBe('openai-compatible');
+    // The free pool is first so a fresh zero-key install can plan immediately.
+    expect(providers[0].id).toBe('local-free-pool');
+    expect(providerNeedsKey(providers[0])).toBe(false);
+    expect(providers[1].adapter).toBe('gemini');
+    expect(providers[2].adapter).toBe('openai-compatible');
+  });
+
+  it('orders the free-pool planner route Astra -> Sol -> DeepSeek -> Luna', () => {
+    const pool = createProviderConfig('local-free-pool');
+    expect(pool.taskRouting.planner).toBe('openrouter/openai/gpt-6.3-astra');
+    expect(pool.plannerFallbacks).toEqual([
+      'openrouter/openai/gpt-6.2-sol',
+      'oc/deepseek-v4.1-flash-free',
+      'cx/gpt-6-luna',
+    ]);
+
+    const candidates = resolveTaskRouting([pool], 'planner');
+    expect(candidates.map((candidate) => candidate.model.id)).toEqual([
+      'openrouter/openai/gpt-6.3-astra',
+      'openrouter/openai/gpt-6.2-sol',
+      'oc/deepseek-v4.1-flash-free',
+      'cx/gpt-6-luna',
+    ]);
+    // All routes count as configured, not heuristic guesses.
+    expect(candidates.every((candidate) => candidate.configured)).toBe(true);
+  });
+
+  it('round-trips plannerFallbacks through the sanitizer', () => {
+    const pool = createProviderConfig('local-free-pool');
+    const restored = sanitizeProviderConfig(JSON.parse(JSON.stringify(pool)));
+    expect(restored?.plannerFallbacks).toEqual(pool.plannerFallbacks);
+    // A bogus/empty list collapses to undefined rather than an empty array.
+    const stripped = sanitizeProviderConfig({ ...pool, plannerFallbacks: [1, null, '  '] });
+    expect(stripped?.plannerFallbacks).toBeUndefined();
   });
 
   it('keeps a working free path', () => {

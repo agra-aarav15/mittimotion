@@ -1,0 +1,324 @@
+/* ---------------------------------------------------------------------------
+ * Reference Remix (#/motion, #/remix) — Stitch 3-column Studio Editing Bay.
+ * ------------------------------------------------------------------------- */
+.remix {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--ink);
+  color: var(--fg);
+  font-family: var(--font-ui);
+}
+.remix__main {
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 18px 40px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+}
+.remix__top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 1.05fr);
+  gap: 24px;
+  align-items: end;
+}
+.remix__lead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.remix__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 34px;
+  line-height: 1.04;
+  font-weight: 400;
+  color: var(--fg);
+}
+.remix__lede {
+  margin: 4px 0 0;
+  max-width: 58ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+.remix__source {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  border: var(--stroke) solid var(--line);
+}
+.remix__sourcehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.remix__sourcelabel {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.remix__sourcerow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.remix__sourcerow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.remix__sourcenote {
+  margin: 0;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+/* 3-column workbench */
+.remix__grid {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) 340px;
+  gap: 18px;
+  align-items: stretch;
+}
+.remix__card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  background: var(--surface-1);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+.remix__kicker {
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--fg-muted);
+}
+.remix__accent {
+  color: var(--accent);
+  font-size: 11px;
+}
+.remix__muted {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.remix__subtitle {
+  margin: 4px 0 0;
+  font-family: var(--font-serif);
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.08;
+  color: var(--fg);
+}
+
+/* Column 1: recipe list */
+.remix__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 390px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.remix__item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--line);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.remix__item:hover {
+  border-color: var(--line-strong);
+}
+.remix__item.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.remix__itemname {
+  font-size: 13px;
+  color: var(--fg);
+}
+.remix__itemmeta {
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+
+/* Column 2: 6 extracted cards */
+.remix__center {
+  justify-content: space-between;
+}
+.remix__centerhead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.remix__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.remix__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--line);
+}
+.remix__statkey {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--fg-muted);
+}
+.remix__statval {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.remix__statnote {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.remix__applybar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: var(--stroke) solid var(--line-faint);
+}
+.remix__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.remix__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.remix__applyactions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Column 3: matched look preview */
+.remix__preview {
+  justify-content: space-between;
+}
+.remix__previewhead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.remix__previewtitle {
+  margin: 4px 0 0;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--fg);
+}
+.remix__toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--line);
+}
+.remix__togglebtn {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.remix__togglebtn.is-active {
+  background: var(--surface-3);
+  color: var(--accent);
+}
+.remix__frame {
+  position: relative;
+  width: 100%;
+  max-width: 190px;
+  aspect-ratio: 9 / 16;
+  margin: 0 auto;
+  border-radius: var(--radius-sm);
+  border: var(--stroke) solid var(--accent-line);
+  overflow: hidden;
+  background: #060607;
+}
+.remix__canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.remix__captionbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 12px;
+  background: rgba(5, 5, 6, 0.84);
+  border-top: var(--stroke) solid var(--line);
+}
+.remix__captionquote {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--fg);
+  text-align: center;
+}
+.remix__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.remix__metarow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--line);
+  font-size: 11px;
+}
+
+@media (max-width: 1140px) {
+  .remix__main {
+    padding: 20px 16px 32px;
+  }
+  .remix__top,
+  .remix__grid {
+    grid-template-columns: 1fr;
+  }
+}

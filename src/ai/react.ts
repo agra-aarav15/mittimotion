@@ -19,6 +19,7 @@ import type { EditPlan } from '../core/types';
 import { AiError, isAiError, PlanFailedError } from './errors';
 import {
   PROVIDER_PRESETS,
+  isLocalBaseUrl,
   listFreeModels,
   providerNeedsKey,
   resolveTaskRouting,
@@ -212,17 +213,64 @@ export interface AiReadiness {
   transcriptionCandidates: RoutingCandidate[];
 }
 
+/** How long a loopback reachability result is trusted before probing again. */
+const LOCAL_PROBE_TTL_MS = 15_000;
+const LOCAL_PROBE_TIMEOUT_MS = 1_500;
+const localProbeCache = new Map<string, { at: number; reachable: boolean }>();
+
+/**
+ * Probe a keyless loopback provider (the local free pool, Ollama, LM Studio).
+ *
+ * A local preset needs no key, so `hasProviderKey` alone would report it ready
+ * even when nothing is listening. One cheap `GET /models` keeps readiness
+ * honest. Results are cached briefly so a render loop does not hammer the
+ * gateway, and any failure (including a timeout) counts as "not reachable".
+ * Keyed remote providers never reach this path.
+ */
+async function probeLocalProvider(provider: ProviderConfig): Promise<boolean> {
+  if (!isLocalBaseUrl(provider.baseUrl)) return true;
+  const key = `${provider.id}|${provider.baseUrl}`;
+  const cached = localProbeCache.get(key);
+  const now = Date.now();
+  if (cached && now - cached.at < LOCAL_PROBE_TTL_MS) return cached.reachable;
+  const url = `${provider.baseUrl.replace(/\/+$/, '')}/models`;
+  let reachable = false;
+  try {
+    const { httpRequest } = await import('./http');
+    const res = await httpRequest({
+      url,
+      method: 'GET',
+      headers: {},
+      providerId: provider.id,
+      timeoutMs: LOCAL_PROBE_TIMEOUT_MS,
+    });
+    reachable = res.ok;
+  } catch {
+    reachable = false;
+  }
+  localProbeCache.set(key, { at: now, reachable });
+  return reachable;
+}
+
+/** Clear the loopback probe cache (tests, or after the user edits a provider). */
+export function resetLocalProbeCache(): void {
+  localProbeCache.clear();
+}
+
 export async function loadAiReadiness(store = providerStore): Promise<AiReadiness> {
   await store.ready();
   const providers = store.list();
   // Only enabled providers that can actually authenticate count as usable: a
   // stored key, or a keyless CLI/local preset. This keeps a fresh 0-key install
-  // honest — an enabled-but-unkeyed row must never report "ready".
+  // honest — an enabled-but-unkeyed row must never report "ready". A keyless
+  // loopback row additionally has to answer, so a stopped gateway reads as off.
   const usable: ProviderConfig[] = [];
   for (const provider of providers) {
     if (!provider.enabled) continue;
     try {
-      if (await hasProviderKey(provider)) usable.push(provider);
+      if (!(await hasProviderKey(provider))) continue;
+      if (!(await probeLocalProvider(provider))) continue;
+      usable.push(provider);
     } catch {
       /* treat an unreadable key store as unusable */
     }

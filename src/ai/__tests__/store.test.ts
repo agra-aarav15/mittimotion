@@ -21,18 +21,18 @@ function recordingStorage(initial: string | null = null): ProviderStoreStorage &
 }
 
 describe('AiProviderStore', () => {
-  it('starts with the Gemini + OpenRouter defaults and no keys', () => {
+  it('starts with the free pool + cloud defaults and no keys', () => {
     const store = new AiProviderStore(createDefaultProviderConfigs(), createMemoryProviderStorage());
     const providers = store.list();
-    expect(providers.map((provider) => provider.id)).toEqual(['gemini', 'openrouter']);
+    expect(providers.map((provider) => provider.id)).toEqual(['local-free-pool', 'gemini', 'openrouter']);
     expect(JSON.stringify(providers)).not.toMatch(/apiKey"|sk-|AIza/);
-    expect(store.ordered().map((provider) => provider.id)).toEqual(['gemini', 'openrouter']);
+    expect(store.ordered().map((provider) => provider.id)).toEqual(['local-free-pool', 'gemini', 'openrouter']);
   });
 
   it('persists configs without key material and restores them', async () => {
     const storage = recordingStorage();
     const store = new AiProviderStore(createDefaultProviderConfigs(), storage);
-    const provider = createProviderConfig('groq', { order: 2 });
+    const provider = createProviderConfig('groq', { order: 3 });
     await store.save(provider);
     const persisted = storage.value();
     expect(persisted).toBeTruthy();
@@ -40,11 +40,11 @@ describe('AiProviderStore', () => {
     expect(persisted!).not.toContain('sk-');
     const parsed = JSON.parse(persisted!) as { version: number; providers: unknown[] };
     expect(parsed.version).toBe(1);
-    expect(parsed.providers).toHaveLength(3);
+    expect(parsed.providers).toHaveLength(4);
 
     const reloaded = new AiProviderStore([], storage);
     await reloaded.ready();
-    expect(reloaded.list().map((entry) => entry.id)).toEqual(['gemini', 'openrouter', 'groq']);
+    expect(reloaded.list().map((entry) => entry.id)).toEqual(['local-free-pool', 'gemini', 'openrouter', 'groq']);
     expect(reloaded.get('groq')?.baseUrl).toBe('https://api.groq.com/openai/v1');
   });
 
@@ -118,7 +118,7 @@ describe('AiProviderStore', () => {
     const store = new AiProviderStore([], recordingStorage('{not json'));
     await store.ready();
     expect(store.getLoadWarning()).toMatch(/could not load/i);
-    expect(store.list().map((provider) => provider.id)).toEqual(['gemini', 'openrouter']);
+    expect(store.list().map((provider) => provider.id)).toEqual(['local-free-pool', 'gemini', 'openrouter']);
   });
 
   it('resets to defaults and updates routing/models', async () => {
@@ -133,7 +133,7 @@ describe('AiProviderStore', () => {
     expect(store.get('custom-1')?.models[0].id).toBe('new-model');
 
     await store.resetDefaults();
-    expect(store.list().map((provider) => provider.id)).toEqual(['gemini', 'openrouter']);
+    expect(store.list().map((provider) => provider.id)).toEqual(['local-free-pool', 'gemini', 'openrouter']);
   });
 
   it('exposes a preference key that does not imply secrets', () => {

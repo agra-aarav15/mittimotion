@@ -1,44 +1,34 @@
 /**
- * The MittiMotion signature emblem.
+ * The MittiMotion Studio Editing Bay emblem.
  *
- * A bold M monogram in the surrounding ink colour with a single orange chip
- * stamped into its lower counter. Two shapes, no gradient and no stroke, so the
- * silhouette holds from a 16px favicon up to a 512px launch screen. The M
- * inherits `currentColor`, so the same component works on light and dark
- * surfaces; the orange chip is the only colour.
- *
- * The geometry matches `brand/mark.svg`.
+ * Matches the Stitch reference SVG (viewBox 0 0 88 88): dual angled M wings —
+ * brushed warm-silver left wing and terracotta right wing — with unique SVG
+ * gradient IDs per instance so multiple marks on one screen never collide.
  */
-import type { CSSProperties } from 'react';
+import { useId, type CSSProperties } from 'react';
 import './BrandMark.css';
 
 export type BrandMarkSize = 'xs' | 'sm' | 'md' | 'lg' | 'hero' | number;
 
 export interface BrandMarkProps {
-  /** named step (xs 16, sm 20, md 28, lg 36, hero 64) or an exact pixel size */
+  /** named step (xs 16, sm 22, md 28, lg 40, hero 88) or an exact pixel size */
   size?: BrandMarkSize;
-  /** kept for API compatibility; the flat mark has no kinetic animation */
+  /** kept for API compatibility; subtle eased hover nudge only */
   animated?: boolean;
-  /** render the MittiMotion lockup beside the badge */
+  /** render the MittiMotion serif wordmark beside the emblem */
   showWordmark?: boolean;
-  /** second line of the lockup (e.g. "Studio") */
+  /** second line of the lockup (e.g. "Studio bay") */
   subtitle?: string;
   className?: string;
 }
 
 const NAMED_SIZES: Record<'xs' | 'sm' | 'md' | 'lg' | 'hero', number> = {
   xs: 16,
-  sm: 20,
+  sm: 22,
   md: 28,
-  lg: 36,
-  hero: 64,
+  lg: 40,
+  hero: 88,
 };
-
-/** 64-cell geometry: M monogram, lower counter left open for the chip. */
-const MARK_PATH = 'M10 54 V10 H21 L32 26 L43 10 H54 V54 H44 V32 L32 46 L20 32 V54 Z';
-/** The one accent: an 18-unit chip filling the M's lower counter. */
-const CHIP = { x: 23, y: 33, size: 18 };
-const ACCENT = '#FF6A1A';
 
 export function BrandMark({
   size = 'md',
@@ -47,6 +37,9 @@ export function BrandMark({
   subtitle,
   className,
 }: BrandMarkProps) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const silverId = `mm-silver-${uid}`;
+  const accentId = `mm-accent-${uid}`;
   const pixels = typeof size === 'number' ? size : NAMED_SIZES[size];
   const classes = [
     'brandmark',
@@ -64,16 +57,31 @@ export function BrandMark({
     >
       <svg
         className="brandmark__svg"
-        viewBox="0 0 64 64"
+        viewBox="0 0 88 88"
         width={pixels}
         height={pixels}
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
         role={showWordmark ? 'img' : undefined}
         aria-label={showWordmark ? 'MittiMotion' : undefined}
         aria-hidden={showWordmark ? undefined : true}
         focusable="false"
       >
-        <path d={MARK_PATH} fill="currentColor" />
-        <rect fill={ACCENT} x={CHIP.x} y={CHIP.y} width={CHIP.size} height={CHIP.size} />
+        <defs>
+          <linearGradient id={silverId} x1="12" y1="20" x2="36" y2="68" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#F4F1EF" />
+            <stop offset="100%" stopColor="#8F9599" />
+          </linearGradient>
+          <linearGradient id={accentId} x1="44" y1="20" x2="72" y2="68" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#FFB59E" />
+            <stop offset="52%" stopColor="#D97757" />
+            <stop offset="100%" stopColor="#8C3B22" />
+          </linearGradient>
+        </defs>
+        <path d="M10 68L18 18L26 31L22 68H10Z" fill="#5A6065" />
+        <path d="M18 18H30L42.5 46V63L24 31L18 18Z" fill={`url(#${silverId})`} />
+        <path d="M78 68L70 18L62 31L66 68H78Z" fill="#522112" />
+        <path d="M70 18H58L45.5 46V63L64 31L70 18Z" fill={`url(#${accentId})`} />
       </svg>
 
       {showWordmark ? (

@@ -28,6 +28,43 @@ import { validatePlanAgainstProject } from './planValidate';
 import { getAdapter } from './providers';
 import { getProviderKey } from './keys';
 import { providerStore } from './store';
+import { getSkill } from './skills';
+
+/**
+ * House directing rules every edit is planned against. Loaded from the skill
+ * library so the same text the agent sees is the text the planner sees. A
+ * missing skill degrades to '' rather than failing the plan.
+ */
+export function plannerDirectingRules(): string {
+  const skill = getSkill('reel-motion-rules');
+  if (!skill) return '';
+  return ['HOUSE DIRECTING RULES (read before choosing any op):', skill.body].join('\n');
+}
+
+/** Per-route time budget: a hung route falls through to the next candidate. */
+export const DEFAULT_ROUTE_TIMEOUT_MS = 90_000;
+
+/** Abort as soon as either input aborts; removes its listener when it fires. */
+function mergeAbortSignals(a: AbortSignal, b: AbortSignal): AbortSignal {
+  if (a.aborted || b.aborted) {
+    const pre = new AbortController();
+    pre.abort();
+    return pre.signal;
+  }
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  a.addEventListener('abort', onAbort, { once: true });
+  b.addEventListener('abort', onAbort, { once: true });
+  controller.signal.addEventListener(
+    'abort',
+    () => {
+      a.removeEventListener('abort', onAbort);
+      b.removeEventListener('abort', onAbort);
+    },
+    { once: true },
+  );
+  return controller.signal;
+}
 
 export interface PlannerProgress {
   providerId: string;
@@ -47,6 +84,8 @@ export interface PlannerOptions {
   maxOutputTokens?: number;
   maxPlanOps?: number;
   maxClips?: number;
+  /** per-route time budget in ms; a hung route falls through (default 90s) */
+  routeTimeoutMs?: number;
   motionTemplates?: PromptMotionTemplate[];
   styleIds?: string[];
   onProgress?: (progress: PlannerProgress) => void;
@@ -387,6 +426,7 @@ export function createPlanner(deps: Partial<PlannerDeps> = {}, options: PlannerO
     async plan(ctx: PlanContext, signal?: AbortSignal): Promise<PlanResult> {
       if (signal?.aborted) throw new AiError('aborted');
       const warnings: string[] = [];
+      const routeTimeoutMs = Math.max(5_000, options.routeTimeoutMs ?? DEFAULT_ROUTE_TIMEOUT_MS);
       const requestedFrames = (ctx.frames?.length ?? 0) > 0;
       const { candidates, framesAttached } = await resolveCandidates(requestedFrames, warnings);
 
@@ -397,18 +437,38 @@ export function createPlanner(deps: Partial<PlannerDeps> = {}, options: PlannerO
         motionTemplates: options.motionTemplates,
         styleIds: options.styleIds,
         targetDuration: ctx.targetDuration,
+        // Every edit is planned against the house motion rules (Part 1, rule 3).
+        extraInstructions: plannerDirectingRules(),
       };
 
       const attempts: { providerId: string; model: string; error: AiError }[] = [];
       for (const candidate of candidates) {
         if (signal?.aborted) throw new AiError('aborted');
+        // A hung route must fall through, not stall the whole plan. The outer
+        // signal still wins: a user cancel is never reported as a timeout.
+        const routeController = new AbortController();
+        const routeTimer = setTimeout(() => routeController.abort(), routeTimeoutMs);
+        const routeSignal = signal
+          ? mergeAbortSignals(signal, routeController.signal)
+          : routeController.signal;
         try {
-          return await attemptCandidate(ctx, candidate, framesAttached, promptOptions, warnings, signal);
+          return await attemptCandidate(ctx, candidate, framesAttached, promptOptions, warnings, routeSignal);
         } catch (error) {
-          const aiError = isAiError(error) ? error : toAiError(error, 'network', { providerId: candidate.provider.id });
-          if (aiError.kind === 'aborted') throw aiError;
+          if (signal?.aborted) throw new AiError('aborted');
+          const timedOut = routeController.signal.aborted;
+          const aiError = timedOut
+            ? new AiError('network', `${candidate.provider.label} (${candidate.model.id}) did not answer within ${Math.round(routeTimeoutMs / 1000)}s.`, {
+                providerId: candidate.provider.id,
+                model: candidate.model.id,
+                retryable: true,
+              })
+            : isAiError(error)
+              ? error
+              : toAiError(error, 'network', { providerId: candidate.provider.id });
           attempts.push({ providerId: candidate.provider.id, model: candidate.model.id, error: aiError });
           warnings.push(`${candidate.provider.label} (${candidate.model.id}): ${aiError.userMessage}`);
+        } finally {
+          clearTimeout(routeTimer);
         }
       }
 

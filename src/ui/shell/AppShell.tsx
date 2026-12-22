@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ToastProvider, useToast } from '@/ui/primitives';
 import HomeScreen, { type StartProjectOptions } from '@/ui/screens/HomeScreen';
 import IntroScreen from '@/ui/screens/IntroScreen';
+import CaptionsScreen from '@/ui/screens/CaptionsScreen';
+import ReferenceRemixScreen from '@/ui/screens/ReferenceRemixScreen';
 import EditorScreen, { type EditorIntent, type EditorIntentKind } from '@/ui/screens/EditorScreen';
 import { CommandPalette, type PaletteCommand } from '@/ui/editor/CommandPalette';
 import SettingsModal from '@/ui/editor/SettingsModal';
@@ -35,6 +37,7 @@ export type AppScreen =
   | 'import'
   | 'editor'
   | 'motion'
+  | 'remix'
   | 'captions'
   | 'history'
   | 'export'
@@ -46,6 +49,7 @@ const SCREENS: AppScreen[] = [
   'import',
   'editor',
   'motion',
+  'remix',
   'captions',
   'history',
   'export',
@@ -54,8 +58,8 @@ const SCREENS: AppScreen[] = [
 
 /** Targets that fold into the editor as an intent (panel, modal or action). */
 const EDITOR_PANELS: ReadonlyArray<
-  Extract<AppScreen, 'import' | 'motion' | 'captions' | 'export' | 'history' | 'settings'>
-> = ['import', 'motion', 'captions', 'export', 'history', 'settings'];
+  Extract<AppScreen, 'import' | 'export' | 'history' | 'settings'>
+> = ['import', 'export', 'history', 'settings'];
 
 function readScreenFromHash(): AppScreen {
   if (typeof window === 'undefined') return 'home';
@@ -379,8 +383,8 @@ function ShellRoutes({ initialScreen }: { initialScreen?: AppScreen }) {
       { id: 'nav-home', label: 'Go to Projects / Home', group: 'Navigate', run: () => navigate('home') },
       { id: 'nav-import', label: 'Import footage', group: 'Navigate', run: () => goSecondary('import') },
       { id: 'nav-editor', label: 'Go to Editor', group: 'Navigate', run: () => navigate('editor') },
-      { id: 'nav-motion', label: 'Go to Reference remix', group: 'Navigate', run: () => goSecondary('motion') },
-      { id: 'nav-captions', label: 'Go to Captions', group: 'Navigate', run: () => goSecondary('captions') },
+      { id: 'nav-motion', label: 'Go to Reference remix', group: 'Navigate', run: () => navigate('motion') },
+      { id: 'nav-captions', label: 'Go to Captions', group: 'Navigate', run: () => navigate('captions') },
       { id: 'nav-history', label: 'Open Version history', group: 'Navigate', run: () => goSecondary('history') },
       { id: 'nav-export', label: 'Render video', group: 'Navigate', run: () => goSecondary('export') },
       { id: 'nav-settings', label: 'Open Settings', group: 'Navigate', run: () => goSecondary('settings') },
@@ -456,13 +460,25 @@ function ShellRoutes({ initialScreen }: { initialScreen?: AppScreen }) {
           onCommandPalette={openPalette}
           onOpenProjectFile={handleOpenProjectFile}
         />
+      ) : screen === 'captions' ? (
+        <CaptionsScreen
+          onBackToEditor={() => navigate('editor')}
+          onRender={() => requestIntent('export')}
+          onOpenSettings={() => requestIntent('settings')}
+        />
+      ) : screen === 'motion' || screen === 'remix' ? (
+        <ReferenceRemixScreen
+          onBackToEditor={() => navigate('editor')}
+          onOpenMotionStudio={() => requestIntent('motion')}
+          onRender={() => requestIntent('export')}
+        />
       ) : (
         <EditorScreen
           onBackToLibrary={goHome}
           onOpenExport={() => requestIntent('export')}
           onOpenSettings={() => requestIntent('settings')}
-          onOpenMotionStudio={() => requestIntent('motion')}
-          onOpenCaptions={() => requestIntent('captions')}
+          onOpenMotionStudio={() => navigate('motion')}
+          onOpenCaptions={() => navigate('captions')}
           onSave={handleSave}
           onCommandPalette={openPalette}
           intent={pendingIntent}

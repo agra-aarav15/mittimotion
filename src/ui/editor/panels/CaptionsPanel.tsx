@@ -48,7 +48,7 @@ const CHUNK_SIZE_OPTIONS = [
   { value: '0', label: 'Full line' },
 ];
 
-const HIGHLIGHT_SWATCHES = ['#ff6a1a', '#facc15', '#22d3ee', '#4ade80', '#f472b6', '#ffffff'];
+const HIGHLIGHT_SWATCHES = ['#d97757', '#f4f1ef', '#5fb384', '#eda184', '#9b9592', '#f06464'];
 
 function downloadSubtitleFile(filename: string, contents: string, mime: string) {
   const blob = new Blob([contents], { type: mime });

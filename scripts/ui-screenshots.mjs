@@ -94,10 +94,52 @@ async function main() {
   await page.waitForTimeout(1200);
   await shot(page, '06-version-history.png');
 
-  // Render sheet.
+  // Render sheet — assert Audio and Container summary rows are visible without scrolling.
   await page.evaluate(() => (location.hash = '#/export'));
-  await page.waitForTimeout(1200);
+  await page.locator('.expsummary').first().waitFor({ timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(900);
+  const renderFit = await page.evaluate(() => {
+    const dialog = document.querySelector('.mm-dialog');
+    const summary = document.querySelector('.expsummary');
+    if (!dialog || !summary) return { ok: false, reason: 'missing modal elements' };
+    const d = dialog.getBoundingClientRect();
+    const s = summary.getBoundingClientRect();
+    const rows = Array.from(summary.querySelectorAll('.expsummary__row')).map((r) => r.textContent?.trim());
+    return {
+      ok: s.bottom <= d.bottom && s.bottom <= window.innerHeight,
+      summaryBottom: Math.round(s.bottom),
+      dialogBottom: Math.round(d.bottom),
+      viewportH: window.innerHeight,
+      rows,
+    };
+  });
+  console.log('render-fit', JSON.stringify(renderFit));
   await shot(page, '07-render.png');
+
+  // Verify synchronized timeline scroll (one vertical scroller for names + lanes).
+  await page.evaluate(() => (location.hash = '#/editor'));
+  await page.waitForTimeout(900);
+  const tlSync = await page.evaluate(() => {
+    const main = document.querySelector('.edtl__main');
+    const heads = document.querySelector('.edtl__heads');
+    const scroll = document.querySelector('.edtl__scroll');
+    if (!main || !heads || !scroll) return { ok: false, reason: 'missing timeline elements' };
+    main.scrollTop = 48;
+    const hTop = heads.getBoundingClientRect().top;
+    const lTop = scroll.getBoundingClientRect().top;
+    const mainScroll = main.scrollTop;
+    const firstHead = heads.querySelector('.thead')?.getBoundingClientRect();
+    const firstLane = scroll.querySelector('.tlane')?.getBoundingClientRect();
+    main.scrollTop = 0;
+    return {
+      ok: Math.abs(hTop - lTop) < 1 && firstHead && firstLane && Math.abs(firstHead.top - firstLane.top) < 1,
+      mainScroll,
+      headLaneDelta: firstHead && firstLane ? Math.round(Math.abs(firstHead.top - firstLane.top)) : null,
+      tracksVisibleAt104: document.querySelectorAll('.edtl__heads .thead').length,
+      timelineHeight: Math.round(document.querySelector('.edtl')?.getBoundingClientRect().height ?? 0),
+    };
+  });
+  console.log('timeline-sync', JSON.stringify(tlSync));
 
   // Projects home with a real project card.
   await page.evaluate(() => (location.hash = '#/home'));

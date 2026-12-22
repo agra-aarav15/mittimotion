@@ -7,6 +7,7 @@
  */
 import { useState } from 'react';
 import { IconFilm, IconWand } from '@/ui/icons';
+import { BrandMark } from '@/ui/brand/BrandMark';
 import type { StartProjectOptions } from './HomeScreen';
 import './introScreen.css';
 
@@ -37,7 +38,8 @@ export default function IntroScreen({ onStartProject }: IntroScreenProps) {
     <div className="intro">
       <header className="intro__head">
         <a className="intro__brand" href="#/intro">
-          MittiMotion
+          <BrandMark size={28} />
+          <span>MittiMotion</span>
         </a>
         <nav className="intro__nav" aria-label="Sections">
           <a href="#/intro" className="intro__link is-active" aria-current="page">
@@ -48,6 +50,12 @@ export default function IntroScreen({ onStartProject }: IntroScreenProps) {
           </a>
           <a href="#/editor" className="intro__link">
             Editor
+          </a>
+          <a href="#/motion" className="intro__link">
+            Reference remix
+          </a>
+          <a href="#/captions" className="intro__link">
+            Captions
           </a>
           <a href="#/history" className="intro__link">
             History
@@ -60,9 +68,9 @@ export default function IntroScreen({ onStartProject }: IntroScreenProps) {
 
       <main className="intro__main">
         <div className="intro__hero">
-          <span className="intro__mark" aria-hidden="true">
-            M
-          </span>
+          <div className="intro__mark" aria-hidden="true">
+            <BrandMark size={80} />
+          </div>
           <p className="intro__chip">MittiMotion · Studio bay</p>
           <h1 className="intro__title">
             Direct cinema with words.

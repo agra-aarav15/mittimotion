@@ -78,6 +78,12 @@ export interface ProviderConfig {
   apiKeyRef: string;
   models: ModelInfo[];
   taskRouting: TaskRouting;
+  /**
+   * Extra planner models on this provider, tried after `taskRouting.planner`
+   * before moving on to the next provider. Free-pool routes use this so a dead
+   * route falls through to the next one instead of ending the run.
+   */
+  plannerFallbacks?: string[];
   /** failover order, lower = tried first */
   order: number;
   enabled: boolean;

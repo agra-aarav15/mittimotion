@@ -22,6 +22,9 @@
   background: var(--ink);
 }
 .intro__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--font-serif);
   font-size: 24px;
   line-height: 1;
@@ -92,16 +95,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
-  margin-bottom: 18px;
-  border: var(--stroke) solid var(--line-strong);
-  border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  color: var(--accent);
-  font-family: var(--font-serif);
-  font-size: 32px;
-  line-height: 1;
+  width: 96px;
+  height: 96px;
+  margin-bottom: 16px;
+  border: 0;
+  background: transparent;
 }
 .intro__chip {
   display: inline-flex;

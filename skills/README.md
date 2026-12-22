@@ -23,6 +23,7 @@ the total injected text stays under the token budget. Every skill body must stay
 | `kinetic-typography` | Reveal mode choice, karaoke word windows, `maxWidth` and reading speed. | add_motion_scene |
 | `caption-word-sync` | Word-level cue windows derived from speech, plus the 80ms drift budget. | add_captions |
 | `data-to-chart` | Exact numbers on every frame, labels recomputed from the series, no interpolation drift. | add_motion_scene |
+| `reel-motion-rules` | The house rules every AI edit is planned against: beat grid, easing curves, anticipation, one focal light, sound hits, cut on action. | add_motion_scene, update_clips, cut_silences |
 
 ## Layout
 
