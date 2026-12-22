@@ -334,7 +334,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
     <div className={`exppanel exppanel--${layout}`}>
       <div className="exppanel__grid">
         <section className="expcard" aria-label="Render settings">
-          <h2 className="expcard__title">Preset</h2>
+          <h2 className="expcard__title">Delivery settings</h2>
           <div className="exppreset-grid" role="radiogroup" aria-label="Export presets">
             {EXPORT_PRESETS.map((p) => (
               <button
@@ -484,20 +484,20 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
             ) : null}
           </div>
 
-          <div className="expcard__actions">
-            {busy ? (
-              <Button variant="danger" size="sm" iconLeft={<IconClose size={14} />} onClick={cancel}>
-                Cancel
-              </Button>
-            ) : (
-              <Tooltip
-                label={duration > 0 ? 'Render the timeline to a file' : 'Nothing to export yet — the timeline is empty'}
-                side="top"
-                align="end"
-              >
+        </section>
+
+        <aside className="exprail">
+          <section className="expcard expcard--go" aria-label="Render controls">
+            <div className="expcard__actions">
+              {busy ? (
+                <Button variant="danger" size="lg" className="expcard__render" iconLeft={<IconClose size={14} />} onClick={cancel}>
+                  Cancel render
+                </Button>
+              ) : (
                 <Button
                   variant="primary"
-                  size="sm"
+                  size="lg"
+                  className="expcard__render"
                   iconLeft={<IconExport size={14} />}
                   disabled={duration <= 0}
                   onClick={run}
@@ -505,18 +505,30 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
                   Render {presetExtension(preset).replace('.', '').toUpperCase()}
                   {engine === 'ffmpeg' && !ffmpegBlocked ? ' with FFmpeg' : ''}
                 </Button>
-              </Tooltip>
-            )}
-          </div>
-          {duration <= 0 ? (
-            <p className="t-meta expwarn">
-              The timeline is empty. Cut something with the AI Director or add clips first.
-            </p>
-          ) : null}
-        </section>
+              )}
+            </div>
+            {duration <= 0 ? (
+              <p className="t-meta expwarn">
+                The timeline is empty. Cut something with the AI Director or add clips first.
+              </p>
+            ) : null}
+          </section>
 
-        <section className="expcard expcard--status" aria-label="Export status" aria-live="polite">
-          <h2 className="expcard__title">Status</h2>
+          <section className="expcard expcard--monitor" aria-label="Render monitor" aria-live="polite">
+            <div className="expmonitor__head">
+              <h2 className="expcard__title">Render monitor</h2>
+              <span className="t-mono expmonitor__readout">
+                {presetIsAudioOnly(preset)
+                  ? `${preset.audioBitrateKbps ?? 128} kbps`
+                  : `${preset.width}×${preset.height} · ${preset.fps} fps`}
+              </span>
+            </div>
+            <div className="expmonitor__screen" aria-hidden="true">
+              <span className={`expmonitor__dot${busy ? ' is-live' : result ? ' is-done' : ''}`.trim()} />
+              <span className="expmonitor__state t-mono">{busy ? 'RENDERING' : result ? 'DONE' : 'READY'}</span>
+              <span className="expmonitor__time t-mono">{formatDuration(duration)}</span>
+            </div>
+
           {progress ? (
             <div className="expprogress">
               <div className="expprogress__labels">
@@ -534,7 +546,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
               {progress.error ? <p className="experror t-mono">{progress.error}</p> : null}
             </div>
           ) : (
-            <p className="t-meta">Idle. Choose a preset and start the render.</p>
+            <p className="t-meta">{result ? 'This render is saved.' : 'Ready. Render writes the file to this machine.'}</p>
           )}
 
           {result ? (
@@ -569,7 +581,8 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
               ) : null}
             </div>
           ) : null}
-        </section>
+          </section>
+        </aside>
       </div>
     </div>
   );

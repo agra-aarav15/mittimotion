@@ -24,7 +24,7 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
       kicker="Master render"
       title="Render"
       description="Render the timeline with the same compositor as the preview, then save the file through this platform."
-      width={760}
+      width={980}
       className="export-modal"
       footer={
         <Button variant="ghost" size="sm" onClick={onClose}>

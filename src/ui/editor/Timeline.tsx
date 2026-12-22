@@ -89,6 +89,10 @@ const QUICK_TRANSITIONS: Array<{ id: TransitionType; label: string; duration: nu
   { id: 'spin', label: 'Spin', duration: 0.5 },
 ];
 
+/** Compact lane height for the 104 px Studio Bay strip: two rows fit before it scrolls. */
+const LANE_H_MAX = 26;
+const laneHeight = (track: { height: number }) => Math.max(22, Math.min(track.height, LANE_H_MAX));
+
 export interface TimelineProps {
   tracks: UiTrack[];
   clips: UiClip[];
@@ -492,7 +496,7 @@ export function Timeline({
   /** Cursor-anchored zoom: the time under the pointer to restore after re-zoom. */
   const zoomAnchorRef = useRef<{ time: number; offsetX: number } | null>(null);
 
-  const totalHeight = tracks.reduce((sum, track) => sum + track.height, 0);
+  const totalHeight = tracks.reduce((sum, track) => sum + laneHeight(track), 0);
   // Never let the track surface stop short of the viewport, or ticks and lanes
   // visibly end mid-screen on short edits.
   const laneWidthPx = Math.max(viewportWidth, Math.ceil(Math.max(durationSec + 5, 15) * zoom));
@@ -1021,7 +1025,7 @@ export function Timeline({
             const KindIcon = trackGlyph(track.kind);
             const flag = (key: keyof TrackFlags, value: boolean) => onTrackFlag?.(track.id, key, value);
             return (
-              <div className="thead" key={track.id} style={{ height: track.height }}>
+              <div className="thead" key={track.id} style={{ height: laneHeight(track) }}>
                 <span className="thead__kind" aria-hidden="true">
                   <KindIcon size={13} />
                 </span>
@@ -1067,7 +1071,7 @@ export function Timeline({
                 const locked = Boolean(track.locked);
                 const trackClips = clips.filter((clip) => clip.trackId === track.id);
                 const trackTop = runningTrackTop;
-                runningTrackTop += track.height;
+                runningTrackTop += laneHeight(track);
                 const junctions =
                   track.kind !== 'audio' && !locked
                     ? findAdjacentClipPairs(trackClips, track.id)
@@ -1077,7 +1081,7 @@ export function Timeline({
                   <div
                     className={`tlane tlane--${track.kind} ${locked ? 'is-locked' : ''}`.trim()}
                     key={track.id}
-                    style={{ height: track.height }}
+                    style={{ height: laneHeight(track) }}
                     onDragOver={(e) => {
                       if (!acceptsLaneDrag(e)) return;
                       e.preventDefault();
@@ -1158,7 +1162,7 @@ export function Timeline({
                               leftClipId: pair.left.id,
                               rightClipId: pair.right.id,
                               xPx,
-                              yPx: trackTop + Math.max(10, track.height / 2),
+                              yPx: trackTop + Math.max(8, laneHeight(track) / 2),
                               type: active?.type ?? 'dissolve',
                               duration: active?.duration ?? 0.45,
                             });
@@ -1489,7 +1493,7 @@ function TimelineClip({
       let moved = false;
       let blocked = false;
 
-      const laneLayout = tracks.map((t) => ({ id: t.id, height: t.height }));
+      const laneLayout = tracks.map((t) => ({ id: t.id, height: laneHeight(t) }));
 
       const onPointerMove = (moveEvent: PointerEvent) => {
         const dx = (moveEvent.clientX - startX) / zoom;

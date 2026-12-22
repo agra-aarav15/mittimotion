@@ -23,12 +23,12 @@
     {
       "name": "Play advances the playhead",
       "pass": true,
-      "detail": "0.00s -> 2.39s"
+      "detail": "0.00s -> 2.41s"
     },
     {
       "name": "Scrub seeks the playhead",
       "pass": true,
-      "detail": "clicked ruler -> 4.54s"
+      "detail": "clicked ruler -> 4.61s"
     },
     {
       "name": "Split at playhead adds a clip",
@@ -98,7 +98,7 @@
     {
       "name": "20s browser export is under 60s",
       "pass": true,
-      "detail": "26.5s wall (target < 60s)"
+      "detail": "39.7s wall (target < 60s)"
     },
     {
       "name": "Export renders landscape MP4 after reload",
