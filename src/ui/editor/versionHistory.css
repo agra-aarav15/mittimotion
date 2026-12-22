@@ -1,0 +1,126 @@
+/* Version history sheet — Studio Editing Bay. */
+.verhist .mm-dialog__body {
+  gap: var(--space-3);
+}
+.verhist__review {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 14px 16px;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+.verhist__reviewtext {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.verhist__reviewkicker {
+  margin: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.verhist__reviewtitle {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  line-height: 1.1;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.verhist__reviewmeta {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--fg-subtle);
+}
+.verhist__reviewactions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.verhist__empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.verhist__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+.verhist__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: var(--stroke) solid var(--line-faint);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+.verhist__row:hover {
+  border-color: var(--line-strong);
+}
+.verhist__row.is-current {
+  border-color: var(--accent);
+  background: var(--accent-faint);
+}
+.verhist__row.is-undone {
+  opacity: 0.55;
+}
+.verhist__tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  border: var(--stroke) solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+  flex: none;
+}
+.verhist__tag--ai {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-faint);
+}
+.verhist__tag--rmx {
+  color: #9db8c9;
+  border-color: #3a4b57;
+  background: rgba(77, 94, 110, 0.18);
+}
+.verhist__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.verhist__label {
+  font-size: 13px;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.verhist__meta {
+  font-size: 10.5px;
+  color: var(--fg-subtle);
+}

@@ -236,9 +236,9 @@ async function main() {
 
   // ---- 5. exports (after the reload path: media comes from IndexedDB)
   const exportOnce = async (presetLabel, fileLabel, fileName, shot) => {
-    const exportBtn = page.locator('button').filter({ hasText: /^Export$/ }).first();
+    const exportBtn = page.locator('button').filter({ hasText: /^Render$/ }).first();
     if (!(await exportBtn.count())) {
-      await page.locator('button').filter({ hasText: /Export/ }).first().click();
+      await page.locator('button').filter({ hasText: /^Render/ }).first().click();
     } else {
       await exportBtn.click();
     }
@@ -251,7 +251,7 @@ async function main() {
     const beforeProfile = profiles.length;
     const t0 = Date.now();
     const dlPromise = page.waitForEvent('download', { timeout: 540000 }).catch(() => null);
-    await page.locator('button').filter({ hasText: /^Export MP4/ }).first().click();
+    await page.locator('button').filter({ hasText: /^Render MP4/ }).first().click();
     const dl = await dlPromise;
     const wallMs = Date.now() - t0;
     let saved = '';
@@ -282,18 +282,18 @@ async function main() {
   if (await closeBtn.count()) await closeBtn.click().catch(() => {});
   await page.waitForTimeout(500);
 
-  const exp2 = page.locator('button').filter({ hasText: /^Export$/ }).first();
+  const exp2 = page.locator('button').filter({ hasText: /^Render$/ }).first();
   if (await exp2.count()) {
     await exp2.click();
   } else {
-    await page.locator('button').filter({ hasText: /Export/ }).first().click();
+    await page.locator('button').filter({ hasText: /^Render/ }).first().click();
   }
   await page.waitForTimeout(900);
   await page.locator('.exppreset').filter({ hasText: 'Landscape 1080p' }).first().click();
   const nameInput2 = page.locator('input[aria-label="Output file name"]').first();
   if (await nameInput2.count()) await nameInput2.fill('hype-cut-landscape');
   const dl2Promise = page.waitForEvent('download', { timeout: 540000 }).catch(() => null);
-  await page.locator('button').filter({ hasText: /^Export MP4/ }).first().click();
+  await page.locator('button').filter({ hasText: /^Render MP4/ }).first().click();
   const dl2 = await dl2Promise;
   let land = null;
   if (dl2) {

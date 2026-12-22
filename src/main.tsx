@@ -1,7 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import '@fontsource-variable/bricolage-grotesque';
-import '@fontsource-variable/jetbrains-mono';
+import './design/fonts.css';
 import './design/tokens.css';
 import './design/base.css';
 import App from './app/App';
@@ -10,6 +9,8 @@ import './design/surfaces.css';
 // Motion layer: durations, stagger and entrance curves. Loaded last so its
 // transitions win over the static component sheets.
 import './design/motion.css';
+// Studio Editing Bay layer: typography, press/ease motion and screen polish.
+import './design/studio-bay.css';
 import { useEditorStore } from './core/store';
 import { platform } from './platform';
 import { setAiPlatform, toAiPlatform } from './ai/platform';

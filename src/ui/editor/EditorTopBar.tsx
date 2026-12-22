@@ -47,6 +47,7 @@ export interface EditorTopBarProps {
   onRenameProject?: (name: string) => void;
   onAspectChange?: (aspect: EditorAspect) => void;
   onOpenExport?: () => void;
+  onOpenHistory?: () => void;
   onOpenSettings?: () => void;
   onOpenAiDirector?: () => void;
   onOpenImport?: () => void;
@@ -80,6 +81,7 @@ export function EditorTopBar({
   onRenameProject,
   onAspectChange,
   onOpenExport,
+  onOpenHistory,
   onOpenSettings,
   onOpenAiDirector,
   onOpenImport,
@@ -146,6 +148,7 @@ export function EditorTopBar({
     <header className="edtop etb">
       <div className="etb__left">
         <BrandMark size={26} />
+        <span className="etb__word">MittiMotion</span>
         <Tooltip label="Projects" side="bottom">
           <IconButton
             label="Back to projects"
@@ -244,6 +247,9 @@ export function EditorTopBar({
         >
           Import
         </Button>
+        <Button variant="ghost" size="sm" className="etb__history" onClick={onOpenHistory}>
+          History
+        </Button>
         <Tooltip label="AI Director (Ctrl+J)" side="bottom">
           <Button
             variant="secondary"
@@ -284,7 +290,7 @@ export function EditorTopBar({
           <IconButton label="More project actions" size="sm" icon={<IconMore size={16} />} />
         </Menu>
         <Button variant="primary" size="sm" iconLeft={<IconExport size={14} />} onClick={onOpenExport}>
-          Export
+          Render
         </Button>
       </div>
     </header>

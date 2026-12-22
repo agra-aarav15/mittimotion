@@ -1,0 +1,548 @@
+/* ---------------------------------------------------------------------------
+ * Studio Editing Bay layer.
+ *
+ * Loaded last (see main.tsx). Overrides component sheets with the Studio Bay
+ * language: Instrument Serif titles, Instrument Sans interface, Source Code Pro
+ * timecodes, flat obsidian panels, terracotta on the playhead, the selected
+ * scene and the primary action only. Every transition eases; reduced motion
+ * collapses the durations through the tokens.
+ * ------------------------------------------------------------------------- */
+
+/* ------------------------------- Base type -------------------------------- */
+body,
+button,
+input,
+select,
+textarea {
+  font-family: var(--font-ui);
+}
+
+h1,
+h2,
+h3,
+.t-serif {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.t-mono,
+kbd,
+code,
+.t-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.t-eyebrow,
+.t-meta {
+  letter-spacing: 0.1em;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Slim, quiet scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+/* ------------------------------- Primitives -------------------------------- */
+.mm-btn {
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.mm-btn--sm {
+  border-radius: var(--radius-xs);
+}
+.mm-btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: none;
+  font-weight: 500;
+}
+.mm-btn--primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  box-shadow: none;
+}
+.mm-btn--secondary {
+  background: var(--surface-3);
+  border-color: var(--line);
+  box-shadow: none;
+}
+.mm-btn--secondary:hover:not(:disabled) {
+  background: var(--surface-4);
+  border-color: var(--line-strong);
+}
+/* Press: 120 ms scale .98, never a snap. */
+.mm-btn:active:not(:disabled),
+.studio-press:active:not(:disabled),
+.edrail__item:active,
+.launch__primary:active:not(:disabled),
+.launch__secondary:active:not(:disabled),
+.exppreset:active,
+.launch__aspect:active {
+  transform: scale(0.98);
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.mm-iconbtn {
+  border-radius: var(--radius-xs);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.mm-iconbtn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.mm-input,
+.mm-select,
+.mm-textarea,
+input[type='text'],
+input[type='url'],
+input[type='number'],
+textarea,
+select {
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+.mm-tabs--segmented,
+.mm-tabs--underline {
+  border-radius: var(--radius-sm);
+}
+.mm-tabs--segmented .mm-tabs__tab,
+.mm-tabs--underline .mm-tabs__tab {
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+.mm-tabs--underline .mm-tabs__tab.is-selected {
+  border-bottom-color: var(--accent);
+  color: var(--fg);
+}
+
+/* -------------------------------- Dialogs ---------------------------------- */
+.mm-dialog-backdrop {
+  /* No glass blur: a quiet, flat scrim. */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(5, 5, 6, 0.8);
+  animation: bay-fade-in var(--dur-canvas) var(--ease-out);
+}
+.mm-dialog {
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  animation: bay-dialog-in var(--dur-slow) var(--ease-panel);
+}
+.mm-dialog__head {
+  border-bottom-color: var(--line-faint);
+  padding: var(--space-5) var(--space-5) var(--space-4);
+}
+.mm-dialog__title {
+  font-family: var(--font-serif);
+  font-size: 30px;
+  line-height: 1.05;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+.mm-dialog__desc {
+  color: var(--fg-muted);
+}
+.mm-dialog__foot {
+  background: var(--surface-1);
+  border-top-color: var(--line-faint);
+}
+@keyframes bay-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes bay-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Programmatic focus (dialog open) must not pop a tooltip over the header. */
+.mm-dialog__head .mm-tip:focus-within:not(:hover)::after {
+  opacity: 0;
+  transition-delay: 0ms;
+}
+
+/* Render sheet: keep presets in a quiet scroll so the Render action and status
+   stay on the first screen of the dialog. */
+.exppanel--dialog .exppreset-grid {
+  max-height: 248px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* ------------------------------- Editor shell ------------------------------ */
+.edtop,
+.edtop.etb {
+  background: var(--surface-1);
+  border-bottom: var(--stroke) solid var(--line);
+}
+.etb__word {
+  font-family: var(--font-serif);
+  font-size: 19px;
+  line-height: 1;
+  letter-spacing: 0;
+  color: var(--fg);
+}
+.etb__title {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  letter-spacing: 0;
+}
+.etb__pill {
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+.etb__search {
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+
+/* Left rail: 220 px, labeled rows. */
+.edrail {
+  width: var(--rail-w);
+  padding: var(--space-2);
+  gap: 2px;
+  background: var(--surface-1);
+  border-right: var(--stroke) solid var(--line);
+}
+.edrail__item {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.edrail__item:hover {
+  color: var(--fg);
+  background: var(--surface-2);
+}
+.edrail__item.is-active {
+  color: var(--fg);
+  background: var(--surface-3);
+}
+.edrail__item.is-active .edrail__icon {
+  color: var(--accent);
+}
+.edrail__item.is-active::before {
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.edrail__label {
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+/* Left drawer panel. Slides in with the panel curve. */
+.edpanel {
+  background: var(--surface-1);
+  border-right: var(--stroke) solid var(--line);
+  animation: bay-panel-in var(--dur-slow) var(--ease-panel);
+}
+.edpanel__head {
+  height: 38px;
+  border-bottom-color: var(--line-faint);
+}
+.edpanel__title {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.edpanel__seg {
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border-color: var(--line);
+  box-shadow: none;
+}
+.edpanel__seg-btn {
+  border-radius: var(--radius-xs);
+}
+@keyframes bay-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Program monitor + transport. */
+.edstage {
+  background: var(--ink);
+  border-left: 0;
+  border-right: 0;
+}
+.edstage__meta {
+  height: 32px;
+  background: var(--surface-1);
+  border-bottom: var(--stroke) solid var(--line-faint);
+}
+.edstage__canvas {
+  padding: 20px;
+  background: #060607;
+  /* Canvas dim: 240 ms. */
+  transition: background-color var(--dur-canvas) var(--ease-out);
+}
+.ed.is-modal-open .edstage__canvas {
+  background: #030304;
+}
+.edstage .mm-aspect.edstage__frame {
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  /* Frame fill: 180 ms, eased. */
+  transition:
+    opacity var(--dur-fill) var(--ease-out),
+    box-shadow var(--dur-fill) var(--ease-out);
+}
+.edtransport {
+  height: 48px;
+  background: var(--surface-1);
+  border-top: var(--stroke) solid var(--line-faint);
+}
+.edtransport__play {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.edtransport__play:hover {
+  background: var(--accent-hover);
+}
+.edtransport__play:active {
+  transform: scale(0.98);
+}
+.edtransport__bar > span {
+  background: var(--accent);
+  transition: width var(--dur-fill) var(--ease-out);
+}
+.edstage__note {
+  background: var(--surface-1);
+  border-top-color: var(--line-faint);
+}
+
+/* Right rail: 280 px inspector. */
+.edinspect {
+  background: var(--surface-1);
+  border-left: var(--stroke) solid var(--line);
+}
+.edinspect__head {
+  padding: var(--space-4) var(--space-4) var(--space-3);
+  border-bottom-color: var(--line-faint);
+}
+.edinspect__title {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.05;
+}
+.edinspect__section {
+  padding: 14px 16px;
+  border-bottom-color: var(--line-faint);
+}
+.edinspect__prop-item {
+  background: var(--surface-2);
+  border-color: var(--line-faint);
+  border-radius: var(--radius-xs);
+}
+.edinspect__tip-card {
+  background: var(--surface-2);
+  border-color: var(--line);
+  border-radius: var(--radius-sm);
+}
+
+/* Timeline: compact 104 px strip. */
+.edtl {
+  border-top: var(--stroke) solid var(--line);
+  background: var(--surface-1);
+  animation: bay-panel-up var(--dur-slow) var(--ease-panel);
+}
+.edtl__toolbar {
+  height: var(--timeline-toolbar-h);
+  min-height: var(--timeline-toolbar-h);
+  flex: none;
+  padding: 0 10px;
+  gap: 8px;
+  border-bottom: var(--stroke) solid var(--line-faint);
+  overflow: hidden;
+}
+.edtl__toolbar .edtl__info {
+  display: none;
+}
+.edtl__addtrack {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+  border-radius: var(--radius-xs);
+}
+.edtl__main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--track-head-w) minmax(0, 1fr);
+}
+.edtl__heads {
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-right: var(--stroke) solid var(--line-faint);
+}
+.edtl__scroll {
+  overflow: auto;
+}
+.edtl__ruler {
+  height: var(--ruler-h);
+}
+.tlplayhead,
+.edtl__playhead {
+  background: var(--accent);
+}
+.tlclip.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.tlclip {
+  border-radius: var(--radius-xs);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+.thead {
+  border-bottom: var(--stroke) solid var(--line-faint);
+}
+@keyframes bay-panel-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* --------------------------- Export / Render sheet ------------------------- */
+.expscreen__title {
+  font-family: var(--font-serif);
+  font-size: 40px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.02;
+}
+.expcard {
+  background: var(--surface-2);
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.expcard__title {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.exppreset {
+  background: var(--surface-1);
+  border-color: var(--line);
+  border-radius: var(--radius-xs);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.exppreset.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.expengine__choice {
+  border-radius: var(--radius-xs);
+}
+.mm-progress__track {
+  background: var(--surface-1);
+  border-radius: var(--radius-xs);
+}
+.mm-progress__fill {
+  background: var(--accent);
+  border-radius: var(--radius-xs);
+  /* Frame fill: 180 ms. */
+  transition:
+    width var(--dur-fill) var(--ease-out),
+    background-color var(--dur-fill) var(--ease-out);
+}
+
+/* ------------------------------ Motion safety ------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .mm-btn:active:not(:disabled),
+  .studio-press:active:not(:disabled),
+  .mm-iconbtn:active:not(:disabled),
+  .edtransport__play:active {
+    transform: none;
+  }
+}

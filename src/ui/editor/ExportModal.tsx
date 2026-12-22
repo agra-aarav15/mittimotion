@@ -21,9 +21,9 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
     <Dialog
       open={open}
       onClose={onClose}
-      kicker="Output"
-      title="Export video"
-      description="Renders the timeline with the same compositor as the preview, then saves the file through this platform."
+      kicker="Master render"
+      title="Render"
+      description="Render the timeline with the same compositor as the preview, then save the file through this platform."
       width={760}
       className="export-modal"
       footer={

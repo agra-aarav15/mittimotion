@@ -333,7 +333,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
   return (
     <div className={`exppanel exppanel--${layout}`}>
       <div className="exppanel__grid">
-        <section className="expcard" aria-label="Export settings">
+        <section className="expcard" aria-label="Render settings">
           <h2 className="expcard__title">Preset</h2>
           <div className="exppreset-grid" role="radiogroup" aria-label="Export presets">
             {EXPORT_PRESETS.map((p) => (
@@ -502,7 +502,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
                   disabled={duration <= 0}
                   onClick={run}
                 >
-                  Export {presetExtension(preset).replace('.', '').toUpperCase()}
+                  Render {presetExtension(preset).replace('.', '').toUpperCase()}
                   {engine === 'ffmpeg' && !ffmpegBlocked ? ' with FFmpeg' : ''}
                 </Button>
               </Tooltip>
@@ -510,7 +510,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
           </div>
           {duration <= 0 ? (
             <p className="t-meta expwarn">
-              The timeline is empty. Cut something with Auto-Edit or add clips first.
+              The timeline is empty. Cut something with the AI Director or add clips first.
             </p>
           ) : null}
         </section>
@@ -534,7 +534,7 @@ export function ExportPanel({ layout = 'screen', onExported, onFinished }: Expor
               {progress.error ? <p className="experror t-mono">{progress.error}</p> : null}
             </div>
           ) : (
-            <p className="t-meta">Idle. Choose a preset and start the export.</p>
+            <p className="t-meta">Idle. Choose a preset and start the render.</p>
           )}
 
           {result ? (
@@ -592,8 +592,8 @@ export default function ExportScreen({
       <div className="expscreen">
         <div className="expscreen__head">
           <div>
-            <p className="t-eyebrow">Output</p>
-            <h1 className="expscreen__title">Export video</h1>
+            <p className="t-eyebrow">Master render</p>
+            <h1 className="expscreen__title">Render &amp; frame</h1>
           </div>
           <Button variant="ghost" size="sm" iconLeft={<IconArrowLeft size={14} />} onClick={onBackToEditor}>
             Back to editor

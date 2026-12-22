@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ToastProvider, useToast } from '@/ui/primitives';
 import HomeScreen, { type StartProjectOptions } from '@/ui/screens/HomeScreen';
+import IntroScreen from '@/ui/screens/IntroScreen';
 import EditorScreen, { type EditorIntent, type EditorIntentKind } from '@/ui/screens/EditorScreen';
 import { CommandPalette, type PaletteCommand } from '@/ui/editor/CommandPalette';
 import SettingsModal from '@/ui/editor/SettingsModal';
@@ -29,32 +30,32 @@ import './shell.css';
  * dock panel — so nothing ever leaves the workspace for a full-screen detour.
  */
 export type AppScreen =
+  | 'intro'
   | 'home'
   | 'import'
   | 'editor'
   | 'motion'
   | 'captions'
+  | 'history'
   | 'export'
   | 'settings';
 
 const SCREENS: AppScreen[] = [
+  'intro',
   'home',
   'import',
   'editor',
   'motion',
   'captions',
+  'history',
   'export',
   'settings',
 ];
 
-/** The five legacy targets, every one of which now folds into the editor. */
-const EDITOR_PANELS: ReadonlyArray<Extract<AppScreen, 'import' | 'motion' | 'captions' | 'export' | 'settings'>> = [
-  'import',
-  'motion',
-  'captions',
-  'export',
-  'settings',
-];
+/** Targets that fold into the editor as an intent (panel, modal or action). */
+const EDITOR_PANELS: ReadonlyArray<
+  Extract<AppScreen, 'import' | 'motion' | 'captions' | 'export' | 'history' | 'settings'>
+> = ['import', 'motion', 'captions', 'export', 'history', 'settings'];
 
 function readScreenFromHash(): AppScreen {
   if (typeof window === 'undefined') return 'home';
@@ -374,12 +375,14 @@ function ShellRoutes({ initialScreen }: { initialScreen?: AppScreen }) {
   const commands: PaletteCommand[] = useMemo(
     () => [
       // ---- Navigate ----
+      { id: 'nav-intro', label: 'Go to Studio intro', group: 'Navigate', run: () => navigate('intro') },
       { id: 'nav-home', label: 'Go to Projects / Home', group: 'Navigate', run: () => navigate('home') },
       { id: 'nav-import', label: 'Import footage', group: 'Navigate', run: () => goSecondary('import') },
       { id: 'nav-editor', label: 'Go to Editor', group: 'Navigate', run: () => navigate('editor') },
-      { id: 'nav-motion', label: 'Go to Motion Studio', group: 'Navigate', run: () => goSecondary('motion') },
+      { id: 'nav-motion', label: 'Go to Reference remix', group: 'Navigate', run: () => goSecondary('motion') },
       { id: 'nav-captions', label: 'Go to Captions', group: 'Navigate', run: () => goSecondary('captions') },
-      { id: 'nav-export', label: 'Export video', group: 'Navigate', run: () => goSecondary('export') },
+      { id: 'nav-history', label: 'Open Version history', group: 'Navigate', run: () => goSecondary('history') },
+      { id: 'nav-export', label: 'Render video', group: 'Navigate', run: () => goSecondary('export') },
       { id: 'nav-settings', label: 'Open Settings', group: 'Navigate', run: () => goSecondary('settings') },
 
       // ---- Project ----
@@ -439,7 +442,11 @@ function ShellRoutes({ initialScreen }: { initialScreen?: AppScreen }) {
 
   return (
     <>
-      {screen === 'home' ? (
+      {screen === 'intro' ? (
+        <IntroScreen
+          onStartProject={startProject}
+        />
+      ) : screen === 'home' ? (
         <HomeScreen
           platformLabel={platformLabel}
           onStartProject={startProject}

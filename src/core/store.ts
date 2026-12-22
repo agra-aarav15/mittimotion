@@ -266,6 +266,8 @@ export interface EditorState {
   // undo / redo
   undo(): boolean;
   redo(): boolean;
+  /** Version history restore: jump the project to the state after entry `index` (-1 = before the first entry). */
+  restoreTo(index: number): boolean;
   clearHistory(): void;
   setHistoryLimit(limit: number): void;
 
@@ -1300,6 +1302,26 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       set((state) => ({
         project,
         history: { ...state.history, index: state.history.index + 1 },
+        selection: pruneSelection(project, state.selection),
+        playback: clampPlayback(state.playback, project),
+        dirty: true,
+        lastWarnings: [],
+      }));
+      ensureClockInSync();
+      return true;
+    },
+
+    restoreTo(index) {
+      const { history } = get();
+      if (history.entries.length === 0) return false;
+      const target = Math.max(-1, Math.min(Math.round(index), history.entries.length - 1));
+      if (target === history.index) return false;
+      const snapshot = target < 0 ? history.entries[0]?.before : history.entries[target]?.after;
+      if (!snapshot) return false;
+      const project = { ...snapshot, updatedAt: Date.now() };
+      set((state) => ({
+        project,
+        history: { ...state.history, index: target },
         selection: pruneSelection(project, state.selection),
         playback: clampPlayback(state.playback, project),
         dirty: true,

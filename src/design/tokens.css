@@ -1,140 +1,121 @@
 /*
- * MittiMotion design tokens.
+ * MittiMotion design tokens — "Studio Editing Bay".
  *
- * Direction: dark studio, Vercel-clean. Neutral graphite surfaces
- * (#0a0a0b -> #1e1e22), hairline borders, warm paper-white type and one studio
- * amber accent (#f5a524) for the active thing only. Typography is Bricolage
- * Grotesque + JetBrains Mono.
+ * Obsidian editing bay: #0A0A0B well, panels #0E0E10 / #141416 / #1A1A1D,
+ * outline #252426. One accent only — terracotta #D97757 — and it is spent on
+ * the playhead, the selected scene and the primary action. Text #F4F1EF,
+ * muted #9B9592, error #F06464.
  *
- * COLOUR POLICY (hard rule):
- *   - the surfaces are a NEUTRAL graphite ramp (never pure flat black) and stay
- *     low-chroma. No colour washes behind content.
- *   - there is exactly ONE accent: --accent (studio amber). It marks
- *     selection, the active tool, progress, the live figure and the focus
- *     ring, and it is used rarely. --accent-hover is its lift state.
- *   - primary actions are not coloured. They are --frost, a warm ivory from
- *     the paper ramp with dark ink, so the brightest thing on a screen is the
- *     one action that matters.
- *   - NEVER purple, violet, indigo, magenta or cold sci-fi cyan, and never
- *     cyan-tinted chrome. No hue-crossing gradients, no gradient text, no neon
- *     glow, no coloured shadows. Those are the AI-slop tells.
- *   - --danger/--success/--warning appear only when they carry meaning.
- *   - the video monitor's canvas surround stays neutral (--monitor-neutral in
- *     editor.css) so grading is never tinted by the warm studio chrome.
- *
- * This file is Lead-owned. Other files must reference tokens by name; if a
- * token is missing, ask the Lead rather than hard-coding a new value.
+ * Type: Instrument Serif for titles, Instrument Sans for interface,
+ * Source Code Pro for timecodes. Radii stay inside 4–8 px. No blur, no glow,
+ * no drop shadows, no gradient text, no yellow.
  */
 :root {
   color-scheme: dark;
 
-  /* ---------- studio graphite surfaces (Vercel-clean dark ramp) ---------- */
+  /* ---------- studio obsidian surfaces ---------- */
   --surface-0: #0a0a0b; /* deepest well */
-  --surface-1: #0e0e10; /* app background */
-  --surface-2: #131315; /* cards, panels */
-  --surface-3: #18181b; /* raised controls, inputs */
-  --surface-4: #1e1e22; /* hover / active / pressed */
+  --surface-1: #0e0e10; /* app background, panels */
+  --surface-2: #141416; /* cards, inputs */
+  --surface-3: #1a1a1d; /* raised controls */
+  --surface-4: #222225; /* hover / pressed */
 
-  /* Named elevation ladder: bg < elev < raised < float. */
   --bg: #0a0a0b;
   --bg-elev: #0e0e10;
-  --bg-raised: #18181b;
-  --bg-float: #1e1e22;
-  --bg-hover: rgba(255, 255, 255, 0.055);
-  --bg-active: rgba(255, 255, 255, 0.095);
+  --bg-raised: #1a1a1d;
+  --bg-float: #222225;
+  --bg-hover: rgba(244, 241, 239, 0.045);
+  --bg-active: rgba(244, 241, 239, 0.08);
 
-  /* Legacy aliases - kept so existing rules keep working, now part of the
-     neutral graphite ladder. */
+  /* Legacy aliases, now the obsidian ramp. */
   --ink: #0a0a0b;
-  --ink-2: #131315;
+  --ink-2: #141416;
   --ink-3: #0a0a0b;
-  --panel: #131315;
-  --panel-2: #18181b;
-  --panel-3: #1e1e22;
-  --raised: #18181b;
-  --raised-2: #1e1e22;
-  --hover: rgba(255, 255, 255, 0.055);
-  --active: rgba(255, 255, 255, 0.095);
-  --paper: #f3f1ec;
-  --paper-bright: #fbfaf7;
-  --paper-2: #dcdad5;
-  --paper-3: #c4c1bb;
-  --scrim: rgba(5, 5, 6, 0.74);
+  --panel: #0e0e10;
+  --panel-2: #141416;
+  --panel-3: #1a1a1d;
+  --raised: #1a1a1d;
+  --raised-2: #222225;
+  --hover: rgba(244, 241, 239, 0.045);
+  --active: rgba(244, 241, 239, 0.08);
+  --paper: #f4f1ef;
+  --paper-bright: #fbf9f7;
+  --paper-2: #d8d3cf;
+  --paper-3: #b3aeaa;
+  --scrim: rgba(5, 5, 6, 0.78);
 
-  /* ---------- elevation: three real levels ---------- */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
-  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.45), 0 10px 28px rgba(0, 0, 0, 0.4);
-  --shadow-3: 0 10px 20px rgba(0, 0, 0, 0.5), 0 28px 72px rgba(0, 0, 0, 0.55);
-  --shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.6), 0 2px 0 rgba(255, 255, 255, 0.03) inset;
-  /* A 1px top highlight reads as a milled edge rather than a glow. */
-  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.055);
-  --edge-strong: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  /* ---------- elevation: flat bay, no drop shadows ---------- */
+  --shadow-1: none;
+  --shadow-2: none;
+  --shadow-3: none;
+  --shadow-pop: none;
+  --edge: none;
+  --edge-strong: none;
 
-  /* ---------- the one accent: studio amber (obsidian default) ---------- */
-  --accent: #f5a524;
-  --accent-hover: #ffb84a;
-  --accent-bright: #ffc76b;
-  --accent-dim: #a56a0c;
-  --accent-soft: rgba(245, 165, 36, 0.12);
-  --accent-faint: rgba(245, 165, 36, 0.06);
-  --accent-line: rgba(245, 165, 36, 0.45);
-  --accent-ink: #1b1305; /* text on an accent fill */
+  /* ---------- the one accent: terracotta ---------- */
+  --accent: #d97757;
+  --accent-hover: #e28a6c;
+  --accent-bright: #eda184;
+  --accent-dim: #a8573c;
+  --accent-soft: rgba(217, 119, 87, 0.14);
+  --accent-faint: rgba(217, 119, 87, 0.07);
+  --accent-line: rgba(217, 119, 87, 0.5);
+  --accent-ink: #1a0904; /* text on an accent fill */
 
-  /* ---------- primary actions: warm paper white ----------
-     The same white as --fg, so text, playhead, trim handles and the primary
-     button are one material. Near-black ink goes on top. */
-  --frost: #f3f1ec;
-  --frost-bright: #fbfaf7;
-  --frost-dim: #c4c1bb;
-  --frost-ink: #0a0a0b;
+  /* ---------- primary actions: terracotta fill + dark ink ---------- */
+  --frost: #d97757;
+  --frost-bright: #e28a6c;
+  --frost-dim: #b3603f;
+  --frost-ink: #1a0904;
 
-  --ring: rgba(245, 165, 36, 0.65);
+  --ring: rgba(217, 119, 87, 0.7);
+  --line-focus: rgba(217, 119, 87, 0.7);
 
-  /* ---------- text: warm paper white on graphite ---------- */
-  --fg: #f3f1ec;
-  --fg-2: #d6d3cd;
-  --fg-dim: #a3a09a;
-  --fg-muted: #a3a09a;
-  --fg-subtle: #6e6c68;
-  --fg-faint: #6e6c68;
-  --fg-disabled: #4a4946;
-  --fg-inverse: #1b1305;
+  /* ---------- text ---------- */
+  --fg: #f4f1ef;
+  --fg-2: #d8d3cf;
+  --fg-dim: #9b9592;
+  --fg-muted: #9b9592;
+  --fg-subtle: #6e6966;
+  --fg-faint: #6e6966;
+  --fg-disabled: #4c4846;
+  --fg-inverse: #1a0904;
 
-  /* ---------- neutral hairlines ---------- */
-  --line: rgba(255, 255, 255, 0.07);
-  --line-strong: rgba(255, 255, 255, 0.12);
-  --line-bright: rgba(255, 255, 255, 0.2);
-  --line-faint: rgba(255, 255, 255, 0.045);
-  --line-dashed: rgba(255, 255, 255, 0.16);
-  --line-focus: rgba(245, 165, 36, 0.65);
+  /* ---------- outline / hairlines ---------- */
+  --line: #252426;
+  --line-strong: #343337;
+  --line-bright: #47454a;
+  --line-faint: #1b1a1c;
+  --line-dashed: #2e2d30;
 
   /* ---------- semantic only - never decorative ---------- */
-  --danger: #e5675a;
-  --danger-soft: rgba(229, 103, 90, 0.12);
-  --danger-line: rgba(229, 103, 90, 0.36);
+  --danger: #f06464;
+  --danger-soft: rgba(240, 100, 100, 0.12);
+  --danger-line: rgba(240, 100, 100, 0.38);
   --success: #5fb384;
-  --success-soft: rgba(95, 179, 132, 0.14);
+  --success-soft: rgba(95, 179, 132, 0.12);
   --success-line: rgba(95, 179, 132, 0.32);
-  --warning: #e0a44f;
-  --warning-soft: rgba(224, 164, 79, 0.14);
-  --warning-line: rgba(224, 164, 79, 0.32);
-  --record: #df655b;
+  --warning: #d97757;
+  --warning-soft: rgba(217, 119, 87, 0.12);
+  --warning-line: rgba(217, 119, 87, 0.36);
+  --record: #f06464;
 
-  /* ---------- NLE track clips: muted cinema tones, zero neon ---------- */
-  --clip-video: #2f455c;
-  --clip-video-line: #4d7094;
-  --clip-audio: #294d40;
-  --clip-audio-line: #48826d;
-  --clip-title: #5c4328;
-  --clip-title-line: #9c7244;
-  --clip-motion: #522e18;
-  --clip-motion-line: #c05f1c;
-  --clip-caption: #4a432b;
-  --clip-caption-line: #877a4d;
+  /* ---------- NLE track clips: muted cinema tones ---------- */
+  --clip-video: #27303a;
+  --clip-video-line: #4d5e6e;
+  --clip-audio: #253830;
+  --clip-audio-line: #467560;
+  --clip-title: #452f24;
+  --clip-title-line: #a5644a;
+  --clip-motion: #4f2b1e;
+  --clip-motion-line: #d97757;
+  --clip-caption: #3c3327;
+  --clip-caption-line: #8c6a4e;
 
   /* ---------- type families ---------- */
-  --font-ui: 'Bricolage Grotesque Variable', 'Bricolage Grotesque', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+  --font-serif: 'Instrument Serif', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
+  --font-ui: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Source Code Pro', ui-monospace, 'Cascadia Mono', Consolas, monospace;
 
   /* ---------- type scale ---------- */
   --text-2xs: 10px;
@@ -150,11 +131,11 @@
   --text-5xl: 64px;
   --text-6xl: 88px;
   --leading-none: 0.92;
-  --leading-tight: 1.03;
+  --leading-tight: 1.04;
   --leading-snug: 1.18;
   --leading-normal: 1.45;
-  --tracking-tighter: -0.045em;
-  --tracking-tight: -0.028em;
+  --tracking-tighter: -0.02em;
+  --tracking-tight: -0.012em;
   --tracking-normal: 0;
   --tracking-wide: 0.08em;
   --tracking-wider: 0.14em;
@@ -162,23 +143,27 @@
   --weight-medium: 500;
   --weight-semibold: 600;
 
-  /* ---------- motion ---------- */
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* ---------- motion: everything eases, never snaps ---------- */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
-  --ease-io: cubic-bezier(0.76, 0, 0.24, 1);
-  --ease-spring: cubic-bezier(0.34, 1.42, 0.5, 1);
+  --ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.2, 0, 0, 1);
+  --ease-panel: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-press: 120ms;
+  --dur-fill: 180ms; /* frame fill */
+  --dur-canvas: 240ms; /* canvas dim */
+  --dur: 240ms;
   --dur-fast: 120ms;
-  --dur: 200ms;
-  --dur-slow: 320ms;
+  --dur-slow: 320ms; /* panel slide */
   --dur-slower: 560ms;
 
-  /* ---------- geometry: a real radius ladder ---------- */
-  --radius-xs: 6px; /* chips, tags, tiny keys */
-  --radius-sm: 8px; /* buttons, inputs */
-  --radius: 12px; /* default: cards, list rows */
-  --radius-lg: 16px; /* panels, dialogs */
-  --radius-xl: 24px; /* hero surfaces, modals */
-  --radius-2xl: 32px;
+  /* ---------- geometry: radii 4–8 px only ---------- */
+  --radius-xs: 4px; /* chips, tags, tiny keys */
+  --radius-sm: 6px; /* buttons, inputs */
+  --radius: 6px; /* cards, list rows */
+  --radius-lg: 8px; /* panels, dialogs */
+  --radius-xl: 8px; /* hero surfaces, modals */
+  --radius-2xl: 8px;
   --radius-full: 999px;
   --radius-pill: 999px;
 
@@ -198,13 +183,13 @@
   /* ---------- layout ---------- */
   --topbar-h: 56px;
   --statusbar-h: 26px;
-  --timeline-h: 324px;
-  --rail-w: 64px;
-  --panel-w: 312px;
-  --inspector-w: 320px;
-  --track-head-w: 172px;
-  --timeline-toolbar-h: 38px;
-  --ruler-h: 26px;
+  --timeline-h: 104px;
+  --rail-w: 220px;
+  --panel-w: 280px;
+  --inspector-w: 280px;
+  --track-head-w: 152px;
+  --timeline-toolbar-h: 28px;
+  --ruler-h: 20px;
   --content-max: 1440px;
   --gutter: var(--space-5);
   --touch-min: 32px;
@@ -217,17 +202,15 @@
   --z-toast: 60;
   --z-tooltip: 70;
 
-  /* ---------- texture ---------- */
-  --grain-opacity: 0.018;
+  /* ---------- texture: none ---------- */
+  --grain-opacity: 0;
   --grain-size: 160px;
 }
 
-/* Touch-first pointers get larger targets and no hover-only affordances. */
+/* Touch-first pointers get larger targets. */
 @media (pointer: coarse) {
   :root {
     --touch-min: 44px;
-    --radius: 14px;
-    --radius-lg: 18px;
   }
 }
 
@@ -237,7 +220,7 @@
   }
 }
 
-/* Users who ask for less transparency also want less blur and less shadow. */
+/* Users who ask for less transparency also want a denser scrim. */
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --scrim: rgba(6, 6, 7, 0.94);
@@ -246,122 +229,123 @@
 
 /* ---------------------------------------------------------------------------
  * Selectable Studio Themes (`data-theme` on <html>)
- *   1. obsidian      (default): Graphite Studio #0a0a0b + Studio Amber #f5a524
- *   2. davinci-slate          : Calibrated Charcoal #141417 + Warm Amber #f59e0b
- *   3. warm-ink               : Deep Espresso Paper #131110 + Terracotta #e07a4f
+ *   1. obsidian      (default): Obsidian #0a0a0b + Terracotta #d97757
+ *   2. davinci-slate          : Slate #101013 + Terracotta #d97757
+ *   3. warm-ink               : Espresso #12100f + Terracotta #d97757
+ * Every theme keeps terracotta as the single accent.
  * ------------------------------------------------------------------------- */
 
 :root[data-theme='obsidian'] {
   --surface-0: #0a0a0b;
   --surface-1: #0e0e10;
-  --surface-2: #131315;
-  --surface-3: #18181b;
-  --surface-4: #1e1e22;
+  --surface-2: #141416;
+  --surface-3: #1a1a1d;
+  --surface-4: #222225;
   --bg: #0a0a0b;
   --bg-elev: #0e0e10;
-  --bg-raised: #18181b;
-  --bg-float: #1e1e22;
+  --bg-raised: #1a1a1d;
+  --bg-float: #222225;
   --ink: #0a0a0b;
-  --ink-2: #131315;
+  --ink-2: #141416;
   --ink-3: #0a0a0b;
-  --panel: #131315;
-  --panel-2: #18181b;
-  --panel-3: #1e1e22;
-  --raised: #18181b;
-  --raised-2: #1e1e22;
-  --accent: #f5a524;
-  --accent-hover: #ffb84a;
-  --accent-bright: #ffc76b;
-  --accent-dim: #a56a0c;
-  --accent-soft: rgba(245, 165, 36, 0.12);
-  --accent-faint: rgba(245, 165, 36, 0.06);
-  --accent-line: rgba(245, 165, 36, 0.45);
-  --accent-ink: #1b1305;
-  --ring: rgba(245, 165, 36, 0.65);
-  --line-focus: rgba(245, 165, 36, 0.65);
+  --panel: #0e0e10;
+  --panel-2: #141416;
+  --panel-3: #1a1a1d;
+  --raised: #1a1a1d;
+  --raised-2: #222225;
+  --accent: #d97757;
+  --accent-hover: #e28a6c;
+  --accent-bright: #eda184;
+  --accent-dim: #a8573c;
+  --accent-soft: rgba(217, 119, 87, 0.14);
+  --accent-faint: rgba(217, 119, 87, 0.07);
+  --accent-line: rgba(217, 119, 87, 0.5);
+  --accent-ink: #1a0904;
+  --frost: #d97757;
+  --frost-bright: #e28a6c;
+  --frost-dim: #b3603f;
+  --frost-ink: #1a0904;
+  --ring: rgba(217, 119, 87, 0.7);
+  --line-focus: rgba(217, 119, 87, 0.7);
 }
 
 :root[data-theme='davinci-slate'] {
-  --surface-0: #101013;
-  --surface-1: #141417;
-  --surface-2: #1c1c20;
-  --surface-3: #25252a;
-  --surface-4: #2f2f36;
-  --bg: #141417;
-  --bg-elev: #1c1c20;
-  --bg-raised: #25252a;
-  --bg-float: #2f2f36;
-  --bg-hover: rgba(241, 241, 244, 0.055);
-  --bg-active: rgba(241, 241, 244, 0.095);
-  --ink: #141417;
-  --ink-2: #1c1c20;
-  --ink-3: #101013;
-  --panel: #1c1c20;
-  --panel-2: #25252a;
-  --panel-3: #2f2f36;
-  --raised: #25252a;
-  --raised-2: #2f2f36;
-  --hover: rgba(241, 241, 244, 0.055);
-  --active: rgba(241, 241, 244, 0.095);
-  --paper: #f1f1f4;
-  --paper-bright: #ffffff;
-  --paper-2: #dedee4;
-  --paper-3: #c7c7d0;
-  --frost: #f1f1f4;
-  --frost-bright: #ffffff;
-  --frost-dim: #c7c7d0;
-  --frost-ink: #111114;
-  --fg: #f1f1f4;
-  --fg-2: #d6d6dc;
-  --fg-dim: #aeaeb8;
-  --fg-muted: #9898a3;
-  --fg-subtle: #6e6e78;
-  --fg-faint: #6e6e78;
-  --fg-disabled: #494952;
-  --fg-inverse: #141004;
-  --line: rgba(241, 241, 244, 0.08);
-  --line-strong: rgba(241, 241, 244, 0.16);
-  --line-bright: rgba(241, 241, 244, 0.3);
-  --line-faint: rgba(241, 241, 244, 0.045);
-  --line-dashed: rgba(241, 241, 244, 0.18);
-  --accent: #f59e0b;
-  --accent-hover: #fbbf24;
-  --accent-bright: #fcd34d;
-  --accent-dim: #b45309;
-  --accent-soft: rgba(245, 158, 11, 0.14);
-  --accent-faint: rgba(245, 158, 11, 0.07);
-  --accent-line: rgba(245, 158, 11, 0.38);
-  --accent-ink: #161004;
-  --ring: rgba(245, 158, 11, 0.55);
-  --line-focus: rgba(245, 158, 11, 0.65);
+  --surface-0: #0c0c0e;
+  --surface-1: #101013;
+  --surface-2: #16161a;
+  --surface-3: #1d1d22;
+  --surface-4: #26262c;
+  --bg: #0c0c0e;
+  --bg-elev: #101013;
+  --bg-raised: #1d1d22;
+  --bg-float: #26262c;
+  --ink: #0c0c0e;
+  --ink-2: #16161a;
+  --ink-3: #0c0c0e;
+  --panel: #101013;
+  --panel-2: #16161a;
+  --panel-3: #1d1d22;
+  --raised: #1d1d22;
+  --raised-2: #26262c;
+  --accent: #d97757;
+  --accent-hover: #e28a6c;
+  --accent-bright: #eda184;
+  --accent-dim: #a8573c;
+  --accent-soft: rgba(217, 119, 87, 0.14);
+  --accent-faint: rgba(217, 119, 87, 0.07);
+  --accent-line: rgba(217, 119, 87, 0.42);
+  --accent-ink: #1a0904;
+  --frost: #d97757;
+  --frost-bright: #e28a6c;
+  --frost-dim: #b3603f;
+  --frost-ink: #1a0904;
+  --ring: rgba(217, 119, 87, 0.6);
+  --line-focus: rgba(217, 119, 87, 0.7);
 }
 
 :root[data-theme='warm-ink'] {
   --surface-0: #0e0c0b;
-  --surface-1: #131110;
-  --surface-2: #1c1816;
-  --surface-3: #26211e;
-  --surface-4: #302a26;
-  --bg: #131110;
-  --bg-elev: #1c1816;
-  --bg-raised: #26211e;
-  --bg-float: #302a26;
-  --ink: #131110;
-  --ink-2: #1c1816;
+  --surface-1: #12100f;
+  --surface-2: #1a1715;
+  --surface-3: #221e1b;
+  --surface-4: #2c2723;
+  --bg: #0e0c0b;
+  --bg-elev: #12100f;
+  --bg-raised: #221e1b;
+  --bg-float: #2c2723;
+  --ink: #0e0c0b;
+  --ink-2: #1a1715;
   --ink-3: #0e0c0b;
-  --panel: #1c1816;
-  --panel-2: #26211e;
-  --panel-3: #302a26;
-  --raised: #26211e;
-  --raised-2: #302a26;
-  --accent: #e07a4f;
-  --accent-hover: #eb8b62;
-  --accent-bright: #f0a077;
-  --accent-dim: #9a4a26;
-  --accent-soft: rgba(224, 122, 79, 0.14);
-  --accent-faint: rgba(224, 122, 79, 0.07);
-  --accent-line: rgba(224, 122, 79, 0.36);
-  --accent-ink: #170c06;
-  --ring: rgba(224, 122, 79, 0.55);
-  --line-focus: rgba(224, 122, 79, 0.65);
+  --panel: #12100f;
+  --panel-2: #1a1715;
+  --panel-3: #221e1b;
+  --raised: #221e1b;
+  --raised-2: #2c2723;
+  --accent: #d97757;
+  --accent-hover: #e28a6c;
+  --accent-bright: #eda184;
+  --accent-dim: #a8573c;
+  --accent-soft: rgba(217, 119, 87, 0.14);
+  --accent-faint: rgba(217, 119, 87, 0.07);
+  --accent-line: rgba(217, 119, 87, 0.42);
+  --accent-ink: #1a0904;
+  --frost: #d97757;
+  --frost-bright: #e28a6c;
+  --frost-dim: #b3603f;
+  --frost-ink: #1a0904;
+  --ring: rgba(217, 119, 87, 0.6);
+  --line-focus: rgba(217, 119, 87, 0.7);
+}
+
+/* ---------- reduced motion: nothing slides, fills or scales ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0ms;
+    --dur-fill: 0ms;
+    --dur-canvas: 0ms;
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
+    --dur-slower: 0ms;
+  }
 }

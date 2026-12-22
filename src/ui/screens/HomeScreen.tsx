@@ -1,10 +1,11 @@
 /**
- * Studio Launcher: the one place a project starts.
+ * Studio launcher — the bay's home screen.
  *
- * Drop/import real footage or start a blank frame; an optional AI brief rides
- * into the editor as an `ai-director` intent. Below it, the real saved projects —
- * a compositor frame when clips exist, a clean aspect outline when empty. No
- * sample projects, no mock rows, no fabricated thumbnails.
+ * Layout follows the Studio Editing Bay design: 64 px header with the
+ * MittiMotion serif wordmark and section nav, a director lead on the left, an
+ * import + brief card on the right, then the real saved projects as a grid.
+ * Every saved project is real: a compositor frame when clips exist, a clean
+ * aspect outline when empty. No sample projects, no mock rows.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '@/ui/primitives';
@@ -16,7 +17,6 @@ import { deleteProjectFromLibrary, LIBRARY_UPDATED_EVENT, listProjects } from '@
 import { AUTOSAVE_KEY } from '@/core/persist';
 import { persistLiveProject } from '@/core/persistLive';
 import type { MediaAsset, Project } from '@/core/types';
-import { BrandMark } from '@/ui/brand/BrandMark';
 import '@/design/themes';
 import { ProjectCard } from './homeProjectCard';
 import './screens.css';
@@ -49,7 +49,33 @@ const ASPECTS: Array<{ id: LaunchAspect; ratio: string; label: string }> = [
   { id: 'square', ratio: '1:1', label: 'Square' },
   { id: 'portrait', ratio: '4:5', label: 'Portrait' },
 ];
-const PROMPTS = ['30s Beat-Synced Reel', 'Clean Talking-Head · Cut Silences', 'Warm Travel Montage'];
+const PROMPTS = ['30 s beat-synced reel', 'Clean talking head · cut silences', 'Warm travel montage'];
+
+/** The platform's own section nav, shared voice with the editor surfaces. */
+function BayNav({ current }: { current: string }) {
+  const items: Array<{ id: string; label: string; href: string }> = [
+    { id: 'intro', label: 'Director', href: '#/intro' },
+    { id: 'home', label: 'Projects', href: '#/home' },
+    { id: 'editor', label: 'Editor', href: '#/editor' },
+    { id: 'motion', label: 'Reference remix', href: '#/motion' },
+    { id: 'captions', label: 'Captions', href: '#/captions' },
+    { id: 'history', label: 'History', href: '#/history' },
+  ];
+  return (
+    <nav className="bayhead__nav" aria-label="Sections">
+      {items.map((item) => (
+        <a
+          key={item.id}
+          href={item.href}
+          className={`bayhead__link${current === item.id ? ' is-active' : ''}`.trim()}
+          aria-current={current === item.id ? 'page' : undefined}
+        >
+          {item.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
 
 export default function HomeScreen({
   platformLabel = 'local-first',
@@ -178,85 +204,139 @@ export default function HomeScreen({
     [refresh, toast],
   );
 
+  const latest = projects[0];
+
   return (
     <div className="launch" ref={launchRef} tabIndex={-1}>
-      <header className="launch__bar">
-        <span className="launch__brand">
-          <BrandMark size="lg" animated />
-          <span className="launch__word">MittiMotion</span>
-          <span className="launch__ver">v3</span>
-        </span>
-        <span className="launch__runtime">{platformLabel}</span>
-        <span className="launch__barspacer" />
-        {onOpenProjectFile ? (
-          <button type="button" className="launch__barbtn" onClick={() => void onOpenProjectFile()}>Open .mitti.json</button>
-        ) : null}
-        {onOpenSettings ? (
-          <button type="button" className="launch__barbtn" onClick={onOpenSettings}>
-            <IconKey size={13} />AI keys &amp; settings
+      <header className="bayhead">
+        <a className="bayhead__brand" href="#/home">
+          MittiMotion
+        </a>
+        <BayNav current="home" />
+        <div className="bayhead__right">
+          <span className="bayhead__runtime">{platformLabel}</span>
+          {onOpenProjectFile ? (
+            <button type="button" className="bayhead__quiet" onClick={() => void onOpenProjectFile()}>
+              Open .mitti.json
+            </button>
+          ) : null}
+          {onOpenSettings ? (
+            <button type="button" className="bayhead__quiet" onClick={onOpenSettings}>
+              <IconKey size={13} />
+              Settings
+            </button>
+          ) : null}
+          {onCommandPalette ? (
+            <button
+              type="button"
+              className="bayhead__quiet bayhead__quiet--kbd"
+              onClick={onCommandPalette}
+              aria-label="Open command palette"
+            >
+              Command <kbd>{shortcutHint()}</kbd>
+            </button>
+          ) : null}
+          <button type="button" className="bayhead__cta studio-press" disabled={busy} onClick={startBlank}>
+            New project
           </button>
-        ) : null}
-        {onCommandPalette ? (
-          <button type="button" className="launch__kbd" onClick={onCommandPalette} aria-label="Open command palette">
-            Command <kbd>{shortcutHint()}</kbd>
-          </button>
-        ) : null}
+        </div>
       </header>
 
-      <main className="launch__main">
-        <section
-          className={`launch__hero${dragOver ? ' is-dragover' : ''}`.trim()}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragOver(true);
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(event) => {
-            event.preventDefault();
-            setDragOver(false);
-            void startFiles(() => importRawFiles(Array.from(event.dataTransfer.files)));
-          }}
-        >
-          <div className="launch__stage">
-            <span className="launch__stageicon"><IconImport size={22} /></span>
-            <h1 className="launch__title">Drop footage. Direct the cut.</h1>
-            <p className="launch__lede">
-              Your media stays on this machine. Import a clip and the timeline is ready — or write a brief and let the AI
-              Director plan the first cut.
+      <main className="bayhome__main">
+        <section className="bayhome__top">
+          <div className="bayhome__lead">
+            <p className="baykicker">Studio bay · Workspace</p>
+            <h1 className="bayhome__title">Start a cut or pick up where you left off.</h1>
+            <p className="bayhome__lede">
+              A local editing bay. Import footage, write one sentence for the AI Director, or cut every frame by hand.
+              Your media never leaves this machine.
             </p>
-            <div className="launch__aspects" role="radiogroup" aria-label="Project frame">
-              {ASPECTS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={aspect === item.id}
-                  className={`launch__aspect${aspect === item.id ? ' is-active' : ''}`.trim()}
-                  onClick={() => setAspect(item.id)}
-                >
-                  <span className="launch__aspectratio">{item.ratio}</span>
-                  <span className="launch__aspectlabel">{item.label}</span>
+
+            <div className="bayhome__framebar">
+              <span className="bayhome__framelabel">Frame</span>
+              <div className="bayaspects" role="radiogroup" aria-label="Project frame">
+                {ASPECTS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={aspect === item.id}
+                    className={`bayaspect${aspect === item.id ? ' is-active' : ''}`.trim()}
+                    onClick={() => setAspect(item.id)}
+                  >
+                    <span className="bayaspect__ratio t-mono">{item.ratio}</span>
+                    <span className="bayaspect__label">{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="bayhome__actions">
+              <button
+                type="button"
+                className="baybtn baybtn--primary studio-press"
+                disabled={busy}
+                onClick={() => void startFiles(pickAndImportMedia)}
+              >
+                <IconFilm size={15} />
+                {busy ? 'Importing…' : 'Import media'}
+              </button>
+              <button type="button" className="baybtn studio-press" disabled={busy} onClick={startBlank}>
+                <IconPlus size={15} />
+                Start blank project
+              </button>
+              {latest && onOpenProject ? (
+                <button type="button" className="baybtn baybtn--quiet studio-press" onClick={() => onOpenProject(latest.id)}>
+                  Resume {latest.name}
                 </button>
-              ))}
+              ) : null}
             </div>
-            <div className="launch__actions">
-              <button type="button" className="launch__primary" disabled={busy} onClick={() => void startFiles(pickAndImportMedia)}>
-                <IconFilm size={15} />{busy ? 'Importing…' : 'Import footage & edit'}
-              </button>
-              <button type="button" className="launch__secondary" disabled={busy} onClick={startBlank}>
-                <IconPlus size={15} />Start blank project
-              </button>
-            </div>
-            <p className="launch__drophint">…or drop video, audio and images straight onto this card</p>
+            <p className="bayhome__hint">
+              Projects are plain JSON on this machine. {projects.length > 0 ? `${projects.length} saved locally.` : 'Nothing saved yet.'}
+            </p>
           </div>
 
-          <div className="launch__brief">
-            <label className="launch__brieflabel" htmlFor="launch-prompt">
-              <IconWand size={13} />Direct with AI
+          <section
+            className={`bayimport${dragOver ? ' is-dragover' : ''}`.trim()}
+            aria-label="Import media or reference"
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragOver(false);
+              void startFiles(() => importRawFiles(Array.from(event.dataTransfer.files)));
+            }}
+          >
+            <div className="bayimport__head">
+              <span className="bayimport__icon" aria-hidden="true">
+                <IconImport size={16} />
+              </span>
+              <h2 className="bayimport__title">Import media or reference</h2>
+              <button
+                type="button"
+                className="baybtn baybtn--small studio-press"
+                disabled={busy}
+                onClick={() => void startFiles(pickAndImportMedia)}
+              >
+                Browse files
+              </button>
+            </div>
+
+            <div className="baydrop">
+              <p className="baydrop__line">Drop video, audio or images here</p>
+              <p className="baydrop__sub">MP4, MOV, WebM, MP3, WAV, PNG or JPG · files stay local</p>
+            </div>
+
+            <label className="bayimport__label" htmlFor="launch-prompt">
+              <IconWand size={13} />
+              Director brief
             </label>
             <textarea
               id="launch-prompt"
-              className="launch__prompt"
+              className="bayimport__prompt"
               rows={3}
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
@@ -266,49 +346,54 @@ export default function HomeScreen({
                   void startFiles(pickAndImportMedia);
                 }
               }}
-              placeholder="Optional: tell AI how to cut it — e.g. punchy 30s vertical reel, cut silences, warm film grade, bold captions."
+              placeholder="Optional: tell the Director how to cut it — e.g. punchy 20 s vertical reel, cut silences, warm film grade, bold captions."
             />
-            <div className="launch__pills">
+            <div className="bayimport__pills">
               {PROMPTS.map((suggestion) => (
-                <button key={suggestion} type="button" className="launch__pill" onClick={() => setPrompt(suggestion)}>
+                <button key={suggestion} type="button" className="baypill studio-press" onClick={() => setPrompt(suggestion)}>
                   {suggestion}
                 </button>
               ))}
             </div>
-            <div className="launch__aiActions">
-              <button type="button" className="launch__primary" disabled={busy} onClick={() => void startFiles(pickAndImportMedia)}>
-                <IconFilm size={15} />Import &amp; Direct with AI
+            <div className="bayimport__actions">
+              <button
+                type="button"
+                className="baybtn baybtn--primary studio-press"
+                disabled={busy}
+                onClick={() => void startFiles(pickAndImportMedia)}
+              >
+                <IconFilm size={15} />
+                Import &amp; direct with AI
               </button>
-              <button type="button" className="launch__secondary" disabled={busy} onClick={startAiDirector}>
-                <IconWand size={15} />Open in AI Director
+              <button type="button" className="baybtn studio-press" disabled={busy} onClick={startAiDirector}>
+                <IconWand size={15} />
+                Open AI Director
               </button>
             </div>
-            <p className="launch__briefnote">
-              Import adds the footage and hands the brief to the AI Director. Open in AI Director starts empty. Press
-              Ctrl/Cmd + Enter to run the import.
+            <p className="bayimport__note">
+              Import adds the footage and hands the brief to the AI Director. Open AI Director starts empty. Ctrl/Cmd + Enter
+              runs the import.
             </p>
-          </div>
+          </section>
         </section>
 
-        <section className="launch__recent" aria-label="Recent projects">
-          <div className="launch__recenthead">
-            <h2 className="launch__recenttitle">Recent projects</h2>
-            {projects.length > 0 ? <span className="launch__recentcount">{projects.length}</span> : null}
+        <section className="bayrecent" aria-label="Recent projects">
+          <div className="bayrecent__head">
+            <h2 className="bayrecent__title">Projects</h2>
+            {projects.length > 0 ? <span className="bayrecent__count t-mono">{projects.length}</span> : null}
           </div>
           {projects.length === 0 ? (
-            <p className="launch__empty">Your saved projects will appear here — everything stays local on your device.</p>
+            <p className="bayrecent__empty">
+              No saved projects yet. Import a clip or start blank — your work appears here and stays local.
+            </p>
           ) : (
-            <div className="launch__grid">
+            <div className="bayrecent__grid">
               {projects.map((project) => (
                 <ProjectCard key={project.id} project={project} onOpen={onOpenProject} onDelete={removeProject} />
               ))}
             </div>
           )}
         </section>
-
-        <footer className="launch__foot">
-          <span className="launch__footnote">Projects are plain JSON on this machine.</span>
-        </footer>
       </main>
     </div>
   );

@@ -23,12 +23,12 @@
     {
       "name": "Play advances the playhead",
       "pass": true,
-      "detail": "0.00s -> 2.46s"
+      "detail": "0.00s -> 2.39s"
     },
     {
       "name": "Scrub seeks the playhead",
       "pass": true,
-      "detail": "clicked ruler -> 4.37s"
+      "detail": "clicked ruler -> 4.54s"
     },
     {
       "name": "Split at playhead adds a clip",
@@ -93,17 +93,17 @@
     {
       "name": "Export renders vertical MP4 after reload",
       "pass": true,
-      "detail": "F:\\Projects\\mittimotion\\docs\\first-version\\mittimotion-1080x1920.mp4 (16365516 bytes)"
+      "detail": "F:\\Projects\\mittimotion\\docs\\first-version\\mittimotion-1080x1920.mp4 (16321046 bytes)"
     },
     {
       "name": "20s browser export is under 60s",
       "pass": true,
-      "detail": "26.4s wall (target < 60s)"
+      "detail": "26.5s wall (target < 60s)"
     },
     {
       "name": "Export renders landscape MP4 after reload",
       "pass": true,
-      "detail": "F:\\Projects\\mittimotion\\docs\\first-version\\mittimotion-1920x1080.mp4 (20659183 bytes)"
+      "detail": "F:\\Projects\\mittimotion\\docs\\first-version\\mittimotion-1920x1080.mp4 (20473808 bytes)"
     },
     {
       "name": "Console errors total (whole run)",

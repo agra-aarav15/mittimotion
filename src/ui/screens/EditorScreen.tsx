@@ -21,6 +21,7 @@ import { Timeline } from '@/ui/editor/Timeline';
 import { AutoEditModal } from '@/ui/editor/AutoEditModal';
 import { AutoCutModal } from '@/ui/editor/AutoCutModal';
 import { ExportModal } from '@/ui/editor/ExportModal';
+import { VersionHistoryModal } from '@/ui/editor/VersionHistoryModal';
 import { SettingsModal } from '@/ui/editor/SettingsModal';
 import { CommandPalette, useEditorCommands } from '@/ui/editor/CommandPalette';
 import { useAudioPreview } from '@/ui/editor/useAudioPreview';
@@ -43,6 +44,7 @@ export type EditorIntentKind =
   | 'autocut'
   | 'vibe'
   | 'export'
+  | 'history'
   | 'settings'
   | 'captions'
   | 'motion'
@@ -132,6 +134,7 @@ export default function EditorScreen({
   const [autoEditOpen, setAutoEditOpen] = useState(false);
   const [autoCutOpen, setAutoCutOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | undefined>(undefined);
@@ -438,6 +441,7 @@ export default function EditorScreen({
     setAutoEditOpen(false);
     setAutoCutOpen(false);
     setExportOpen(false);
+    setHistoryOpen(false);
     setSettingsOpen(false);
 
     switch (intent.kind) {
@@ -458,6 +462,9 @@ export default function EditorScreen({
         break;
       case 'export':
         setExportOpen(true);
+        break;
+      case 'history':
+        setHistoryOpen(true);
         break;
       case 'settings':
         setSettingsOpen(true);
@@ -567,8 +574,10 @@ export default function EditorScreen({
     .filter(Boolean)
     .join(' ');
 
+  const modalOpen = exportOpen || historyOpen || settingsOpen || autoEditOpen || autoCutOpen;
+
   return (
-    <div className="ed">
+    <div className={`ed${modalOpen ? ' is-modal-open' : ''}`.trim()}>
       <EditorTopBar
         projectName={storeProject?.name || projectName}
         aspectLabel={effectiveAspectLabel}
@@ -579,6 +588,7 @@ export default function EditorScreen({
         onRenameProject={handleRenameProject}
         onAspectChange={handleAspectChange}
         onOpenExport={() => setExportOpen(true)}
+        onOpenHistory={() => setHistoryOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAiDirector={toggleAiDirector}
         onOpenImport={() => void handleImport()}
@@ -735,6 +745,8 @@ export default function EditorScreen({
       />
 
       <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} />
+
+      <VersionHistoryModal open={historyOpen} onClose={() => setHistoryOpen(false)} />
 
       <SettingsModal
         open={settingsOpen}
