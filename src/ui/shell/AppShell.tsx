@@ -62,9 +62,9 @@ const EDITOR_PANELS: ReadonlyArray<
 > = ['import', 'export', 'history', 'settings'];
 
 function readScreenFromHash(): AppScreen {
-  if (typeof window === 'undefined') return 'home';
+  if (typeof window === 'undefined') return 'intro';
   const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0];
-  return (SCREENS as string[]).includes(raw) ? (raw as AppScreen) : 'home';
+  return (SCREENS as string[]).includes(raw) ? (raw as AppScreen) : 'intro';
 }
 
 function hashFor(screen: AppScreen): string {
