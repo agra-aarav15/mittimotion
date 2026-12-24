@@ -91,6 +91,74 @@
   text-align: center;
   max-width: 720px;
 }
+/* Photo hero: the real frame sits behind the promise, scrimmed so the
+   serif stays legible at every width. */
+.intro__hero--photo {
+  position: relative;
+  max-width: 1000px;
+  width: 100%;
+  overflow: hidden;
+  border: var(--stroke) solid var(--line);
+  border-radius: var(--radius-lg, 18px);
+  background: var(--surface-0);
+  box-shadow: none;
+}
+.intro__photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 46%;
+}
+.intro__hero--photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(8, 8, 9, 0.97) 0%,
+    rgba(8, 8, 9, 0.93) 40%,
+    rgba(8, 8, 9, 0.74) 72%,
+    rgba(8, 8, 9, 0.5) 100%
+  );
+}
+.intro__herobody {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 56px 40px 48px;
+  width: 100%;
+}
+.intro__mark--sm {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 12px;
+}
+.intro__vals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 26px;
+  margin: 0 0 30px;
+  padding: 0;
+  list-style: none;
+}
+.intro__vals li {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  color: var(--fg-2);
+  text-transform: uppercase;
+}
+.intro__vals b {
+  color: var(--accent);
+  font-weight: 600;
+  margin-right: 5px;
+}
 .intro__mark {
   display: inline-flex;
   align-items: center;

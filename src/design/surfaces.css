@@ -58,11 +58,9 @@
   box-shadow: var(--shadow-1);
 }
 
-/* A quiet neutral sheen from the top edge: depth, not decoration, no hue. */
+/* Flat surface: no gradient sheen, depth comes from the hairline instead. */
 .mm-screen__main {
-  background:
-    radial-gradient(120% 80% at 50% -10%, rgba(245, 236, 224, 0.03), transparent 60%),
-    var(--surface-1);
+  background: var(--surface-1);
 }
 
 .mm-cmdhint {

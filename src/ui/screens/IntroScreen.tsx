@@ -67,21 +67,41 @@ export default function IntroScreen({ onStartProject }: IntroScreenProps) {
       </header>
 
       <main className="intro__main">
-        <div className="intro__hero">
-          <div className="intro__mark" aria-hidden="true">
-            <BrandMark size={80} />
-          </div>
-          <p className="intro__chip">MittiMotion · Studio bay</p>
-          <h1 className="intro__title">
-            Direct cinema with words.
-            <br />
-            <em>Edit every frame by hand.</em>
-          </h1>
-          <p className="intro__lede">
-            One sentence starts the cut. The bay plans it, writes captions and keeps every edit undoable — on your machine.
-          </p>
+        <div className="intro__hero intro__hero--photo">
+          <img
+            className="intro__photo"
+            src="/photos/bay.jpg"
+            alt="A studio bay set up for a shoot"
+            width={1400}
+            height={933}
+            decoding="async"
+          />
+          <div className="intro__herobody">
+            <span className="intro__mark intro__mark--sm" aria-hidden="true">
+              <BrandMark size={40} />
+            </span>
+            <p className="intro__chip">MittiMotion · Studio bay</p>
+            <h1 className="intro__title">
+              Direct cinema with words.
+              <br />
+              <em>Edit every frame by hand.</em>
+            </h1>
+            <p className="intro__lede">
+              One sentence starts the cut. The bay plans it, writes captions and keeps every edit undoable — on your machine.
+            </p>
+            <ul className="intro__vals">
+              <li>
+                <b>4</b> aspect ratios
+              </li>
+              <li>
+                <b>30</b> fps timeline
+              </li>
+              <li>
+                <b>0</b> uploads
+              </li>
+            </ul>
 
-          <div className="intro__composer">
+            <div className="intro__composer">
             <span className="intro__caret" aria-hidden="true">
               &gt;
             </span>
@@ -115,6 +135,7 @@ export default function IntroScreen({ onStartProject }: IntroScreenProps) {
             </a>{' '}
             and import footage first.
           </p>
+          </div>
         </div>
 
         <section className="intro__bay" aria-label="Inside the bay">
