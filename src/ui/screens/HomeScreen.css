@@ -592,10 +592,21 @@
 @media (max-width: 760px) {
   .bayhead {
     padding: 0 16px;
-    gap: 14px;
+    gap: 10px;
   }
   .bayhead__nav {
     display: none;
+  }
+  .bayhead__brand > span:not(.brandmark) {
+    display: none;
+  }
+  .bayhead__quiet {
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .bayhead__cta {
+    padding: 0 12px;
+    font-size: 12px;
   }
   .bayhome__main {
     padding: 28px 16px 48px;
