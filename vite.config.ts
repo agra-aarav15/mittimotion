@@ -14,12 +14,19 @@ export default defineConfig({
     },
   },
   server: {
-    host: '127.0.0.1',
+    host: '0.0.0.0',
     port: 5174,
     strictPort: true,
+    allowedHosts: ['asus.tail4626fa.ts.net', 'localhost'],
     watch: {
       ignored: ['**/android/**', '**/release/**', '**/.git/**', '**/tests/fixtures/**', '**/tests/screenshots/**'],
     },
+  },
+  preview: {
+    host: '0.0.0.0',
+    port: 5174,
+    strictPort: true,
+    allowedHosts: ['asus.tail4626fa.ts.net', 'localhost'],
   },
   build: {
     target: 'es2022',
