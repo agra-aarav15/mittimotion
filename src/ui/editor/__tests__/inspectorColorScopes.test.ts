@@ -290,9 +290,9 @@ describe('Studio Themes & Settings MCP config', () => {
     const html = renderToString(
       createElement(ToastProvider, null, createElement(SettingsPanel, { layout: 'screen' })),
     );
-    expect(html).toContain('Warm Obsidian');
-    expect(html).toContain('DaVinci Slate');
-    expect(html).toContain('Warm Ink');
+    expect(html).toContain('Studio Bay');
+    expect(html).toContain('Slate Bay');
+    expect(html).toContain('Ember Bay');
     expect(html).toContain('MCP Server');
     expect(html).toContain('Copy Claude Code Config');
     expect(html).toContain('Copy Codex Config');
